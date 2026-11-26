@@ -1,0 +1,4 @@
+# Local-only: workspace entry, private notes and progress. Never publish.
+AGENTS.md
+private/
+.DS_Store
