@@ -20,7 +20,9 @@ Paste into AGENTS.md or CLAUDE.md. Settings live in the owner's
   `always_deny`, then `always_allow`, then dangerous category (mode), then
   an active learned rule (command effect only), then baseline. Ask for
   anything unclassified, outside the workspace, or to an unlisted host.
-  Across effects, the most restrictive result wins.
+  Across effects, the most restrictive result wins. Out-of-workspace path and
+  unlisted host checks are independent of `always_allow` and `full` mode and
+  can still yield `ask`.
 - Confirm per operation, not per effect, when at least one of its
   dangerous effects is still gated by mode; an owner `always_allow` still
   applies per effect. The prompts must cover every gated dangerous effect
@@ -69,7 +71,8 @@ effects still gated by mode.
   substitutions, heredocs or compound commands, and never for a dangerous
   category unless it is in `learning.categories_opt_in` and not in
   `learning.categories_excluded`. Suggestions lapse after
-  `suggestion_ttl_days`.
+  `suggestion_ttl_days`. Never suggest an override for a denied or refused
+  action.
 - Only the owner writes `learned_rules`. Apply an entry only to its command
   effect: exact argv by default, complete leading tokens with
   `match: prefix`. Once its `expires` instant is reached, treat it as absent

@@ -16,11 +16,13 @@ module PublicFilesCheck
   TEMPLATE = "templates/agent-permission.example.yaml"
   POLICY = "policy/POLICY.md"
   RULE_BLOCK = "templates/rule_block.md"
+  LICENSE = "LICENSE"
+  READMES = ["README.md", "README.zh-CN.md"].freeze
 
   FILES = [
     ".gitignore",
-    "README.md",
-    "README.zh-CN.md",
+    *READMES,
+    LICENSE,
     POLICY,
     TEMPLATE,
     RULE_BLOCK,
@@ -50,6 +52,16 @@ module PublicFilesCheck
     "local hash ID" => /\blo[c]al-\h{64}\b/i
   }.freeze
 
+  # The repository account may appear only as the exact LICENSE copyright line
+  # and as the exact canonical Markdown link destination in the two readmes.
+  # Split so this script never contains the account verbatim.
+  ACCOUNT = "csl" + "1997"
+  ACCOUNT_PATTERN = Regexp.new(Regexp.escape(ACCOUNT), Regexp::IGNORECASE)
+  ACCOUNT_LABEL = "repository account"
+  REPO_URL = "https://github.com/#{ACCOUNT}/agent-permission-kit"
+  REPO_LINK_DESTINATION = "](#{REPO_URL})"
+  LICENSE_COPYRIGHT = "Copyright (c) 2026 #{ACCOUNT}"
+
   DANGEROUS_CATEGORIES = %w[delete_non_temp git_push external_message payment].freeze
   RULE_KEYS = %w[command_prefixes paths domains tools categories].freeze
   MATCHER_KEYS = %w[command_prefixes paths domains tools].freeze
@@ -73,6 +85,17 @@ module PublicFilesCheck
       /now\s*(?:#\s*)?>=\s*(?:#\s*)?`?expires`?[^.]*\babsent\b/im
   }.freeze
   GUIDANCE_FILES = [POLICY, TEMPLATE].freeze
+
+  # Rule-block sentences: label => exact sentence, compared after whitespace
+  # normalization.
+  RULE_BLOCK_GUIDANCE = {
+    "never suggest an override for a denied or refused action" =>
+      "Never suggest an override for a denied or refused action.",
+    "out-of-workspace paths and unlisted hosts can still require an ask " \
+    "independently of always_allow and full mode" =>
+      "Out-of-workspace path and unlisted host checks are independent of " \
+      "`always_allow` and `full` mode and can still yield `ask`."
+  }.freeze
 
   module_function
 
@@ -259,7 +282,18 @@ module PublicFilesCheck
       next if lines.empty?
       errors << "#{rel}: #{label} detected on line(s) #{lines.join(', ')}"
     end
+    lines = []
+    text.each_line.with_index(1) { |line, n| lines << n if account_line?(rel, line) }
+    errors << "#{rel}: #{ACCOUNT_LABEL} detected on line(s) #{lines.join(', ')}" unless lines.empty?
     errors
+  end
+
+  # True when a line mentions the account outside its single allowed form.
+  def account_line?(rel, line)
+    return false unless line.match?(ACCOUNT_PATTERN)
+    return line.chomp != LICENSE_COPYRIGHT if rel == LICENSE
+    return line.gsub(REPO_LINK_DESTINATION, "").match?(ACCOUNT_PATTERN) if READMES.include?(rel)
+    true
   end
 
   def check_matchers(name, matchers, custom, errors)
@@ -405,6 +439,12 @@ module PublicFilesCheck
       next unless (text = contents[rel])
       GUIDANCE.each do |label, regex|
         errors << "#{rel}: missing guidance: #{label}" unless text.match?(regex)
+      end
+    end
+    if (text = contents[RULE_BLOCK])
+      normalized = text.split.join(" ")
+      RULE_BLOCK_GUIDANCE.each do |label, sentence|
+        errors << "#{RULE_BLOCK}: missing guidance: #{label}" unless normalized.include?(sentence)
       end
     end
     blocks = [POLICY, RULE_BLOCK].map do |rel|

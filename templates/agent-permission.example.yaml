@@ -16,7 +16,7 @@ mode: normal
 # ordinary read/write/build/test work and deletion of temp files are allowed.
 workspaces:
   - ~/project
-  # - ~/another-project
+  # - <repo>
 
 # Owner temp globs, anchored to and relative to each workspace root.
 # Add a pattern only if everything it can ever match is disposable.
@@ -102,7 +102,7 @@ dangerous_categories:
   #     description: Touching any path under deploy/ or connecting to the deploy host.
   #     matchers:
   #       paths: ["deploy/**"]
-  #       domains: ["deploy.example.com"]
+  #       domains: ["example.com"]
 
 # Learned rules adopted by the owner from agent suggestions (POLICY.md
 # section 9). Only the owner adds, edits or renews entries; an agent may only

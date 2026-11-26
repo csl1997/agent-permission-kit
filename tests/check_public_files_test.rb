@@ -108,6 +108,7 @@ class CheckPublicFilesTest < Minitest::Test
   def test_test_file_is_scanned
     assert_includes C::FILES, "tests/check_public_files_test.rb"
     assert_includes C::FILES, "tests/check_public_files.rb"
+    assert_includes C::FILES, "LICENSE"
   end
 
   def test_base_fixture_is_valid
@@ -321,7 +322,7 @@ class CheckPublicFilesTest < Minitest::Test
   def test_builtin_extra_matchers_supplement
     text = BASE.sub("    description: Publishing refs to a remote.\n    matchers: {}\n",
                     "    description: Publishing refs to a remote.\n    matchers:\n" \
-                    "      command_prefixes: [[\"git\", \"push\"]]\n      domains: [\"git.example.com\"]\n")
+                    "      command_prefixes: [[\"git\", \"push\"]]\n      domains: [\"example.com\"]\n")
     assert_valid text
   end
 
@@ -352,7 +353,7 @@ class CheckPublicFilesTest < Minitest::Test
     block = "  deploy_config:\n    description: D.\n    matchers:\n      command_prefixes: [\"deploy\"]\n"
     assert_error with_custom(block),
                  "#{CUSTOM_NAME}.matchers.command_prefixes must be a list of nonempty argv string lists"
-    block = "  deploy_config:\n    description: D.\n    matchers:\n      domains: \"deploy.example.com\"\n"
+    block = "  deploy_config:\n    description: D.\n    matchers:\n      domains: \"example.com\"\n"
     assert_error with_custom(block),
                  "#{CUSTOM_NAME}.matchers.domains must be a list of nonempty strings"
   end
@@ -442,6 +443,35 @@ class CheckPublicFilesTest < Minitest::Test
     assert_includes C.check_guidance(contents), "#{C::POLICY}: missing shared native-prompt block"
   end
 
+  # Removes a sentence regardless of how it is wrapped or indented.
+  def without_sentence(text, sentence)
+    text.gsub(Regexp.new(sentence.split.map { |word| Regexp.escape(word) }.join("\\s+")), "")
+  end
+
+  def assert_rule_block_sentence_required(sentence, label)
+    contents = guidance_contents
+    original = contents[C::RULE_BLOCK]
+    contents[C::RULE_BLOCK] = without_sentence(original, sentence)
+    assert_includes C.check_guidance(contents), "#{C::RULE_BLOCK}: missing guidance: #{label}"
+    refute_equal original, contents[C::RULE_BLOCK], "sentence not found in #{C::RULE_BLOCK}"
+  end
+
+  def test_no_override_after_denial_guidance_required_in_rule_block
+    assert_rule_block_sentence_required(
+      "Never suggest an override for a denied or refused action.",
+      "never suggest an override for a denied or refused action"
+    )
+  end
+
+  def test_scope_checks_independent_guidance_required_in_rule_block
+    assert_rule_block_sentence_required(
+      "Out-of-workspace path and unlisted host checks are independent of `always_allow` " \
+      "and `full` mode and can still yield `ask`.",
+      "out-of-workspace paths and unlisted hosts can still require an ask " \
+      "independently of always_allow and full mode"
+    )
+  end
+
   # --- privacy scan ----------------------------------------------------------
 
   def test_privacy_scan_reports_line_without_text
@@ -449,5 +479,64 @@ class CheckPublicFilesTest < Minitest::Test
     errors = C.scan_privacy("doc.md", "ok\n#{home}\n")
     assert_equal ["doc.md: macOS home path detected on line(s) 2"], errors
     assert_equal [], C.scan_privacy("doc.md", "~/project\n")
+  end
+
+  # The authorized repository account, split so this file never contains it
+  # verbatim.
+  ACCOUNT = "csl" + "1997"
+  LICENSE_LINE = "Copyright (c) 2026 #{ACCOUNT}"
+  REPO_URL = "https://github.com/#{ACCOUNT}/agent-permission-kit"
+  READMES = ["README.md", "README.zh-CN.md"].freeze
+
+  def account_error(rel, lines)
+    "#{rel}: repository account detected on line(s) #{lines}"
+  end
+
+  def test_account_allowed_in_license_copyright_line
+    assert_equal [], C.scan_privacy("LICENSE", "MIT License\n\n#{LICENSE_LINE}\n\nPermission...\n")
+  end
+
+  def test_account_allowed_as_readme_repo_link_destination
+    READMES.each do |rel|
+      assert_equal [], C.scan_privacy(rel, "# Kit\n\nSource: [repo](#{REPO_URL})\n")
+    end
+  end
+
+  def test_account_detected_in_ordinary_text
+    ["doc.md", "LICENSE", *READMES].each do |rel|
+      assert_equal [account_error(rel, 2)], C.scan_privacy(rel, "ok\nmaintained by #{ACCOUNT}\n")
+    end
+    assert_equal [account_error("doc.md", 1)], C.scan_privacy("doc.md", "#{ACCOUNT.upcase}\n")
+  end
+
+  def test_account_allowed_forms_rejected_in_wrong_file
+    assert_equal [account_error("README.md", 1)], C.scan_privacy("README.md", "#{LICENSE_LINE}\n")
+    assert_equal [account_error("LICENSE", 1)], C.scan_privacy("LICENSE", "[repo](#{REPO_URL})\n")
+    [C::POLICY, "docs/threat_model.md", "tests/check_public_files_test.rb"].each do |rel|
+      assert_equal [account_error(rel, 1)], C.scan_privacy(rel, "[repo](#{REPO_URL})\n")
+      assert_equal [account_error(rel, 1)], C.scan_privacy(rel, "#{LICENSE_LINE}\n")
+    end
+  end
+
+  def test_account_detected_in_suffixed_or_altered_allowed_forms
+    ["#{REPO_URL}/issues", "#{REPO_URL}.git", "#{REPO_URL}Fork", "#{REPO_URL}#readme"].each do |url|
+      assert_equal [account_error("README.md", 1)], C.scan_privacy("README.md", "[repo](#{url})\n")
+    end
+    assert_equal [account_error("README.md", 1)], C.scan_privacy("README.md", "See #{REPO_URL} now\n")
+    ["#{LICENSE_LINE} and others", "#{LICENSE_LINE}0", "Copyright (c) 2025 #{ACCOUNT}"].each do |line|
+      assert_equal [account_error("LICENSE", 1)], C.scan_privacy("LICENSE", "#{line}\n")
+    end
+  end
+
+  def test_account_repeated_on_allowed_line_detected
+    assert_equal [account_error("README.md", 1)],
+                 C.scan_privacy("README.md", "[repo](#{REPO_URL}) by #{ACCOUNT}\n")
+    assert_equal [account_error("LICENSE", 1)], C.scan_privacy("LICENSE", "#{LICENSE_LINE} #{LICENSE_LINE}\n")
+  end
+
+  def test_account_scan_leaves_other_patterns_unchanged
+    home = "/" + "U" + "sers/" + "someone/x"
+    assert_equal ["README.md: macOS home path detected on line(s) 2"],
+                 C.scan_privacy("README.md", "[repo](#{REPO_URL})\n#{home}\n")
   end
 end
