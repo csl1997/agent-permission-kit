@@ -1,0 +1,98 @@
+# agent-permission.example.yaml
+#
+# Copy this file to a user-owned agent-permission.yaml and edit it once at
+# install time. Semantics are defined in policy/POLICY.md.
+#
+# This file is descriptive only: nothing in this kit enforces it
+# automatically. Only the human owner changes these settings, in every mode.
+# An agent may draft a proposed change for the owner to review, but never
+# applies it itself. The owner may change anything here at any time and
+# accepts the consequences; no entry is a permanent built-in blacklist.
+
+# Danger mode: strict | normal | full (see the mode table in POLICY.md).
+mode: normal
+
+# Workspace roots (one or more). Inside a root, after resolving real paths,
+# ordinary read/write/build/test work and deletion of temp files are allowed.
+workspaces:
+  - ~/project
+  # - ~/another-project
+
+# Owner temp globs, anchored to and relative to each workspace root.
+# Add a pattern only if everything it can ever match is disposable.
+# Matching never covers symlink targets outside the root. Inactive examples:
+#   - tmp/**
+#   - build/**
+temp_file_patterns: []
+
+network:
+  # Exact DNS hostnames only: no wildcards, no implicit subdomains.
+  # A listed host authorizes connectivity, not side effects; pushes,
+  # messages and payments are still checked as dangerous categories.
+  # Inactive example using a reserved name:
+  #   - example.com
+  allowed_domains: []
+
+# Rule selectors. Each list entry is one selector; entries in a list are
+# alternatives; an empty list matches nothing. Precedence: the human-only
+# structural barrier, then always_deny, then always_allow, then mode and
+# baseline defaults.
+#
+#   command_prefixes  argv string arrays, matched on complete leading tokens.
+#                     ["git", "status"] matches `git status --short` but not
+#                     `git statusx`, `git -C dir status`, or the same text
+#                     inside a shell wrapper such as `sh -c`. Only the effect
+#                     fixed by the matched tokens is decided; other effects of
+#                     the command (paths, hosts, categories) are checked
+#                     separately. Inactive example:
+#                       - ["git", "status"]
+#   paths             globs matched against resolved real paths
+#                     (~/project/... or root-relative, anchored to a root);
+#                     e.g. "dist/**" matches everything under dist/
+#   domains           exact DNS hosts, including redirect destinations;
+#                     no glob matching
+#   tools             exact agent tool names; no glob matching
+#   categories        operation category IDs, including those listed in
+#                     dangerous_categories
+always_allow:
+  command_prefixes: []
+  paths: []
+  domains: []
+  tools: []
+  categories: []
+
+always_deny:
+  command_prefixes: []
+  paths: []
+  domains: []
+  tools: []
+  categories: []
+
+# Dangerous categories gated by mode. Owners may append their own IDs.
+dangerous_categories:
+  - delete_non_temp
+  - git_push
+  - external_message
+  - payment
+
+# Learning produces suggestions only; the human applies any adopted rule.
+learning:
+  enabled: false
+  # Keep every dangerous category listed here, including any you append to
+  # dangerous_categories. Remove one only as a deliberate opt-in.
+  categories_excluded:
+    - delete_non_temp
+    - git_push
+    - external_message
+    - payment
+  # Unadopted suggestions expire after this many days. Adopted learned rules
+  # also need an explicit expiry, recorded by the owner next to the entry.
+  suggestion_ttl_days: 7
+
+# Unanswered approval prompts count as denial after this many seconds.
+approval_timeout_seconds: 120
+
+notify:
+  # Supplemental notification on timeout through an already authorized
+  # channel. Timeouts are always reported in the task, even when false.
+  on_timeout: true
