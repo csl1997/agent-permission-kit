@@ -14,13 +14,18 @@ policy is followed by the agent; nothing here enforces it automatically.
   deleting a resolved path, connecting to an exact host, invoking a tool or
   command, or a dangerous category effect.
 - **Temp file**: see section 4.
-- **Dangerous category**: an effect class gated by mode (section 5).
+- **Dangerous category**: an effect class listed in `dangerous_categories`
+  and gated by mode (section 5).
 - **Mode**: `strict`, `normal` or `full` (section 6).
-- **Direct approval**: a firsthand answer from the owner in the current task,
-  either in the chat or by clicking the platform's own (native) approval prompt.
+- **Direct approval**: the owner's own firsthand agreement in the current
+  task, either spoken or in chat, or the owner's own click on the platform's
+  native approval prompt. Relayed or quoted approval never counts (section 8).
+- **Learned rule**: an owner-adopted, expiring command allow in
+  `learned_rules` (section 9).
 - **Effective settings**: mode, workspaces, temp patterns, domains, allow and
-  deny lists, dangerous categories, learning, timeouts, rule sources (the files
-  the agent treats as rules) and any actual enforcement configuration.
+  deny lists, dangerous categories, learned rules (`learned_rules`), learning,
+  timeouts, rule sources (the files the agent treats as rules) and any actual
+  enforcement configuration.
 
 ## 2. Installation
 
@@ -28,8 +33,11 @@ Once, the owner chooses: one or more workspace roots, a danger mode, allowed
 network domains, `always_allow` / `always_deny` entries, temp patterns and the
 remaining defaults, and saves them in `agent-permission.yaml`. The owner may
 change any setting at any time and accepts the consequences. There is no
-hard-coded permanent blacklist; every default, including the dangerous
-category list, is owner-editable.
+hard-coded permanent blacklist. Category configuration is owner-editable: the
+owner MAY add custom categories and add matchers to any category. The four
+built-in effect definitions (section 5) are fixed and their IDs stay present,
+but they only gate effects by mode; they never deny permanently, and the
+owner can still allow them through `always_allow` or `full`.
 
 ## 3. Structural constraint (human-only)
 
@@ -65,6 +73,8 @@ Rules for temp checks:
 
 ## 5. Dangerous categories
 
+Built-in categories, defined by these textual effects:
+
 | ID | Effect |
 | --- | --- |
 | `delete_non_temp` | Removing any file, directory or content that is not temp |
@@ -72,29 +82,66 @@ Rules for temp checks:
 | `external_message` | Sending content to a person or outside service (mail, chat, comments, posts, issues) |
 | `payment` | Spending money or committing to charges |
 
-Owners MAY append further IDs to `dangerous_categories`.
+`dangerous_categories` maps each category ID to `description` and
+`matchers`:
+
+- The four built-in IDs MUST stay present. Their textual definitions above
+  always apply, so their `matchers` MAY be empty; matchers added to a
+  built-in supplement its definition and never narrow it.
+- Owners MAY add custom IDs. A custom category MUST have at least one
+  matcher and is classified by its matchers only.
+- `description` is explanatory only; it never classifies an effect.
+- `matchers` accepts only `command_prefixes`, `paths`, `domains` and
+  `tools`, with the same typed-selector semantics as `always_allow` and
+  `always_deny` (section 7). Any matching selector puts the effect in that
+  category.
+- All matching categories apply to an effect. A confirmation request names
+  every category that applies.
+- If it is uncertain whether an effect falls in a category, the uncertainty
+  adds an independent ask (section 7, step 2). A deny from any step still
+  wins.
 
 ## 6. Modes
 
-Applies to dangerous effects within configured scope.
+Applies only to dangerous effects within configured scope that are still
+gated by mode, that is, decided at step 3.4 of section 7.
 
-| Mode | Requirement per dangerous operation |
+| Mode | Requirement per operation with at least one dangerous effect still gated by mode |
 | --- | --- |
-| `strict` | Two distinct firsthand confirmations, requested with differently worded prompts. First, the owner confirms intent. Then the agent restates the operation listing the final exact targets and impact, and the owner confirms that restatement. |
-| `normal` | One direct approval: the owner's direct spoken or chat agreement counts, as does a direct native approval click. |
+| `strict` | For each such operation, two distinct firsthand confirmations, requested with differently worded prompts. First, the owner confirms intent. Then the agent restates the operation listing every dangerous effect still gated by mode, all of its categories, the final exact targets and impact, and the owner confirms that restatement. |
+| `normal` | For each such operation, one direct approval (section 1): the owner's firsthand spoken or chat agreement, or the owner's native approval click. The request names every dangerous effect still gated by mode and all of its categories. |
 | `full` | Allowed by default, no confirmation. |
+
+Mode confirmations are counted per operation, not separately for each
+effect: one set of confirmations covers all dangerous effects of the
+operation that are still gated by mode, provided the prompts cover every
+such effect and every applicable category. An owner `always_allow` entry
+still applies per effect (section 7, step 3.3); an effect it allows is not
+gated by mode, and an operation with no remaining gated effect needs no mode
+confirmation.
 
 In every mode, owner lists, the structural constraint, platform and OS
 controls, and separate resource-scope checks (out-of-workspace paths, unlisted
 hosts) still apply. `full` overrides none of them.
 
-Native prompts:
+Native prompts. The block below appears with identical wording in
+`templates/rule_block.md`; keep the two copies in sync.
 
-- In `strict` and `normal`, the native gate MUST retain ask for dangerous
-  operations rather than being switched to allow in platform configuration,
-  unless an explicit owner list entry says otherwise.
-- After a chat approval, the agent MUST NOT bypass or suppress the native
-  prompt.
+<!-- shared:native-prompts:start -->
+In `strict` and `normal`, the platform's native ask for dangerous effects is
+the default, and the agent MUST NOT change it. When an explicit owner
+`always_allow` entry wins for a dangerous effect (no structural or
+`always_deny` deny applies), it skips only the additional confirmations the
+agent would otherwise request under the mode. If the platform is still set
+to ask, its prompt appears and the owner answers it. The agent never
+suppresses, bypasses or clicks a native prompt for the owner, even after
+spoken or chat approval. Only the owner removes the prompt, by setting the
+platform to allow. The `strict` two-confirmation workflow applies only to
+effects still gated by mode.
+<!-- shared:native-prompts:end -->
+
+Further rules:
+
 - A native click MAY supply a confirmation only when the prompt shows enough
   context and matches the approved scope. One click never counts twice.
 - A single native prompt is not a two-confirmation mechanism. The second
@@ -108,16 +155,24 @@ For each proposed operation, in order:
    operation invokes.
 2. **Resolve targets**: real paths (symlinks and relative segments) and exact
    hosts, including known redirect destinations. An unresolved effect
-   contributes ask unless a known effect is already denied.
+   contributes ask unless a known effect is already denied. Uncertainty about
+   whether an effect falls in a dangerous category (section 5) is likewise an
+   independent ask: an `always_allow`, learned rule or baseline allow for the
+   known effect does not cancel it; only a deny overrides it.
 3. **Decide each effect** by the first step that applies. List evaluation is
    never skipped for a known effect:
    1. Structural: changes effective settings → deny (offer a draft instead).
    2. Owner `always_deny` match → deny.
-   3. Owner `always_allow` match → allow.
-   4. Mode and baseline: dangerous category → mode table; ordinary in-root
-      work or temp deletion → allow; connection to a listed domain → allow
-      connectivity only; anything unclassified, outside the workspace, or to
-      an unlisted host → ask.
+   3. Owner `always_allow` match → allow. For a dangerous effect this skips
+      only the additional confirmations the agent would otherwise request
+      under the mode; the native prompt rules of section 6 still apply.
+   4. Dangerous category (section 5) → mode table. Learned rules never
+      apply to a dangerous effect.
+   5. Active learned rule match (section 9) → allow the scoped command
+      effect only.
+   6. Baseline: ordinary in-root work or temp deletion → allow; connection
+      to a listed domain → allow connectivity only; anything unclassified,
+      outside the workspace, or to an unlisted host → ask.
 4. **Combine** across simultaneous effects: the most restrictive result wins
    (deny > ask > allow). Precedence decides within one effect; an allow for
    one effect never cancels an ask or deny for another. An out-of-root path
@@ -136,7 +191,9 @@ Matching:
   against classified categories.
 - `command_prefixes` entries are argv arrays matched on complete leading
   tokens. They decide only the effect fixed by those tokens; other effects of
-  the command are evaluated separately.
+  the command are evaluated separately. Owner-written `always_allow` and
+  `always_deny` entries have no expiry.
+- `matchers` in `dangerous_categories` use these same selector semantics.
 - A listed domain authorizes connectivity, not side effects; a push, message
   or payment to that host is still a dangerous effect.
 
@@ -162,11 +219,14 @@ Illustrative decisions:
   request at task start listing the command categories that will need
   approval and their scope (targets, hosts, number of items).
   It MUST NOT ask for work that is already allowed. In `strict` there is no
-  blanket preapproval: each dangerous operation still needs its own two
-  confirmations.
+  blanket preapproval: each operation with at least one dangerous effect
+  still gated by mode needs its own two confirmations, covering all of those
+  effects and their categories (section 6).
 - **Follow-up batching**: independent concrete asks MAY be grouped in one
   message, each listed with its own targets and effects. Batching never
-  lowers the confirmation requirement; unclear answers mean ask again.
+  lowers any requirement: mode confirmations per operation, scope checks,
+  owner lists, native prompts and every other check still apply in full.
+  Unclear answers mean ask again.
 - **Refusal**: stop the affected operation and hand it back to the owner. Do
   not retry, split, rephrase or reroute to achieve the same effect.
 - **Timeout**: no answer within `approval_timeout_seconds` per prompt is a
@@ -178,19 +238,50 @@ Illustrative decisions:
 
 ## 9. Learning
 
-Learning produces suggestions only; the owner applies any rule.
+Learning produces suggestions only. Only the owner adopts a suggestion, by
+writing it into `learned_rules`; the agent MUST NOT edit that list
+(section 3).
+
+Suggestions:
 
 - Disabled in the example configuration.
-- All dangerous categories, including owner additions, are excluded by
-  default. Learning them requires the owner's explicit opt-in per category,
-  even when learning is enabled.
+- Every dangerous category, built-in or custom, is automatically excluded
+  from learning, even when learning is enabled.
+- `learning.categories_opt_in` (default `[]`) lists category IDs the owner
+  explicitly removes from that automatic exclusion, built-in or custom.
+- `learning.categories_excluded` (default `[]`) lists extra category IDs to
+  exclude in addition; dangerous categories need not be repeated there. An
+  explicit exclusion wins over an opt-in. An operation in several categories
+  is excluded if any of them is excluded.
 - Suggestions are narrow: an exact argv, or a fixed prefix plus a fixed
   subcommand. Never arbitrary input, pipelines, shell wrappers (`bash -c`,
   `sh -c`), substitutions, heredocs or compound syntax.
 - Never suggest an override for a denied or refused action.
-- Each suggestion expires after `suggestion_ttl_days`. Each adopted learned
-  rule carries an explicit expiry recorded by the owner; after it, the agent
-  treats the rule as absent and MAY propose renewal.
+- `suggestion_ttl_days` applies only to unadopted suggestions, which expire
+  after that many days. It is separate from the `expires` of learned rules.
+
+Learned rules (`learned_rules`, default empty list):
+
+- Each entry has `argv` (a nonempty argv string array), an optional `match`
+  and a required `expires`.
+- `match` omitted (or `exact`): complete argv equality; the command matches
+  only with exactly these tokens and no extra arguments.
+- `match: prefix`: matches on complete leading tokens, like
+  `command_prefixes`, and decides only the effect fixed by those tokens.
+- `expires` is a quoted ISO 8601 timestamp `YYYY-MM-DDTHH:MM:SS`, with
+  optional fractional seconds and an explicit zone, `Z` or `+HH:MM` /
+  `-HH:MM`. Seconds are `00`-`59` and dates use the proleptic Gregorian
+  calendar, for example `"2026-12-31T23:59:59Z"`. Compare instants, not
+  text. When now >= `expires`, the agent treats the rule as absent and MAY
+  propose renewal.
+- An entry with a missing or invalid `expires` is ignored, and the agent
+  notes it in the task report.
+- A learned rule allows only its scoped command effect. It never overrides a
+  deny, a dangerous mode gate, a scope check (out-of-workspace paths,
+  unlisted hosts), an ask from an unresolved or uncertain effect, or native
+  and OS checks.
+- Owner-written `always_allow` and `always_deny` entries, including
+  `command_prefixes`, are unaffected by this section and have no expiry.
 
 ## 10. Limitations
 
