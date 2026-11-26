@@ -1,8 +1,8 @@
 # Agent Permission Policy
 
 Normative core. MUST, MUST NOT, SHOULD and MAY are used in their usual sense.
-The configuration lives in a user-owned `agent-permission.yaml` (start from
-`templates/agent-permission.example.yaml`). That file is descriptive: this
+The configuration lives in a user-owned `agent-permission.toml` (start from
+`templates/agent-permission.example.toml`). That file is descriptive: this
 policy is followed by the agent; nothing here enforces it automatically.
 
 ## 1. Glossary
@@ -31,7 +31,7 @@ policy is followed by the agent; nothing here enforces it automatically.
 
 Once, the owner chooses: one or more workspace roots, a danger mode, allowed
 network domains, `always_allow` / `always_deny` entries, temp patterns and the
-remaining defaults, and saves them in `agent-permission.yaml`. The owner may
+remaining defaults, and saves them in `agent-permission.toml`. The owner may
 change any setting at any time and accepts the consequences. There is no
 hard-coded permanent blacklist. Category configuration is owner-editable: the
 owner MAY add custom categories and add matchers to any category. The four
@@ -260,20 +260,23 @@ Suggestions:
 - `suggestion_ttl_days` applies only to unadopted suggestions, which expire
   after that many days. It is separate from the `expires` of learned rules.
 
-Learned rules (`learned_rules`, default empty list):
+Learned rules (`learned_rules`, default empty list `learned_rules = []`;
+entries are written as `[[learned_rules]]` tables after all root keys):
 
-- Each entry has `argv` (a nonempty argv string array), an optional `match`
-  and a required `expires`.
-- `match` omitted (or `exact`): complete argv equality; the command matches
-  only with exactly these tokens and no extra arguments.
-- `match: prefix`: matches on complete leading tokens, like
+- Each `[[learned_rules]]` entry has `argv` (a nonempty argv string array),
+  an optional `match` and a required `expires`.
+- `match` omitted (or `match = "exact"`): complete argv equality; the
+  command matches only with exactly these tokens and no extra arguments.
+- `match = "prefix"`: matches on complete leading tokens, like
   `command_prefixes`, and decides only the effect fixed by those tokens.
-- `expires` is a quoted ISO 8601 timestamp `YYYY-MM-DDTHH:MM:SS`, with
-  optional fractional seconds and an explicit zone, `Z` or `+HH:MM` /
-  `-HH:MM`. Seconds are `00`-`59` and dates use the proleptic Gregorian
-  calendar, for example `"2026-12-31T23:59:59Z"`. Compare instants, not
-  text. When now >= `expires`, the agent treats the rule as absent and MAY
-  propose renewal.
+- `expires` is a native, unquoted TOML offset date-time
+  `YYYY-MM-DDTHH:MM:SS` with explicit seconds, optional fractional seconds
+  and an explicit offset, `Z` or `+HH:MM` / `-HH:MM`. Seconds are `00`-`59`
+  and dates use the proleptic Gregorian calendar, for example
+  `expires = 2026-12-31T23:59:59Z`. Local date-times, local dates, local
+  times and strings (including quoted timestamps) are invalid. Compare
+  instants, not text. When now >= `expires`, the agent treats the rule as
+  absent and MAY propose renewal.
 - An entry with a missing or invalid `expires` is ignored, and the agent
   notes it in the task report.
 - A learned rule allows only its scoped command effect. It never overrides a
@@ -287,7 +290,7 @@ Learned rules (`learned_rules`, default empty list):
 
 - Rule text and skills are soft guardrails, not OS security boundaries. An
   agent can be misled or make mistakes.
-- The YAML file is descriptive only. Real enforcement needs separate controls
+- The TOML file is descriptive only. Real enforcement needs separate controls
   configured by the owner.
 - No mode guarantees zero confirmations: native and OS policies may still
   block an operation or require an ask.

@@ -36,10 +36,10 @@
 
 ## 快速开始
 
-手动设置，共三步。YAML 文件是供你和 Agent 参考的描述性配置，平台不会自动加载或执行它。
+手动设置，共三步。TOML 文件是供你和 Agent 参考的描述性配置，平台不会自动加载或执行它。
 
-1. 将 [templates/agent-permission.example.yaml](templates/agent-permission.example.yaml) 复制为你自己的 `agent-permission.yaml` 并编辑：工作区根目录（例如 `~/project`）、模式以及允许和拒绝名单。
-2. 将[规则块](templates/rule_block.md)粘贴到你项目自己的 Agent 指令文件（如 `AGENTS.md` 或 `CLAUDE.md`）中，并告诉 Agent 你的 `agent-permission.yaml` 在哪里。这些文件名指的是你自己项目中的文件，不是本工具包的内容。
+1. 将 [templates/agent-permission.example.toml](templates/agent-permission.example.toml) 复制为你自己的 `agent-permission.toml` 并编辑：工作区根目录（例如 `~/project`）、模式以及允许和拒绝名单。
+2. 将[规则块](templates/rule_block.md)粘贴到你项目自己的 Agent 指令文件（如 `AGENTS.md` 或 `CLAUDE.md`）中，并告诉 Agent 你的 `agent-permission.toml` 在哪里。这些文件名指的是你自己项目中的文件，不是本工具包的内容。
 3. 另行自己设置 Agent 平台实际的权限和沙箱。在 `strict` 和 `normal` 下，按策略默认保留危险效果的原生审批。本工具包不提供适配器，也不会自动修改任何东西。
 
 ## 状态 / 路线图
@@ -63,11 +63,11 @@
 
 ## 自检
 
-需要 Ruby；单元测试使用 Minitest，如果你的 Ruby 未自带，可能需要另行安装。在仓库根目录运行：
+需要 Python 3.11 或更高版本；检查只使用标准库，无需第三方包。在仓库根目录运行：
 
 ```sh
-ruby tests/check_public_files.rb
-ruby tests/check_public_files_test.rb
+python3 tests/check_public_files.py
+python3 -m unittest tests/check_public_files_test.py
 ```
 
 这些检查针对公开文档和示例配置（隐私扫描、模板结构和必需措辞），不测试运行时执行。

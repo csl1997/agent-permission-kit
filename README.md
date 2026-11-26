@@ -58,15 +58,15 @@ answer that prompt.
 
 ## Quick start
 
-Setup is manual, in three steps. The YAML file is a descriptive reference for
+Setup is manual, in three steps. The TOML file is a descriptive reference for
 you and your agent; your platform does not load or enforce it automatically.
 
-1. Copy [templates/agent-permission.example.yaml](templates/agent-permission.example.yaml)
-   to your own `agent-permission.yaml` and edit it: workspace roots (such as
+1. Copy [templates/agent-permission.example.toml](templates/agent-permission.example.toml)
+   to your own `agent-permission.toml` and edit it: workspace roots (such as
    `~/project`), mode, and the allow and deny lists.
 2. Paste the [rule block](templates/rule_block.md) into your project's own
    agent instruction file, such as `AGENTS.md` or `CLAUDE.md`, and point the
-   agent to your `agent-permission.yaml`. These filenames refer to files in
+   agent to your `agent-permission.toml`. These filenames refer to files in
    your own project, not files in this kit.
 3. Separately, set your agent platform's actual permission and sandbox
    settings yourself. In `strict` and `normal`, keep native approvals for
@@ -96,12 +96,12 @@ See the [threat model](docs/threat_model.md) for details.
 
 ## Self-checks
 
-Requires Ruby; the unit tests use Minitest, which you may need to install if
-your Ruby does not bundle it. From the repository root:
+Requires Python 3.11 or later; the checks use only the standard library, with
+no third-party packages. From the repository root:
 
 ```sh
-ruby tests/check_public_files.rb
-ruby tests/check_public_files_test.rb
+python3 tests/check_public_files.py
+python3 -m unittest tests/check_public_files_test.py
 ```
 
 These check the public documents and the example configuration (privacy

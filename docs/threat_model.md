@@ -53,7 +53,7 @@ overwrites and deletions there.
 
 ### 5. Rule text is not a security boundary
 
-Policy text, skills and the YAML file guide behavior but enforce nothing.
+Policy text, skills and the TOML file guide behavior but enforce nothing.
 
 - Mitigation: documented clearly; owners are pointed to actual controls.
 - Residual: any lapse in agent compliance goes unblocked unless an
@@ -70,7 +70,7 @@ Policy text, skills and the YAML file guide behavior but enforce nothing.
 
 ## Unsupported gaps
 
-- No automatic enforcement of `agent-permission.yaml`.
+- No automatic enforcement of `agent-permission.toml`.
 - No verification that a native prompt showed adequate context.
 - No guarantee that every effect of a command is discovered.
 - No defense if the platform or OS permission layer is misconfigured or

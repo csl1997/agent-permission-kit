@@ -1,7 +1,7 @@
 # Agent permission rules
 
 Paste into AGENTS.md or CLAUDE.md. Settings live in the owner's
-`agent-permission.yaml`; full semantics in `policy/POLICY.md`.
+`agent-permission.toml`; full semantics in `policy/POLICY.md`.
 
 - Work freely inside the workspace roots: read, write, build, test, and
   delete temp files. Temp means an owner temp glob match, or a file you
@@ -73,9 +73,12 @@ effects still gated by mode.
   `learning.categories_excluded`. Suggestions lapse after
   `suggestion_ttl_days`. Never suggest an override for a denied or refused
   action.
-- Only the owner writes `learned_rules`. Apply an entry only to its command
-  effect: exact argv by default, complete leading tokens with
-  `match: prefix`. Once its `expires` instant is reached, treat it as absent
+- Only the owner writes `[[learned_rules]]` entries. Apply an entry only to
+  its command effect: exact argv by default, complete leading tokens with
+  `match = "prefix"`. `expires` must be a native, unquoted TOML offset
+  date-time with explicit seconds and `Z` or a numeric offset, such as
+  `2026-12-31T23:59:59Z`; local date-times, dates, times and strings are
+  invalid. Once its `expires` instant is reached, treat it as absent
   (you may propose renewal); ignore an entry with a missing or invalid
   `expires` and note it in the task report. Learned rules never override a
   deny, a dangerous mode gate, scope checks, uncertainty or native checks.
