@@ -40,16 +40,35 @@
 
 1. 将 [templates/agent-permission.example.toml](templates/agent-permission.example.toml) 复制为你自己的 `agent-permission.toml` 并编辑：工作区根目录（例如 `~/project`）、模式以及允许和拒绝名单。
 2. 将[规则块](templates/rule_block.md)粘贴到你项目自己的 Agent 指令文件（如 `AGENTS.md` 或 `CLAUDE.md`）中，并告诉 Agent 你的 `agent-permission.toml` 在哪里。这些文件名指的是你自己项目中的文件，不是本工具包的内容。
-3. 另行自己设置 Agent 平台实际的权限和沙箱。在 `strict` 和 `normal` 下，按策略默认保留危险效果的原生审批。本工具包不提供适配器，也不会自动修改任何东西。
+3. 另行自己设置 Agent 平台实际的权限和沙箱。在 `strict` 和 `normal` 下，按策略默认保留危险效果的原生审批。目前只有 Codex 有适配器（见下一节）；不会自动修改任何东西。
+
+## Codex 适配器
+
+两个仅使用标准库的 Python 3.11+ 工具，把你的 `agent-permission.toml` 转换为 Codex 命令规则和权限 profile 片段。完整指南：[docs/adapters_codex.md](docs/adapters_codex.md)（英文）。目标版本：`codex-cli 0.160.1`；`codex --version` 返回 `codex-cli 0.160.1`，生成的 normal 模式样例已被 `codex execpolicy check` 接受（JSON 决策 `prompt`，`matchedPrefix` 为 `[git, push]`）。安装器在临时目录中的 `--apply` 已逐字节校验。TOML/profile 的启用和沙箱运行时行为仍未验证。
+
+在你想保护的仓库中运行，`<kit>` 为本工具包的路径。`--config` 默认为 `./agent-permission.toml`：
+
+```sh
+python3 -B <kit>/tools/generate_codex.py --config agent-permission.toml
+python3 -B <kit>/tools/install_codex.py --config agent-permission.toml
+python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --apply
+```
+
+- 生成器完整打印规则、TOML 片段和覆盖报告，不写入任何文件。
+- 安装器默认只预览。`--apply` 只能由你自己运行：它会备份内容不同的旧文件，原子写入 `agent_permission_kit.rules`，并通过逐字节回读校验。它不会触碰 `config.toml`。
+- 项目范围（默认）使用 `<git 顶层目录>/.codex/rules`；`--scope user` 使用 `~/.codex/rules`；`--target-dir` 是确切的规则目录，用于非默认的 Codex home。之后按需信任该项目并重启 Codex。
+- beta 的 profile 片段需要你手动合并进 `config.toml`；它与旧版沙箱设置互斥。
+- **警告：** `always_allow` 的命令前缀会变成决策 `allow`，即在沙箱之外、不经提示直接运行该命令。
+- 学习规则不会输出：精确匹配无法表达，且 Codex 规则没有 TTL，前缀匹配也一样。
+- 冲突按 `forbidden` > `prompt` > `allow` 解决，与核心的逐效果优先级不同。模式语义、路径、工具、类别、临时文件判定、学习以及非命令类集成仍然只是建议性的。
 
 ## 状态 / 路线图
 
-当前已有：核心策略、模板和自检。
+当前已有：核心策略、模板、自检和 Codex 适配器（规则生成器与安装器）。
 
 计划中：
 
-- Codex、Hermes Agent 和 Claude Code 的适配示例。
-- 一条命令的安装器：默认只预览改动，只有加 `--apply` 才写入。
+- Hermes Agent 和 Claude Code 的适配示例。
 - 可复用的 skill。
 
 ## 局限
@@ -67,7 +86,7 @@
 
 ```sh
 python3 tests/check_public_files.py
-python3 -m unittest tests/check_public_files_test.py
+python3 -m unittest discover -s tests -p "*_test.py"
 ```
 
 这些检查针对公开文档和示例配置（隐私扫描、模板结构和必需措辞），不测试运行时执行。

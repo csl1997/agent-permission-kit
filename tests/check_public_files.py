@@ -35,8 +35,12 @@ FILES = (
     TEMPLATE,
     RULE_BLOCK,
     "docs/threat_model.md",
+    "docs/adapters_codex.md",
+    "tools/generate_codex.py",
+    "tools/install_codex.py",
     "tests/check_public_files.py",
     "tests/check_public_files_test.py",
+    "tests/generate_codex_test.py",
 )
 
 # ASCII-only scanning: \s, \w, \d and \b match ASCII characters only, and

@@ -70,18 +70,55 @@ you and your agent; your platform does not load or enforce it automatically.
    your own project, not files in this kit.
 3. Separately, set your agent platform's actual permission and sandbox
    settings yourself. In `strict` and `normal`, keep native approvals for
-   dangerous effects by default, in line with the policy. The kit ships no
-   adapter and changes nothing automatically.
+   dangerous effects by default, in line with the policy. Only Codex has an
+   adapter (next section); nothing is changed automatically.
+
+## Codex adapter
+
+Two Python 3.11+ standard-library tools translate your `agent-permission.toml`
+into Codex command rules and a permission profile snippet. Full guide:
+[docs/adapters_codex.md](docs/adapters_codex.md). Target: `codex-cli 0.160.1`;
+`codex --version` returned `codex-cli 0.160.1`, and a generated normal-mode
+sample was accepted by `codex execpolicy check` (JSON decision `prompt`,
+`matchedPrefix` `[git, push]`). An installer `--apply` into a temporary
+directory was verified byte for byte. TOML/profile activation and sandbox
+runtime remain unverified.
+
+Run from the repository you want to protect, with `<kit>` as the path to this
+kit. `--config` defaults to `./agent-permission.toml`:
+
+```sh
+python3 -B <kit>/tools/generate_codex.py --config agent-permission.toml
+python3 -B <kit>/tools/install_codex.py --config agent-permission.toml
+python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --apply
+```
+
+- The generator prints the complete rules, TOML snippet and coverage report,
+  and writes nothing.
+- The installer previews by default. Only you run `--apply`; it backs up a
+  differing file, writes `agent_permission_kit.rules` atomically and verifies
+  it by byte-for-byte readback. It never touches `config.toml`.
+- Project scope (default) uses `<git top level>/.codex/rules`; `--scope user`
+  uses `~/.codex/rules`; `--target-dir` is the exact rules directory, for a
+  non-default Codex home. Then trust the project if needed and restart Codex.
+- Merge the beta profile snippet into `config.toml` by hand; it and the legacy
+  sandbox settings are mutually exclusive.
+- **Warning:** an `always_allow` command prefix becomes decision `allow`,
+  which runs the command outside the sandbox without a prompt.
+- Learned rules are not emitted: exact matching is not expressible and Codex
+  rules have no TTL, even for prefixes.
+- Conflicts resolve as `forbidden` > `prompt` > `allow`, which is not core
+  per-effect precedence. Mode semantics, paths, tools, categories, temp
+  classification, learning and non-command integrations stay advisory.
 
 ## Status / Roadmap
 
-Available now: the core policy, the templates and the self-checks.
+Available now: the core policy, the templates, the self-checks and the Codex
+adapter (rules generator and installer).
 
 Planned:
 
-- Adaptation examples for Codex, Hermes Agent and Claude Code.
-- A one-command installer that previews changes by default and writes only
-  with `--apply`.
+- Adaptation examples for Hermes Agent and Claude Code.
 - A reusable skill.
 
 ## Limitations
@@ -101,7 +138,7 @@ no third-party packages. From the repository root:
 
 ```sh
 python3 tests/check_public_files.py
-python3 -m unittest tests/check_public_files_test.py
+python3 -m unittest discover -s tests -p "*_test.py"
 ```
 
 These check the public documents and the example configuration (privacy

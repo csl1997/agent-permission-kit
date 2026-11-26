@@ -1,0 +1,567 @@
+#!/usr/bin/env python3
+"""Tests for tools/generate_codex.py and tools/install_codex.py.
+
+Usage: python3 -m unittest discover -s tests -p "*_test.py"
+Standard library only (Python 3.11 or newer). Every CLI run is a subprocess
+with a scratch HOME, CODEX_HOME, working directory and bytecode prefix inside
+one physically resolved temporary directory; nothing else is read or written.
+All commands, hosts and paths are fakes. The optional `codex execpolicy check`
+test only evaluates argv lists and is skipped, as unverified, without codex.
+"""
+
+import sys
+
+if sys.version_info < (3, 11):
+    sys.exit("generate_codex_test.py requires Python 3.11 or newer (tomllib)")
+sys.dont_write_bytecode = True
+
+import ast
+import contextlib
+import datetime as dt
+import io
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+GENERATE = ROOT / "tools" / "generate_codex.py"
+INSTALL = ROOT / "tools" / "install_codex.py"
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tests"))
+import generate_codex as G  # noqa: E402
+import install_codex as I  # noqa: E402
+
+RULES_NAME = "agent_permission_kit.rules"
+FUTURE = "2999-12-31T23:59:59Z"
+AT = chr(64)
+
+
+def toml_value(value):
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{k} = {toml_value(v)}" for k, v in value.items()) + " }"
+    return json.dumps(value)
+
+
+def config(mode="normal", workspaces=("~/project",), domains=(), allow=None, deny=None, cats=None, tail=""):
+    def table(name, given):
+        given = given or {}
+        return f"[{name}]\n" + "".join(
+            f"{k} = {toml_value(list(given.get(k, [])))}\n"
+            for k in ("command_prefixes", "paths", "domains", "tools", "categories")
+        )
+
+    cats = {c: {} for c in G.BUILTIN} | (cats or {})
+    text = f"mode = {toml_value(mode)}\nworkspaces = {toml_value(list(workspaces))}\n"
+    text += f"[network]\nallowed_domains = {toml_value(list(domains))}\n"
+    text += table("always_allow", allow) + table("always_deny", deny)
+    for cid, matchers in cats.items():
+        text += f'[dangerous_categories.{cid}]\ndescription = "Fake."\nmatchers = {toml_value(matchers)}\n'
+    return text + "[learning]\nenabled = false\n[notify]\non_timeout = true\n" + tail
+
+
+def learned(name, expires=FUTURE, extra=""):
+    return f'[[learned_rules]]\nargv = ["{name}"]\n{extra}expires = {expires}\n'
+
+
+def section(out, title):
+    found = re.search(rf"^----- BEGIN {title} -----\n(.*?)^----- END {title} -----$", out, re.S | re.M)
+    return found.group(1) if found else None
+
+
+def rules_in(text):
+    found = {}
+    for line in text.splitlines():
+        if line.startswith("prefix_rule("):
+            call = ast.parse(line, mode="eval").body
+            kw = {k.arg: ast.literal_eval(k.value) for k in call.keywords}
+            found[tuple(kw["pattern"])] = kw["decision"]
+    return found
+
+
+def tree(root):
+    """Relative path -> bytes (files), link target (symlinks), None (directories) or a
+    ("special", type) marker (fifos, sockets, devices); nothing is followed or opened
+    except regular files."""
+    found = {}
+    for base, dirs, files in os.walk(root):
+        for name in dirs + files:
+            path = os.path.join(base, name)
+            rel = os.path.relpath(path, root)
+            mode = os.lstat(path).st_mode
+            if stat.S_ISLNK(mode):
+                found[rel] = os.readlink(path)
+            elif stat.S_ISDIR(mode):
+                found[rel] = None
+            elif stat.S_ISREG(mode):
+                found[rel] = Path(path).read_bytes()
+            else:
+                found[rel] = ("special", stat.S_IFMT(mode))
+    return found
+
+
+class Result:
+    def __init__(self, proc):
+        self.rc, self.out, self.err = proc.returncode, proc.stdout.decode(), proc.stderr.decode()
+
+    def __repr__(self):
+        return f"rc={self.rc}\n--stdout--\n{self.out}\n--stderr--\n{self.err}"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="apk-codex-")))
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+        self.home, self.work, self.aux, self.pyc = (self.tmp / n for n in ("home", "work", "aux", "pyc"))
+        self.target = self.tmp / "rules_dir"
+        for d in (self.home / ".codex" / "rules", self.work, self.aux, self.pyc, self.target):
+            d.mkdir(parents=True)
+        (self.home / ".codex" / "config.toml").write_text('model = "fake"\n')
+        (self.target / "other.rules").write_text('prefix_rule(pattern = ["fakekeep"], decision = "prompt")\n')
+        self.env = {
+            "PATH": os.environ.get("PATH", ""), "HOME": str(self.home),
+            "CODEX_HOME": str(self.tmp / "elsewhere"), "PYTHONPYCACHEPREFIX": str(self.pyc),
+            "PYTHONUTF8": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CEILING_DIRECTORIES": str(self.tmp),
+        }
+        self.before_pycache = set(ROOT.joinpath("tools").rglob("__pycache__"))
+
+    def tearDown(self):
+        self.assertEqual(self.before_pycache, set(ROOT.joinpath("tools").rglob("__pycache__")))
+        self.assertEqual([], list(self.pyc.rglob("*")), "bytecode must not be written")
+
+    def cfg(self, text=None, **kw):
+        path = self.aux / "agent-permission.toml"
+        path.write_text(config(**kw) if text is None else text, encoding="utf-8")
+        return path
+
+    def run_tool(self, script, *args, cwd=None):
+        proc = subprocess.run([sys.executable, "-B", str(script), *map(str, args)], cwd=str(cwd or self.work),
+                              env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        return Result(proc)
+
+    def gen(self, **kw):
+        result = self.run_tool(GENERATE, "--config", self.cfg(**kw))
+        self.assertEqual(0, result.rc, result)
+        return result
+
+    def rules(self, **kw):
+        return rules_in(section(self.gen(**kw).out, "RULES"))
+
+    def install(self, *args, **kw):
+        return self.run_tool(INSTALL, "--config", self.aux / "agent-permission.toml", *args, **kw)
+
+    def assert_clean_failure(self, result, secret=None):
+        self.assertNotEqual(0, result.rc, result)
+        self.assertNotIn("Traceback", result.err, result)
+        self.assertNotIn("BEGIN", result.out, "nothing may be printed on failure")
+        if secret:
+            self.assertNotIn(secret, result.out + result.err)
+
+
+class GeneratorTest(Base):
+    def test_three_blocks_and_determinism(self):
+        first = self.gen()
+        for title in ("RULES", "TOML SNIPPET", "COVERAGE REPORT"):
+            self.assertIsNotNone(section(first.out, title), title)
+        self.assertEqual(first.out, self.gen().out)
+
+    def test_decisions_by_mode(self):
+        for mode in ("strict", "normal"):
+            rules = self.rules(mode=mode)
+            for argv in (("git", "push"), ("rm",), ("rmdir",), ("unlink",), ("git", "clean"), ("git", "rm")):
+                self.assertEqual("prompt", rules[argv], (mode, argv))
+        self.assertEqual({}, self.rules(mode="full"))
+
+    def test_lists_categories_and_conflicts(self):
+        cats = {"payment": {"command_prefixes": [["fakepay"]]}, "fake_deploy": {"command_prefixes": [["fakedeploy", "--prod"]]}}
+        allow = {"command_prefixes": [["fakecli"], ["fakeboth"], ["git", "push"]]}
+        deny = {"command_prefixes": [["fakecli", "wipe"], ["fakeboth"], ["fakeboth"]]}
+        result = self.gen(allow=allow, deny=deny, cats=cats)
+        rules = rules_in(section(result.out, "RULES"))
+        self.assertEqual("allow", rules[("fakecli",)])
+        self.assertEqual("forbidden", rules[("fakecli", "wipe")])
+        self.assertEqual("forbidden", rules[("fakeboth",)])
+        self.assertEqual("prompt", rules[("git", "push")], "prompt beats allow")
+        self.assertEqual("prompt", rules[("fakepay",)])
+        self.assertEqual("prompt", rules[("fakedeploy", "--prod")])
+        self.assertEqual(1, section(result.out, "RULES").count('"fakeboth"'))
+        self.assertIn("conflict:", section(result.out, "COVERAGE REPORT"))
+        full = self.rules(mode="full", allow=allow, deny=deny, cats=cats)
+        self.assertEqual({("fakecli",): "allow", ("fakecli", "wipe"): "forbidden", ("fakeboth",): "forbidden", ("git", "push"): "allow"}, full)
+
+    def test_literals_round_trip_and_control_characters(self):
+        argv = ["fakeecho", 'quo"te\'s', "naïve ☃", "back\\slash", "tab\there", "line1\nline2", "cr\rx"]
+        rules = self.rules(deny={"command_prefixes": [argv]})
+        self.assertEqual("forbidden", rules[tuple(argv)])
+        for bad in ("\x01", "\x7f", "\x85"):
+            result = self.run_tool(GENERATE, "--config", self.cfg(deny={"command_prefixes": [["fakeecho", "a" + bad]]}))
+            self.assert_clean_failure(result)
+            self.assertIn("control character", result.err)
+
+    def test_snippet_profile_network_and_workspaces(self):
+        result = self.gen(workspaces=["~/fake-ws", "/fake/abs ws", "rel-root"], domains=["Allowed.Example.com", "both.example.com"],
+                          allow={"domains": ["both.example.com", "unlisted.example.com"]},
+                          deny={"domains": ["both.example.com", "blocked.example.com"]})
+        data = tomllib.loads(section(result.out, "TOML SNIPPET"))
+        profile = data["permissions"]["agent_permission_kit"]
+        self.assertEqual("agent_permission_kit", data["default_permissions"])
+        self.assertEqual({"network_proxy": True}, data["features"])
+        self.assertEqual(":workspace", profile["extends"])
+        self.assertEqual({"~/fake-ws": True, "/fake/abs ws": True}, profile["workspace_roots"])
+        self.assertTrue(profile["network"]["enabled"])
+        self.assertEqual({"allowed.example.com": "allow", "both.example.com": "deny", "blocked.example.com": "deny"},
+                         profile["network"]["domains"])
+        report = section(result.out, "COVERAGE REPORT")
+        self.assertIn('workspaces[2] = "rel-root"', report)
+        self.assertIn("always_allow.domains[1]: not in network.allowed_domains; not added", report)
+
+    def test_snippet_without_domains_denies_network(self):
+        data = tomllib.loads(section(self.gen().out, "TOML SNIPPET"))
+        self.assertNotIn("features", data)
+        network = data["permissions"]["agent_permission_kit"]["network"]
+        self.assertEqual({"enabled": False}, network)
+        deny_only = tomllib.loads(section(self.gen(deny={"domains": ["blocked.example.com"]}).out, "TOML SNIPPET"))
+        self.assertFalse(deny_only["permissions"]["agent_permission_kit"]["network"]["enabled"])
+
+    def test_report_gaps_warnings_and_categories(self):
+        cats = {"fake_site": {"paths": ["site/**"], "tools": ["FakeTool"], "domains": ["site.example.com"]}}
+        result = self.gen(allow={"command_prefixes": [["fakecli"]], "tools": ["FakeAllow"]},
+                          deny={"paths": ["fake_dist/**"], "categories": ["payment"]}, cats=cats)
+        report = section(result.out, "COVERAGE REPORT")
+        for line in ('always_allow.tools[0] = "FakeAllow"', 'always_deny.paths[0] = "fake_dist/**"',
+                     'always_deny.categories[0] = "payment": semantic category, not a command prefix',
+                     'dangerous_categories.fake_site.matchers.paths[0] = "site/**"',
+                     'dangerous_categories.fake_site.matchers.tools[0] = "FakeTool"',
+                     'dangerous_categories.fake_site.matchers.domains[0] = "site.example.com"'):
+            self.assertIn(line, report)
+        for cid in ("external_message", "payment"):
+            self.assertRegex(report, rf"category {cid}: no command prefix: advisory only, not enforced")
+        for topic in ("approval_timeout_seconds", "learning", "temp_file_patterns", "no default-deny", "MCP", "unverified"):
+            self.assertIn(topic, report)
+        self.assertIn("OUTSIDE the sandbox without a prompt", report)
+        self.assertIn("OUTSIDE the sandbox without a prompt", result.err)
+
+    def test_ttl_boundary_is_exact(self):
+        exp = dt.datetime(2030, 1, 1, tzinfo=dt.timezone.utc)
+        entry = {"argv": ["fakelearn"], "expires": exp}
+        self.assertEqual("expired", G.learned_status(entry, exp))
+        self.assertEqual("active", G.learned_status(entry, exp - dt.timedelta(microseconds=1)))
+        shifted = {"argv": ["fakelearn"], "match": "prefix", "expires": exp.astimezone(dt.timezone(dt.timedelta(hours=5)))}
+        self.assertEqual("expired", G.learned_status(shifted, exp))
+        for bad in ({}, {"argv": ["x"]}, {"argv": [], "expires": exp}, {"argv": ["x"], "expires": exp, "match": "glob"},
+                    {"argv": ["x"], "expires": exp.replace(tzinfo=None)}, {"argv": ["x"], "expires": FUTURE}, "text"):
+            self.assertEqual("invalid", G.learned_status(bad, exp), bad)
+
+    def test_learned_rules_are_reported_not_emitted_or_printed(self):
+        tail = (learned("fakelearn-future") + learned("fakelearn-past", "2001-01-01T00:00:00Z", 'match = "prefix"\n')
+                + learned("fakelearn-naive", "2999-12-31T23:59:59") + learned("fakelearn-quoted", f'"{FUTURE}"')
+                + '[[learned_rules]]\nargv = ["fakelearn-missing"]\n')
+        result = self.gen(tail=tail)
+        self.assertNotIn("fakelearn", result.out + result.err)
+        lines = [l for l in section(result.out, "COVERAGE REPORT").splitlines() if l.startswith("learned_rules[")]
+        self.assertEqual(5, len(lines))
+        for index, word in enumerate(("report-only", "expired", "invalid", "invalid", "invalid")):
+            self.assertIn(word, lines[index])
+
+    def test_malformed_and_invalid_configs_fail_cleanly(self):
+        good = config()
+        bad_cat = good.replace("[dangerous_categories.payment]", "[x.payment]")
+        cases = {
+            "syntax": 'mode = "normal\nsecret_marker_value = 1\n', "duplicate": "secret_marker_key = 1\nsecret_marker_key = 2\n" + good,
+            "empty": "", "mode": config(mode="yolo"), "mode type": good.replace('"normal"', "3", 1), "no builtin": bad_cat,
+            "empty argv": config(deny={"command_prefixes": [[]]}), "flat prefix": config(deny={"command_prefixes": ["secret_marker"]}),
+            "argv type": config(deny={"command_prefixes": [["fakecli", 1]]}), "unknown field": good.replace("[always_deny]\n", "[always_deny]\nsecret_marker = []\n"),
+            "custom no matcher": config(cats={"fake_custom": {}}), "workspace dots": config(workspaces=["/fake/../x"]),
+            "workspace broad": config(workspaces=["/"]), "wildcard host": config(domains=["*.example.com"]),
+            "host url": config(domains=["https://sub.example.com/x"]), "single label": config(allow={"domains": ["localhost"]}),
+            "not utf8": None,
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                path = self.cfg(text or "")
+                if text is None:
+                    path.write_bytes(b"\xff\xfe\x00")
+                result = self.run_tool(GENERATE, "--config", path)
+                self.assert_clean_failure(result, secret="secret_marker")
+        self.assert_clean_failure(self.run_tool(GENERATE, "--config", self.aux / "absent.toml"))
+        self.assert_clean_failure(self.run_tool(GENERATE))
+
+    def test_config_defaults_to_work_directory_file(self):
+        (self.work / "agent-permission.toml").write_text(config(deny={"command_prefixes": [["fakedefault"]]}), encoding="utf-8")
+        result = self.run_tool(GENERATE)
+        self.assertEqual(0, result.rc, result)
+        self.assertEqual("forbidden", rules_in(section(result.out, "RULES"))[("fakedefault",)])
+
+
+class InstallerTest(Base):
+    def apply(self, target=None, **kw):
+        self.cfg(**kw)
+        return self.install("--target-dir", target or self.target, "--apply")
+
+    def test_preview_is_default_and_writes_nothing(self):
+        self.cfg(deny={"command_prefixes": [["fakecli", "wipe"]]})
+        missing = self.tmp / "not" / "yet" / "rules"
+        before = tree(self.tmp)
+        for target in (self.target, missing):
+            result = self.install("--target-dir", target)
+            self.assertEqual(0, result.rc, result)
+            self.assertIn("PREVIEW", result.out)
+            self.assertIn(str(Path(target) / RULES_NAME), result.out)
+            self.assertIn('+prefix_rule(pattern = ["fakecli", "wipe"], decision = "forbidden")', result.out)
+            for title in ("DIFF", "TOML SNIPPET", "COVERAGE REPORT"):
+                self.assertIsNotNone(section(result.out, title))
+        self.assertEqual(before, tree(self.tmp))
+
+    def test_preview_diff_against_existing_file(self):
+        (self.target / RULES_NAME).write_text("# old fake line\n")
+        self.cfg()
+        before = tree(self.tmp)
+        lines = self.install("--target-dir", self.target).out.splitlines()
+        self.assertIn("-# old fake line", lines)
+        self.assertTrue(any(l.startswith("+++ ") for l in lines))
+        self.assertEqual(before, tree(self.tmp))
+
+    def test_apply_new_file_with_verified_readback(self):
+        generated = section(self.gen().out, "RULES")
+        before = tree(self.tmp)
+        result = self.apply()
+        self.assertEqual(0, result.rc, result)
+        self.assertIn("verified: byte-for-byte readback matches", result.out)
+        after = tree(self.tmp)
+        self.assertEqual({f"rules_dir/{RULES_NAME}"}, set(after) - set(before))
+        self.assertEqual(generated.encode(), after[f"rules_dir/{RULES_NAME}"])
+        self.assertEqual({k: v for k, v in before.items()}, {k: after[k] for k in before})
+
+    def test_apply_creates_missing_directories_and_leaves_others(self):
+        result = self.apply(self.tmp / "new" / "deeper")
+        self.assertEqual(0, result.rc, result)
+        self.assertTrue((self.tmp / "new" / "deeper" / RULES_NAME).is_file())
+        self.assertEqual('model = "fake"\n', (self.home / ".codex" / "config.toml").read_text())
+
+    def test_overwrite_makes_exclusive_bak_and_unchanged_is_noop(self):
+        (self.target / RULES_NAME).write_text("# previous fake\n")
+        self.assertEqual(0, self.apply(deny={"command_prefixes": [["fakecli", "one"]]}).rc)
+        backups = [n for n in os.listdir(self.target) if n.endswith(".bak")]
+        self.assertEqual(1, len(backups), backups)
+        self.assertTrue(backups[0].startswith(RULES_NAME + "."))
+        self.assertRegex(backups[0], r"\.\d{8}T\d{12}Z(-\d+)?\.bak$")
+        self.assertEqual("# previous fake\n", (self.target / backups[0]).read_text())
+        self.assertEqual({"other.rules", RULES_NAME}, {n for n in os.listdir(self.target) if n.endswith(".rules")})
+        before = tree(self.tmp)
+        again = self.install("--target-dir", self.target, "--apply")
+        self.assertEqual(0, again.rc, again)
+        self.assertIn("no-op", again.out)
+        self.assertEqual(before, tree(self.tmp), "an unchanged file needs no backup and no write")
+        self.assertEqual(0, self.apply(deny={"command_prefixes": [["fakecli", "two"]]}).rc)
+        self.assertEqual(2, len([n for n in os.listdir(self.target) if n.endswith(".bak")]))
+
+    def test_readback_mismatch_fails_and_never_claims_success(self):
+        self.cfg()
+        for existing in (None, "# keep me\n"):
+            if existing:
+                (self.target / RULES_NAME).write_text(existing)
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(I, "readback", return_value=b"tampered"):
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = I.main(["--config", str(self.aux / "agent-permission.toml"), "--target-dir", str(self.target), "--apply"])
+            self.assertEqual(1, rc)
+            self.assertNotIn("verified", out.getvalue())
+            self.assertRegex(err.getvalue(), r"FAILED|failed")
+        self.assertEqual("# keep me\n", (self.target / RULES_NAME).read_text(), "a failed backup must leave the target alone")
+
+    def test_config_defaults_to_work_directory_file(self):
+        before = tree(self.tmp)
+        for flags in ((), ("--apply",)):
+            self.assert_clean_failure(self.run_tool(INSTALL, "--target-dir", self.target, *flags))
+        self.assertEqual(before, tree(self.tmp), "an absent default config must write nothing")
+        (self.work / "agent-permission.toml").write_text(config(deny={"command_prefixes": [["fakedefault"]]}), encoding="utf-8")
+        preview = self.run_tool(INSTALL, "--target-dir", self.target)
+        self.assertEqual(0, preview.rc, preview)
+        self.assertIn('+prefix_rule(pattern = ["fakedefault"], decision = "forbidden")', preview.out)
+        applied = self.run_tool(INSTALL, "--target-dir", self.target, "--apply")
+        self.assertEqual(0, applied.rc, applied)
+        self.assertIn("fakedefault", (self.target / RULES_NAME).read_text())
+
+    def test_invalid_config_apply_writes_nothing(self):
+        self.cfg('mode = "yolo"\n')
+        before = tree(self.tmp)
+        self.assert_clean_failure(self.install("--target-dir", self.target, "--apply"))
+        self.assertEqual(before, tree(self.tmp))
+
+    def test_unsafe_targets_are_refused_without_disclosure(self):
+        self.cfg()
+        real = self.tmp / "real_parent"
+        (real / "rules").mkdir(parents=True)
+        victim = self.aux / "victim.txt"
+        victim.write_text("do not touch\n")
+        secret = self.aux / "secret_marker.txt"
+        secret.write_text("secret_marker_content\n")
+        try:
+            os.symlink(real, self.tmp / "link_parent")
+            os.symlink(real, self.tmp / "link_dir")
+            os.symlink(victim, self.target / RULES_NAME)
+            hard = self.tmp / "hard"
+            hard.mkdir()
+            os.link(secret, hard / RULES_NAME)
+            fifo = self.tmp / "fifo"
+            fifo.mkdir()
+            os.mkfifo(fifo / RULES_NAME)
+        except (OSError, AttributeError, NotImplementedError):
+            self.skipTest("links or fifos unsupported here; safety unverified")
+        cases = [self.tmp / "link_dir", self.tmp / "link_parent" / "rules", self.target, hard, fifo, victim,
+                 self.tmp / "a" / ".." / "rules_dir"]
+        for target in cases:
+            for flags in ((), ("--apply",)):
+                with self.subTest(target=target.name, flags=flags):
+                    before = tree(self.tmp)
+                    result = self.install("--target-dir", target, *flags)
+                    self.assert_clean_failure(result, secret="secret_marker_content")
+                    self.assertEqual(before, tree(self.tmp))
+        self.assertEqual("do not touch\n", victim.read_text())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX directory permissions required")
+    def test_readonly_directory_apply_fails_without_changes_or_success(self):
+        self.cfg()
+        (self.target / RULES_NAME).write_text("# keep me\n")
+        original_mode = stat.S_IMODE(self.target.stat().st_mode)
+        try:
+            os.chmod(self.target, 0o500)
+            probe = self.target / "write_probe"
+            try:
+                probe.write_text("x")
+            except OSError:
+                pass
+            else:
+                probe.unlink()
+                self.skipTest("directory writes not prohibited here (running as root?); readonly failure unverified")
+            before = tree(self.tmp)
+            result = self.install("--target-dir", self.target, "--apply")
+            self.assertNotEqual(0, result.rc, result)
+            self.assertNotIn("Traceback", result.err, result)
+            self.assertNotIn("verified", result.out, result)
+            self.assertEqual(before, tree(self.tmp), "a failed apply must change nothing")
+        finally:
+            os.chmod(self.target, original_mode)
+        self.assertEqual("# keep me\n", (self.target / RULES_NAME).read_text())
+        self.assertEqual([], [n for n in os.listdir(self.target) if n.endswith(".bak")])
+
+    def test_user_scope_ignores_codex_home(self):
+        self.cfg()
+        result = self.install("--scope", "user")
+        self.assertEqual(0, result.rc, result)
+        self.assertIn(str(self.home / ".codex" / "rules" / RULES_NAME), result.out)
+        self.assertNotIn("elsewhere", result.out)
+        self.assertEqual(0, self.install("--scope", "user", "--apply").rc)
+        self.assertTrue((self.home / ".codex" / "rules" / RULES_NAME).is_file())
+        self.assertFalse((self.tmp / "elsewhere").exists())
+        self.assertEqual('model = "fake"\n', (self.home / ".codex" / "config.toml").read_text())
+
+    def test_project_scope_uses_git_toplevel_and_worktrees(self):
+        if shutil.which("git", path=self.env["PATH"]) is None:
+            self.skipTest("git not available; project scope unverified")
+        repo = self.tmp / "repo"
+        (repo / "sub").mkdir(parents=True)
+        identity = ["-c", "user.name=Fake", "-c", f"user.email=fake{AT}example.com"]
+        for args in (["init", "-q"], [*identity, "commit", "-q", "--allow-empty", "-m", "i"],
+                     ["worktree", "add", "-q", str(self.tmp / "wt"), "-b", "fake-branch"]):
+            subprocess.run(["git", *args], cwd=repo, env=self.env, check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+        self.cfg()
+        before = tree(self.tmp)
+        result = self.install(cwd=repo / "sub")
+        self.assertEqual(0, result.rc, result)
+        self.assertIn(str(repo / ".codex" / "rules" / RULES_NAME), result.out)
+        self.assertEqual(before, tree(self.tmp), "preview must not create .codex")
+        self.assertEqual(0, self.install("--apply", cwd=self.tmp / "wt").rc)
+        self.assertTrue((self.tmp / "wt" / ".codex" / "rules" / RULES_NAME).is_file())
+        self.assertFalse((repo / ".codex").exists())
+        explicit = self.install("--scope", "project", cwd=repo / "sub")
+        self.assertEqual(result.out, explicit.out)
+
+    def test_project_scope_outside_repository_fails(self):
+        self.cfg()
+        before = tree(self.tmp)
+        for flags in ((), ("--apply",)):
+            self.assert_clean_failure(self.install(*flags))
+        self.assertEqual(before, tree(self.tmp))
+
+
+class PublicCheckCoverageTest(unittest.TestCase):
+    """The public-file checker scans the adapter's tools, doc and test; nothing is weakened."""
+
+    def test_new_files_are_scanned_and_planted_sensitive_sample_is_reported(self):
+        import check_public_files as C
+
+        added = ("docs/adapters_codex.md", "tools/generate_codex.py", "tools/install_codex.py", "tests/generate_codex_test.py")
+        for rel in added:
+            self.assertIn(rel, C.FILES)
+        sample = "/U" + "sers/fakeperson/project\n"  # split fake sample, never matched in this source
+        with tempfile.TemporaryDirectory() as raw:
+            root = os.path.realpath(raw)
+            for rel in added:
+                path = os.path.join(root, *rel.split("/"))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                Path(path).write_text(sample, encoding="utf-8")
+            errors, _ = C.run(root)
+        for rel in added:
+            self.assertIn(f"{rel}: macOS home path detected on line(s) 1", errors)
+
+
+class CodexExecpolicyTest(Base):
+    """Evaluates installed rules with `codex execpolicy check`; evaluation only."""
+
+    def decision(self, rules_file, argv):
+        proc = subprocess.run([self.codex, "execpolicy", "check", "--rules", str(rules_file), "--", *argv],
+                              env=self.env, cwd=str(self.work), capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        return json.loads(proc.stdout).get("decision")
+
+    def setUp(self):
+        super().setUp()
+        self.codex = shutil.which("codex", path=self.env["PATH"])
+        if not self.codex:
+            self.skipTest("codex binary not found; execpolicy integration UNVERIFIED")
+        try:
+            helped = subprocess.run([self.codex, "execpolicy", "--help"], env=self.env, cwd=str(self.work),
+                                    capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+            has_check = helped.returncode == 0 and re.search(rb"\bcheck\b", helped.stdout + helped.stderr) is not None
+        except (OSError, subprocess.TimeoutExpired):
+            has_check = False
+        if not has_check:
+            self.skipTest("codex execpolicy check not available; integration UNVERIFIED")
+        probe = self.aux / "probe.rules"
+        probe.write_text('prefix_rule(pattern = ["fakeprobe"], decision = "forbidden")\n')
+        try:
+            calibrated = self.decision(probe, ["fakeprobe", "x"]) == "forbidden"
+        except (AssertionError, ValueError, OSError, subprocess.TimeoutExpired):
+            calibrated = False
+        if not calibrated:
+            self.skipTest("codex execpolicy not understood; integration UNVERIFIED")
+
+    def test_installed_rules_evaluate_as_designed(self):
+        odd = ["fakeecho", 'quo"te\'s', "naïve ☃", "back\\slash"]
+        result = self.apply_config(
+            allow={"command_prefixes": [["fakecli"]]}, deny={"command_prefixes": [["fakecli", "wipe"], odd]},
+            cats={"fake_deploy": {"command_prefixes": [["fakedeploy", "--prod"]]}})
+        self.assertEqual(0, result.rc, result)
+        rules_file = self.target / RULES_NAME
+        for argv, expected in ((["fakecli", "status"], "allow"), (["fakecli", "wipe", "now"], "forbidden"),
+                               (["fakedeploy", "--prod"], "prompt"), (["git", "push", "origin"], "prompt"),
+                               ([*odd, "extra"], "forbidden"), (["fakedeploy", "--dry"], None)):
+            with self.subTest(argv=argv):
+                self.assertEqual(expected, self.decision(rules_file, argv))
+
+    def apply_config(self, **kw):
+        self.cfg(**kw)
+        return self.run_tool(INSTALL, "--config", self.aux / "agent-permission.toml", "--target-dir", self.target, "--apply")
+
+
+if __name__ == "__main__":
+    unittest.main()
