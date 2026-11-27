@@ -102,7 +102,7 @@ def check_chain(directory):
     return None
 
 
-def inspect(path):
+def inspect(path, limit=MAX_RULES, what="existing rules file"):
     """(bytes, lstat) of a safe regular file, (None, None) if absent; never follows links."""
     try:
         info = os.lstat(path)
@@ -117,9 +117,9 @@ def inspect(path):
         opened = os.fstat(handle.fileno())
         if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino) or not stat.S_ISREG(opened.st_mode):
             raise Failure(["file changed while being checked"])
-        data = handle.read(MAX_RULES + 1)
-    if len(data) > MAX_RULES:
-        raise Failure(["existing rules file is too large"])
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise Failure([f"{what} is too large"])
     return data, info
 
 
@@ -127,11 +127,12 @@ def readback(path):
     return inspect(path)[0]
 
 
-def write_backup(directory, data):
+def write_backup(directory, data, name=RULES_NAME, reader=None):
+    reader = reader or readback
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     for n in range(100):
-        path = os.path.join(directory, f"{RULES_NAME}.{stamp}{'-%d' % n if n else ''}.bak")
+        path = os.path.join(directory, f"{name}.{stamp}{'-%d' % n if n else ''}.bak")
         try:
             fd = os.open(path, flags, 0o600)
         except FileExistsError:
@@ -140,13 +141,13 @@ def write_backup(directory, data):
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        if readback(path) != data:
+        if reader(path) != data:
             raise Failure(["backup verification failed; target not replaced"])
         return path
     raise Failure(["could not create a unique backup name"])
 
 
-def install(directory, target, new, old, info, first_missing):
+def install(directory, target, new, old, info, first_missing, name=RULES_NAME, reader=None, new_mode=0o644):
     """Writes the rules file; returns (backup path or None, created dir count)."""
     parts = Path(directory).parts
     for i in range(first_missing or len(parts) + 1, len(parts) + 1):
@@ -154,14 +155,14 @@ def install(directory, target, new, old, info, first_missing):
         if is_link(os.lstat(Path(*parts[:i]))):
             raise Failure(["created directory is a link; refusing"])
     created = 0 if first_missing is None else len(parts) - first_missing + 1
-    backup = write_backup(directory, old) if old is not None and old != new else None
-    fd, tmp = tempfile.mkstemp(prefix=f".{RULES_NAME}.", suffix=".tmp", dir=directory)
+    backup = write_backup(directory, old, name, reader) if old is not None and old != new else None
+    fd, tmp = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=directory)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(new)
             handle.flush()
             if hasattr(os, "fchmod"):
-                os.fchmod(handle.fileno(), stat.S_IMODE(info.st_mode) if info else 0o644)
+                os.fchmod(handle.fileno(), stat.S_IMODE(info.st_mode) if info else new_mode)
             os.fsync(handle.fileno())
         if check_chain(directory) is not None:
             raise Failure(["rules directory vanished during install"])

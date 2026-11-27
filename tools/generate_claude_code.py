@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""Translate agent-permission.toml into a Claude Code permissions fragment and a report.
+
+Usage: python3 -B tools/generate_claude_code.py [--config agent-permission.toml]
+(--config defaults to ./agent-permission.toml). Standard library only (Python 3.11
+or newer). Prints two blocks to stdout (a JSON settings fragment holding the
+allow, ask and deny arrays for manual merge, and a coverage report) and writes
+nothing. The config path must be a safe regular .toml file outside any .claude
+location; user settings and account files are never read. Diagnostics name
+fields and indexes, never raw input values. Selectors that cannot be expressed
+safely are reported by structural index and omitted, never widened.
+"""
+
+import sys
+
+if sys.version_info < (3, 11):
+    sys.exit("generate_claude_code.py requires Python 3.11 or newer (tomllib)")
+sys.dont_write_bytecode = True
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import tomllib
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import generate_codex as GC  # noqa: E402
+import install_codex as IC  # noqa: E402  (safe file primitives only)
+
+Failure = GC.Failure
+block = GC.block
+SETTINGS_NAME = "agent-permission-kit.settings.json"
+LISTS = ("allow", "ask", "deny")
+RANK = {"allow": 0, "ask": 1, "deny": 2}
+BUILTIN_TOOLS = ("Bash", "Read", "Edit", "Write", "WebFetch", "WebSearch")
+# Narrow ASCII sets: no whitespace, quotes, shell punctuation, globs or parameter characters.
+BASH_TOKEN = re.compile(r"[A-Za-z0-9_./=-]+", re.ASCII)
+PATH_PART = re.compile(r"[A-Za-z0-9_.*-]+", re.ASCII)
+ROOT_PART = re.compile(r"[A-Za-z0-9_.-]+", re.ASCII)
+TOOL_PART = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?", re.ASCII)
+WINDOWS = re.compile(r"[A-Za-z]:")
+# Settings and account names that no config or target path may contain.
+PROTECTED = frozenset({".claude.json", "settings.json", "settings.local.json", ".credentials.json"})
+LEARNED_KEYS = {"argv", "match", "expires"}
+
+LEARNED_TEXT = {
+    "invalid": "ignored: invalid or missing field, or unknown key; not emitted",
+    "expired": "expired (now >= expires): treated as absent; not emitted",
+    "active": "valid but report-only: standing allow rules are permanent, not suited to learned expiry; never emitted",
+}
+FIXED_GAPS = (
+    "native precedence (documented by Claude Code, not verified here): deny is evaluated first, then ask, "
+    "then allow, and the first match decides. Overlapping patterns are kept as independent entries, never "
+    "merged, narrowed or widened, so a broad deny or ask overrides a narrower allow. Only exactly "
+    "identical entries are collapsed, strongest first (deny > ask > allow).",
+    "mode semantics: strict and normal only add native ask entries; strict's two confirmations and normal's "
+    "single approval are not enforced. full adds no ask entries and does not change native defaults.",
+    "semantic categories: external_message and payment have no command or tool meaning; only explicit "
+    "matchers added to them are translated (partial), and uncertainty asks are not enforced.",
+    "double confirmation, approval context, approval_timeout_seconds and notify.on_timeout: not enforced.",
+    "temp classification: temp_file_patterns and 'created in this task' are not translated; delete prefixes "
+    "ask even for temp files, and other deletion routes (editors, scripts, mv, find -delete) are not covered.",
+    "expiry and learning: learned rules are never emitted and learning settings are not enforced. Emitted "
+    "rules in the allow array have no automatic expiry, so they are not suitable for learned expiry; ask and "
+    "deny are not allow. A universal expiry (TTL) for an interactive human approval prompt is unverified; "
+    "no timeout behavior is assumed.",
+    "scope: workspaces and network.allowed_domains are not enforced and no sandbox or network setting is "
+    "generated; network.allowed_domains is report-only. Roots only anchor root-relative path selectors. "
+    "WebFetch entries do not cover network commands run through Bash.",
+    "sandbox: Claude Code's sandbox, if you enable it, applies to shell commands such as Bash and their "
+    "subprocesses, excluding built-in file tools, MCP and hooks. Read and Edit entries do not constrain "
+    "arbitrary subprocesses. Optional sandbox setup is manual: see the official sandboxing and settings "
+    "docs; no sandbox keys are emitted.",
+    "dontAsk: in Claude Code's dontAsk permission mode, calls that would prompt are denied. This is a "
+    "denial, not an approval and not a timeout, so ask entries act as denials there; whether an ask entry "
+    "prompts at all depends on the permission mode.",
+    "path entries are Read and Edit entries only, never Write(path); the version-dependent forms Read(*) "
+    "and Edit(*) are never emitted. Paths are not resolved on disk (no symlink or existence check).",
+    "MCP: only exact canonical mcp__server__tool names are emitted, never parenthesized MCP rules; per the "
+    "official permissions docs, parenthesized MCP rules are skipped in settings.",
+    "Bash entries are argument patterns ending in ' *'; wrappers, aliases, options placed before a "
+    "subcommand and compound or generated commands are not guaranteed to match. Tokens outside the safe "
+    "ASCII set are omitted and reported, never widened.",
+    "other tool integrations are covered only by exact tool names in always_allow, always_deny and matchers.",
+    "compatibility is provisional: no Claude Code CLI run has accepted this fragment here; runtime "
+    "precedence and acceptance are pending.",
+)
+
+
+# --- safe config reading --------------------------------------------------------
+
+
+def read_source(path):
+    """Parsed TOML of a safe regular .toml file; symlinks, links and special files are refused."""
+    full = IC.clean_path(path)
+    parts = [p.lower() for p in Path(full).parts]
+    if not full.lower().endswith(".toml") or ".claude" in parts or PROTECTED & set(parts):
+        raise Failure(["config: must be a .toml file outside any .claude or settings location"])
+    try:
+        if IC.check_chain(os.path.dirname(full)) is not None:
+            raise Failure(["config: unreadable"])
+        raw, _ = IC.inspect(full, limit=GC.MAX_CONFIG, what="config")
+    except OSError:
+        raise Failure(["config: unreadable"]) from None
+    if raw is None:
+        raise Failure(["config: unreadable"])
+    try:
+        return tomllib.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise Failure(["config: malformed TOML (or not UTF-8)"]) from None
+
+
+# --- selector translation -------------------------------------------------------
+
+
+def anchor(root):
+    """Claude path prefix for a configured root, or None when it cannot be written safely."""
+    if WINDOWS.match(root) or "\\" in root:
+        return None
+    if root.startswith("~/"):
+        head, rest = "~/", root[2:]
+    elif root.startswith("/") and not root.startswith("//"):
+        head, rest = "//", root[1:]
+    else:
+        return None
+    parts = rest.removesuffix("/").split("/")
+    if not all(ROOT_PART.fullmatch(p) and p not in (".", "..") for p in parts):
+        return None
+    return head + "/".join(parts)
+
+
+def path_patterns(value, anchors):
+    """(patterns, reason): explicit ~/ kept, OS-absolute /x -> //x, root-relative anchored per root."""
+    if value.startswith("!"):
+        return [], "gitignore negation is not supported"
+    if WINDOWS.match(value) or "\\" in value:
+        return [], "Windows path is not supported"
+    head = None
+    if value.startswith("~/"):
+        head, rest = "~/", value[2:]
+    elif value.startswith("~") or value.startswith("//"):
+        return [], "ambiguous anchor"
+    elif value.startswith("/"):
+        head, rest = "//", value[1:]
+    else:
+        rest = value
+    parts = rest.split("/")
+    if any(p in (".", "..") for p in parts):
+        return [], "traversal or current-directory component"
+    if not all(p == "**" or ("**" not in p and PATH_PART.fullmatch(p)) for p in parts):
+        return [], "empty component or characters outside the safe ASCII glob set"
+    if all("*" in p for p in parts):
+        return [], "bare wildcard would grant a whole tree"
+    if head:
+        return [head + rest], None
+    if not anchors:
+        return [], "no supported workspace root to anchor to"
+    return [f"{a}/{rest}" for a in anchors], None
+
+
+def mcp_tool(name):
+    parts = name.split("__")
+    return len(parts) == 3 and parts[0] == "mcp" and all(TOOL_PART.fullmatch(p) for p in parts[1:])
+
+
+def entries_for(key, value, anchors):
+    """(native entries, reason); the entries are empty exactly when a reason is given."""
+    if key == "command_prefixes":
+        if all(BASH_TOKEN.fullmatch(token) for token in value):
+            return [f"Bash({' '.join(value)} *)"], None
+        return [], "Bash token outside the narrow safe ASCII set"
+    if key == "paths":
+        patterns, reason = path_patterns(value, anchors)
+        return [f"{tool}({p})" for p in patterns for tool in ("Read", "Edit")], reason
+    if key == "domains":
+        host = GC.hosts([value], "domain", [])
+        return ([f"WebFetch(domain:{host[0]})"], None) if host else ([], "not an exact valid DNS domain")
+    if key == "tools":
+        if value in BUILTIN_TOOLS or mcp_tool(value):
+            return [value], None
+        return [], "not a documented built-in tool or a canonical mcp__server__tool name"
+    return [], "semantic category: no native matcher"
+
+
+def learned_state(entry, now):
+    if isinstance(entry, dict) and set(entry) - LEARNED_KEYS:
+        return "invalid"
+    return GC.learned_status(entry, now)
+
+
+def plural(n, one, many):
+    return f"{n} {one if n == 1 else many}"
+
+
+# --- translation ----------------------------------------------------------------
+
+
+def translate(cfg, workspaces, now):
+    wanted, gaps, catn = {}, [], {}
+    labels = {cid: cid if cid in GC.BUILTIN else f"custom entry {i}" for i, cid in enumerate(cfg.cats)}
+
+    def where(cid):
+        return f"dangerous_categories.{cid}" if cid in GC.BUILTIN else f"dangerous_categories[{labels[cid]}]"
+
+    anchors, seen = [], set()
+    for i, root in enumerate(workspaces):
+        if root in seen or root not in cfg.roots:
+            continue
+        seen.add(root)
+        prefix = anchor(root)
+        if prefix:
+            anchors.append(prefix)
+        else:
+            gaps.append(f"workspaces[{i}]: root form cannot be anchored; root-relative selectors skip it; not enforced")
+    anchors = list(dict.fromkeys(anchors))
+    gaps += [f"workspaces[{i}]: relative root, no safe anchor; omitted; not enforced" for i, _ in cfg.relative]
+
+    def emit(name, key, i, value, decision, source):
+        entries, reason = entries_for(key, value, anchors)
+        if reason:
+            gaps.append(f"{name}.{key}[{i}]: {reason}; omitted; not enforced")
+        for entry in entries:
+            wanted.setdefault(entry, {})[source] = decision
+        return len(entries)
+
+    for name, decision, selectors in (("always_deny", "deny", cfg.deny), ("always_allow", "allow", cfg.allow)):
+        for key in GC.SELECTORS:
+            for i, value in enumerate(selectors[key]):
+                emit(name, key, i, value, decision, name)
+    if cfg.mode != "full":
+        for cid, prefixes in GC.BUILTIN_PREFIXES.items():
+            for argv in prefixes:
+                wanted.setdefault(f"Bash({' '.join(argv)} *)", {})[f"category {cid}"] = "ask"
+                catn[cid] = catn.get(cid, 0) + 1
+        for cid, matchers in cfg.cats.items():
+            for key in GC.MATCHERS:
+                for i, value in enumerate(matchers[key]):
+                    catn[cid] = catn.get(cid, 0) + emit(
+                        f"{where(cid)}.matchers", key, i, value, "ask", f"category {labels[cid]}")
+
+    final = {entry: max(by.values(), key=RANK.get) for entry, by in wanted.items()}
+    conflicts = sorted({
+        "conflict: identical entry requested as " + " vs ".join(sorted(f"{d} by {s}" for s, d in by.items()))
+        + "; strictest kept"
+        for by in wanted.values() if len(set(by.values())) > 1
+    })
+    perms = {key: sorted(e for e, d in final.items() if d == key) for key in LISTS}
+    snippet = json.dumps({"permissions": perms}, indent=2, ensure_ascii=True) + "\n"
+
+    categories = []
+    for cid in cfg.cats:
+        n = catn.get(cid, 0)
+        if cfg.mode == "full":
+            state = "no mode ask in full: no entries emitted; not enforced"
+        elif cid in GC.BUILTIN_PREFIXES:
+            state = f"{plural(n, 'ask entry', 'ask entries')} from built-in prefixes and matchers; other effects not enforced"
+        elif cid in GC.BUILTIN:
+            state = (f"semantic effect not enforced; {plural(n, 'explicit matcher entry', 'explicit matcher entries')} -> ask (partial)"
+                     if n else "semantic effect with no explicit matcher: nothing emitted; not enforced")
+        elif n:
+            state = f"{plural(n, 'ask entry', 'ask entries')} from matchers; other effects not enforced"
+        else:
+            state = "no expressible matcher: nothing emitted; not enforced"
+        categories.append(f"category {labels[cid]}: {state}")
+
+    network = [f"network.allowed_domains[{i}]: report-only; no sandbox or network rule generated; not enforced"
+               for i in range(len(cfg.domains))]
+    if isinstance(cfg.learned, list):
+        notes = [f"learned_rules[{i}]: {LEARNED_TEXT[learned_state(e, now)]}" for i, e in enumerate(cfg.learned)]
+    else:
+        notes = ["learned_rules: not a list; ignored"]
+    counts = {key: len(perms[key]) for key in LISTS}
+    warnings = []
+    if counts["allow"]:
+        warnings.append(
+            f"{plural(counts['allow'], 'allow entry', 'allow entries')}: an allow entry acts on the entire native "
+            "tool call, not per effect, so it can cover effects the matcher did not name; review each one."
+        )
+    report = [f"mode: {cfg.mode}", f"entries: {counts['deny']} deny, {counts['ask']} ask, {counts['allow']} allow"]
+    report += [f"WARNING: {w}" for w in warnings] + conflicts + categories
+    report += ["not translated: " + g for g in gaps] + network + notes
+    report += ["advisory: " + g for g in FIXED_GAPS]
+    return SimpleNamespace(snippet=snippet, report="\n".join(report) + "\n", warnings=warnings)
+
+
+def build(path, now=None):
+    now = now or dt.datetime.now(dt.timezone.utc)
+    data = read_source(path)
+    return translate(GC.parse(data), data["workspaces"], now)
+
+
+def render(result):
+    return "\n".join((block("JSON SNIPPET", result.snippet), block("COVERAGE REPORT", result.report)))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Print a Claude Code permissions fragment and coverage report.")
+    parser.add_argument("--config", default=GC.DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
+    args = parser.parse_args(argv)
+    try:
+        result = build(args.config)
+    except Failure as exc:
+        for error in exc.errors:
+            print(f"error: {error}", file=sys.stderr)
+        return 1
+    if getattr(sys.stdout, "reconfigure", None):
+        sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.write(render(result))
+    for warning in result.warnings:
+        print(f"WARNING: {warning}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

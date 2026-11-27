@@ -70,8 +70,8 @@ you and your agent; your platform does not load or enforce it automatically.
    your own project, not files in this kit.
 3. Separately, set your agent platform's actual permission and sandbox
    settings yourself. In `strict` and `normal`, keep native approvals for
-   dangerous effects by default, in line with the policy. Only Codex has an
-   adapter (next section); nothing is changed automatically.
+   dangerous effects by default, in line with the policy. Codex and Claude Code
+   have adapters (next sections); nothing is changed automatically.
 
 ## Codex adapter
 
@@ -111,14 +111,83 @@ python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --apply
   per-effect precedence. Mode semantics, paths, tools, categories, temp
   classification, learning and non-command integrations stay advisory.
 
+## Claude Code adapter
+
+Two Python 3.11+ standard-library tools translate your `agent-permission.toml`
+into a Claude Code permissions fragment: the `allow`, `ask` and `deny` arrays
+for the `permissions` key of a settings file. Full guide:
+[docs/adapters_claude_code.md](docs/adapters_claude_code.md). Target: Claude
+Code `2.1.311`; `claude --help` lists `--settings <file-or-json>` (a path to a
+settings JSON file or a JSON string to load additional settings from). The full
+suite is 144 tests (108 existing, 36 new) with zero skips under Python 3.15.2,
+and the example preview and apply ran in a temporary directory, including
+readback. **Pending:** no runtime acceptance; no Claude Code run has accepted,
+loaded or enforced a generated fragment, and the version-specific behavior of
+`Read(*)` and `Edit(*)` is untested. Official references:
+[permissions](https://code.claude.com/docs/en/permissions),
+[settings](https://code.claude.com/docs/en/settings),
+[sandboxing](https://code.claude.com/docs/en/sandboxing),
+[CLI reference](https://code.claude.com/docs/en/cli-reference) and
+[permission modes](https://code.claude.com/docs/en/permission-modes).
+
+Run from the repository you want to protect, with `<kit>` as the path to this
+kit. `--config` defaults to `./agent-permission.toml`:
+
+```sh
+python3 -B <kit>/tools/generate_claude_code.py --config agent-permission.toml
+python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml
+python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml --apply
+```
+
+- The generator prints the JSON fragment and a coverage report, and writes
+  nothing. It never reads your Claude Code settings or account files.
+- The installer previews by default. Only you run `--apply`; it backs up a
+  differing file, writes only `agent-permission-kit.settings.json` atomically
+  and verifies it by byte-for-byte readback. A fragment over the 1 MiB
+  readback limit is refused before anything is written. It never touches
+  `settings.json` or `.claude.json`.
+- Project scope (default) uses `<git top level>/.claude`; `--scope user` uses
+  `~/.claude`; `--target-dir` is the exact directory.
+- **Nothing is loaded automatically.** Load the fragment explicitly with
+  `claude --settings <file>`, or merge its three arrays by hand into the
+  matching `permissions.allow`, `permissions.ask` and `permissions.deny` arrays
+  of your own `settings.json`: keep your other keys, avoid duplicates and
+  remove stale entries from earlier fragments. Managed settings and project
+  trust can still override or gate it.
+- Mapping: command prefixes become `Bash(<prefix> *)`; paths become `Read` and
+  `Edit` entries (no `Write(path)` is emitted, but a bare `Write` can be
+  emitted for an explicit tool selector); domains become
+  `WebFetch(domain:<host>)`; exact tool names stay bare. Paths are not
+  resolved on disk. Parenthesized MCP rules are skipped in settings per the
+  official permissions docs, so only exact `mcp__<server>__<tool>` names are
+  emitted. Path anchors: `//` is an OS-absolute path, `~/`
+  is home and a single `/` is relative to the settings source; the generator
+  never emits the single-slash form, nor `Read(*)` or `Edit(*)` (a star-only
+  file-tool entry can equal the bare tool name before v2.1.317).
+- Claude Code evaluates `deny` > `ask` > `allow` (upstream, not verified
+  here); overlapping entries are never merged or widened, and an `allow`
+  entry covers the whole native tool call.
+- The Claude Code sandbox, if enabled, applies to `Bash` shell commands and
+  their subprocesses; it excludes the built-in file tools, MCP tools and hooks
+  (the current upstream docs may cover other shell tools too). Optional sandbox
+  setup is manual, via the linked official docs; no sandbox keys are emitted.
+- Whether an `ask` entry prompts depends on the permission mode. In `dontAsk`,
+  calls that would prompt are denied: a denial, not an approval and not a
+  timeout.
+- Rules in the `allow` array have no automatic expiry, so they are not suitable
+  for learned expiry and learned rules are not emitted; `ask` and `deny` entries
+  are not allow rules. A universal expiry for the
+  interactive human approval prompt is unverified. Mode semantics, categories,
+  temp classification and learning stay advisory.
+
 ## Status / Roadmap
 
-Available now: the core policy, the templates, the self-checks and the Codex
-adapter (rules generator and installer).
+Available now: the core policy, the templates, the self-checks, the Codex
+adapter and the Claude Code adapter (generators and installers).
 
 Planned:
 
-- Adaptation examples for Hermes Agent and Claude Code.
+- An adaptation example for Hermes Agent.
 - A reusable skill.
 
 ## Limitations

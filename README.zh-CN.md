@@ -40,7 +40,7 @@
 
 1. 将 [templates/agent-permission.example.toml](templates/agent-permission.example.toml) 复制为你自己的 `agent-permission.toml` 并编辑：工作区根目录（例如 `~/project`）、模式以及允许和拒绝名单。
 2. 将[规则块](templates/rule_block.md)粘贴到你项目自己的 Agent 指令文件（如 `AGENTS.md` 或 `CLAUDE.md`）中，并告诉 Agent 你的 `agent-permission.toml` 在哪里。这些文件名指的是你自己项目中的文件，不是本工具包的内容。
-3. 另行自己设置 Agent 平台实际的权限和沙箱。在 `strict` 和 `normal` 下，按策略默认保留危险效果的原生审批。目前只有 Codex 有适配器（见下一节）；不会自动修改任何东西。
+3. 另行自己设置 Agent 平台实际的权限和沙箱。在 `strict` 和 `normal` 下，按策略默认保留危险效果的原生审批。目前 Codex 和 Claude Code 有适配器（见下面两节）；不会自动修改任何东西。
 
 ## Codex 适配器
 
@@ -62,13 +62,35 @@ python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --apply
 - 学习规则不会输出：精确匹配无法表达，且 Codex 规则没有 TTL，前缀匹配也一样。
 - 冲突按 `forbidden` > `prompt` > `allow` 解决，与核心的逐效果优先级不同。模式语义、路径、工具、类别、临时文件判定、学习以及非命令类集成仍然只是建议性的。
 
+## Claude Code 适配器
+
+两个仅使用标准库的 Python 3.11+ 工具，把你的 `agent-permission.toml` 转换为 Claude Code 权限片段，即用于设置文件 `permissions` 键的 `allow`、`ask` 和 `deny` 数组。完整指南：[docs/adapters_claude_code.md](docs/adapters_claude_code.md)（英文）。目标版本：Claude Code `2.1.311`；`claude --help` 列出 `--settings <file-or-json>`（设置 JSON 文件的路径，或用于加载额外设置的 JSON 字符串）。完整测试共 144 项（108 项既有、36 项新增），零跳过，运行于 Python 3.15.2；示例的预览和 apply 已在临时目录中运行，包括回读校验。**待验证：** 没有实际运行验收；尚未有 Claude Code 实际运行接受、加载或执行生成的片段，`Read(*)` 和 `Edit(*)` 随版本而异的行为也未测试。官方参考：[permissions](https://code.claude.com/docs/en/permissions)、[settings](https://code.claude.com/docs/en/settings)、[sandboxing](https://code.claude.com/docs/en/sandboxing)、[CLI reference](https://code.claude.com/docs/en/cli-reference) 和 [permission modes](https://code.claude.com/docs/en/permission-modes)。
+
+在你想保护的仓库中运行，`<kit>` 为本工具包的路径。`--config` 默认为 `./agent-permission.toml`：
+
+```sh
+python3 -B <kit>/tools/generate_claude_code.py --config agent-permission.toml
+python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml
+python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml --apply
+```
+
+- 生成器打印 JSON 片段和覆盖报告，不写入任何文件，也不会读取你的 Claude Code 设置或账户文件。
+- 安装器默认只预览。`--apply` 只能由你自己运行：它会备份内容不同的旧文件，原子写入 `agent-permission-kit.settings.json`，并通过逐字节回读校验。超过 1 MiB 回读上限的片段会在写入任何内容之前被拒绝。它不会触碰 `settings.json` 或 `.claude.json`。
+- 项目范围（默认）使用 `<git 顶层目录>/.claude`；`--scope user` 使用 `~/.claude`；`--target-dir` 是确切的目录。
+- **不会自动加载。** 用 `claude --settings <file>` 显式加载该片段，或把它的三个数组手动合并进你自己 `settings.json` 中对应的 `permissions.allow`、`permissions.ask` 和 `permissions.deny` 数组：保留其他键，避免重复，并删除早先片段留下的过期条目。托管设置和项目信任仍可能覆盖或限制它。
+- 映射：命令前缀变为 `Bash(<prefix> *)`；路径变为 `Read` 和 `Edit` 条目（不生成 `Write(path)`，但对显式工具选择器可生成裸 `Write`）；域名变为 `WebFetch(domain:<host>)`；精确的工具名保持原样。路径不会在磁盘上解析。按官方权限文档，带括号的 MCP 规则在设置中会被跳过，因此只输出精确的 `mcp__<server>__<tool>` 名称。路径锚点：`//` 表示操作系统绝对路径，`~/` 表示用户主目录，单个 `/` 相对于设置来源；生成器绝不输出单斜杠形式，也不输出 `Read(*)` 或 `Edit(*)`（在 v2.1.317 之前，仅含星号的文件工具条目可能等同于裸工具名）。
+- Claude Code 按 `deny` > `ask` > `allow` 评估（上游文档所述，此处未验证）；重叠条目不会被合并或放宽，`allow` 条目覆盖整个原生工具调用。
+- Claude Code 沙箱（如已启用）适用于 `Bash` shell 命令及其子进程，不包括内置文件工具、MCP 工具和 hook（当前上游文档可能也涵盖其他 shell 工具）。可选的沙箱配置需手动完成，参见上面链接的官方文档；不会输出任何沙箱键。
+- `ask` 条目是否弹出提示取决于权限模式。在 `dontAsk` 下，会触发提示的调用会被拒绝：这是拒绝，不是批准，也不是超时。
+- `allow` 数组中的规则没有自动过期，不适合用于学习规则的过期，因此不输出学习规则；`ask` 和 `deny` 条目不是允许规则。交互式人工审批提示是否有通用的过期时间未经验证。模式语义、类别、临时文件判定和学习仍然只是建议性的。
+
 ## 状态 / 路线图
 
-当前已有：核心策略、模板、自检和 Codex 适配器（规则生成器与安装器）。
+当前已有：核心策略、模板、自检、Codex 适配器和 Claude Code 适配器（生成器与安装器）。
 
 计划中：
 
-- Hermes Agent 和 Claude Code 的适配示例。
+- Hermes Agent 的适配示例。
 - 可复用的 skill。
 
 ## 局限
