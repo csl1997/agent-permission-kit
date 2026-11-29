@@ -81,6 +81,16 @@ class Shared:
         first_tail = next((i for i, l in enumerate(lines) if l.startswith(TAIL)), len(lines))
         self.assertLess(lines.index(line), first_tail, f"warning must lead the report: {line}")
 
+    def test_overlap_is_reported_only_for_allows_that_stay_allowed(self):
+        kept = self.report(self.ok(allow={"command_prefixes": [["rm", "-i"]]}))
+        self.assertTrue(any("overlap" in l.lower() and "always_allow.command_prefixes[0]" in l
+                            for l in kept.splitlines()), kept)
+        # The same key is also denied, so the allow collapses into the deny and no overlap may be claimed.
+        gone = self.report(self.ok(allow={"command_prefixes": [["rm", "-i"]]},
+                                   deny={"command_prefixes": [["rm", "-i"]]}))
+        self.assertEqual([], [l for l in gone.splitlines()
+                              if "overlap" in l.lower() and "always_allow.command_prefixes[0]" in l], gone)
+
     # --- roots -------------------------------------------------------------------
 
     def test_filesystem_and_home_roots_are_accepted_with_one_leading_warning(self):

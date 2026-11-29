@@ -198,7 +198,7 @@ class GeneratorTest(Base):
 
     def test_mcp_names_are_bare_exact_and_canonical_only(self):
         good = "mcp__fake_server__fake_tool"
-        bad = ["mcp__fake_server__tool(arg)", "mcp__fake_server__x*", "mcp__Fake Server__tool", "mcp__only"]
+        bad = ["mcp__fake_server__tool(arg)", "mcp__*__x", "mcp__Fake Server__tool", "mcp__only"]
         # A syntactically valid exact custom name is emitted as written, with a spelling reminder.
         result = self.gen(allow={"tools": [good]}, deny={"tools": bad + ["FakeTool"]},
                           cats={"fake_mcp": {"tools": ["mcp__other__send"]}})
@@ -233,7 +233,7 @@ class GeneratorTest(Base):
         # Spaces, common Unicode and deny wildcards are anchored per root (R0 rework items 1 and 2).
         good = ["~/project/notes/**", "/fake/abs/**", "src/*.py", "fake dir/**", "naïve/**", "**", "*", "~/**", "/**",
                 "**/*"]
-        bad = ["!docs/**", "../x/**", "./docs/**", "docs/../x", "~other/x", "//x/y",
+        bad = ["!docs/**", "../x/**", "./docs/**", "docs/../x", "~other/x", "//xx/y",
                "docs/", "C:fake", "docs/[a]*", "docs/*.{py,md}", "a**b/x"]
         result = self.gen(workspaces=["~/project", "/fake/root"], deny={"paths": good + bad})
         deny = permissions(result.out)["deny"]
@@ -434,7 +434,7 @@ class R0ReworkTest(Base):
         self.assertEqual(self.entries("~/**", "//**"), perms["deny"])
         self.assertEqual(self.entries("~/project/**"), perms["allow"], "~/** resolves to deny, which wins")
         report = section(result.out, "COVERAGE REPORT")
-        lines = [l for l in report.splitlines() if "whole-tree selectors" in l]
+        lines = [l for l in report.splitlines() if "whole-tree path selectors" in l]
         self.assertEqual(1, len(lines), report)
         self.assertIn("always_allow.paths[0]", lines[0])
         self.assertNotIn("always_allow.paths[1]", lines[0], "its entries end up denied, so no allow warning")
@@ -474,7 +474,7 @@ class R0ReworkTest(Base):
         self.assertEqual(["mcp__bad_srv__*"], perms["deny"])
         self.assertEqual(["mcp__fake_srv__*", "mcp__other__tool"], perms["allow"])
         report = section(result.out, "COVERAGE REPORT")
-        lines = [l for l in report.splitlines() if "whole-server MCP" in l]
+        lines = [l for l in report.splitlines() if "MCP wildcard rules" in l]
         self.assertEqual(1, len(lines), report)
         self.assertIn("always_allow.tools[0]", lines[0])
         self.assertNotIn("always_deny", lines[0], "a deny needs no allow warning")
@@ -484,10 +484,40 @@ class R0ReworkTest(Base):
     def test_whole_tree_reminder_is_one_line_and_skips_selectors_that_end_up_denied(self):
         result = self.gen(allow={"paths": ["**", "/**"]}, deny={"paths": ["**"]})
         report = section(result.out, "COVERAGE REPORT")
-        lines = [l for l in report.splitlines() if "whole-tree selectors" in l]
+        lines = [l for l in report.splitlines() if "whole-tree path selectors" in l]
         self.assertEqual(1, len(lines), report)
         self.assertIn("always_allow.paths[1]", lines[0])
         self.assertNotIn("always_allow.paths[0]", lines[0], "its entries end up denied")
+
+    def test_literal_drive_anchors_are_accepted_and_merge_with_windows_forms(self):
+        # The documented //c/... form is the same key as C:\\... ; a longer first component is not a drive.
+        result = self.gen(workspaces=["//c/work", "C:\\work", "//D"],
+                          deny={"paths": ["docs/**", "//c/work/secrets/*.pem", "//e/x y/**", "//cc/x/**", "//c"]})
+        self.assertEqual(self.entries("//c/work/docs/**", "//d/docs/**", "//c/work/secrets/*.pem", "//e/x y/**"),
+                         permissions(result.out)["deny"])
+        report = section(result.out, "COVERAGE REPORT")
+        self.assertNotRegex(report, r"workspaces\[\d\]: root form cannot be anchored")
+        self.assertRegex(report, r"always_deny\.paths\[3\]: ambiguous anchor")
+        self.assertRegex(report, r"always_deny\.paths\[4\]: ")
+
+    def test_mcp_wildcards_and_server_names_with_double_underscores(self):
+        result = self.gen(deny={"tools": ["mcp__reports__v2__*", "mcp__github__get_*", "mcp__reports__v2__run",
+                                          "mcp__*", "mcp__*__x", "mcp__a__b(arg)", "mcp__a__b*c", "mcp__a_*"]})
+        self.assertEqual(["mcp__github__get_*", "mcp__reports__v2__*", "mcp__reports__v2__run"],
+                         permissions(result.out)["deny"])
+        report = section(result.out, "COVERAGE REPORT")
+        for i in range(3, 8):
+            self.assertRegex(report, rf"always_deny\.tools\[{i}\]: ")
+
+    def test_all_broad_allow_reminders_are_one_line(self):
+        result = self.gen(allow={"paths": ["**"], "tools": ["mcp__fake_srv__*", "mcp__fake_srv__get_*"]})
+        report = section(result.out, "COVERAGE REPORT")
+        lines = [l for l in report.splitlines() if "broad allow rules" in l]
+        self.assertEqual(1, len(lines), report)
+        self.assertIn("always_allow.paths[0]", lines[0])
+        self.assertIn("always_allow.tools[0]", lines[0])
+        self.assertIn("always_allow.tools[1]", lines[0])
+        self.assertEqual([], [l for l in report.splitlines() if l.startswith("WARNING:") and "whole-tree" in l and "broad allow" not in l])
 
     def test_bash_tokens_with_colon_at_and_plus_are_emitted(self):
         perms = self.perms(allow={"command_prefixes": [["npm", "run", "test:unit"], ["fakepkg", "add", "pkg@1.0"]]},

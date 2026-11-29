@@ -48,6 +48,11 @@ TOOL_PART = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?", re.ASCII)
 WINDOWS = re.compile(r"[A-Za-z]:")
 # A drive-letter absolute path: Claude Code matches Windows paths in POSIX form (C:\x -> /c/x, written //c/x).
 DRIVE = re.compile(r"([A-Za-z]):[\\/]")
+# The documented literal form of the same anchor: //c or //c/... (a single-letter first component).
+LITERAL_DRIVE = re.compile(r"//([A-Za-z])(?:/|$)")
+_MCP_PART = r"[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?"
+MCP_EXACT = re.compile(rf"mcp__{_MCP_PART}__{_MCP_PART}")
+MCP_WILDCARD = re.compile(r"mcp__([A-Za-z0-9_-]+)__([A-Za-z0-9_-]*)\*")
 # Settings and account names that no config or target path may contain.
 PROTECTED = frozenset({".claude.json", "settings.json", "settings.local.json", ".credentials.json"})
 LEARNED_KEYS = {"argv", "match", "expires"}
@@ -99,10 +104,11 @@ FIXED_GAPS = (
     "format characters, or the reserved characters \\ ( ) [ ] { } ? : \" are omitted. Wildcard-only "
     "selectors are anchored to each workspace root (or kept when explicitly ~/ or / anchored); in "
     "always_allow they carry a whole-tree warning.",
-    "MCP: exact canonical mcp__server__tool names and the explicit whole-server form mcp__server__* are "
-    "emitted, never parenthesized MCP rules; per the official permissions docs, parenthesized MCP rules are "
-    "skipped in settings. A bare mcp__server name is not widened to the whole server (the config contract "
-    "is an exact tool name); write mcp__server__* to cover every tool of that server on purpose.",
+    "MCP: exact mcp__server__tool names (the server part may contain __), and the explicit wildcard forms "
+    "mcp__server__* and mcp__server__prefix* (literal server, one trailing *) are emitted, never "
+    "parenthesized MCP rules; per the official permissions docs, parenthesized MCP rules are skipped in "
+    "settings. A bare mcp__server name is not widened to the whole server (the config contract is an exact "
+    "tool name); write mcp__server__* to cover every tool of that server on purpose.",
     "Bash entries are argument patterns ending in ' *'; wrappers, aliases, options placed before a "
     "subcommand and compound or generated commands are not guaranteed to match. Tokens with whitespace, "
     "quotes, shell punctuation, globs or parentheses are omitted and reported, never widened.",
@@ -152,7 +158,7 @@ def anchor(root):
     """Claude path prefix for a configured root, or None when it cannot be written safely."""
     if root in ("/", "~/"):
         return root[:-1] or "/"  # joined with "/" below: "//x" (filesystem root) and "~/x" (home)
-    drive = DRIVE.match(root)
+    drive = DRIVE.match(root) or LITERAL_DRIVE.match(root)
     if drive:
         parts = [p for p in re.split(r"[\\/]+", root[drive.end():]) if p]
         if not all(p not in (".", "..") and "*" not in p and plain_part(p) for p in parts):
@@ -181,7 +187,7 @@ def plain_part(part):
 
 def whole_tree(value):
     """True when every component after an explicit ~/ or / anchor is a bare wildcard."""
-    drive = DRIVE.match(value)
+    drive = DRIVE.match(value) or LITERAL_DRIVE.match(value)
     rest = value[drive.end():] if drive else value[2:] if value.startswith("~/") else value.lstrip("/")
     return all(p in ("*", "**") for p in re.split(r"[\\/]+" if drive else "/", rest))
 
@@ -190,7 +196,7 @@ def path_patterns(value, anchors):
     """(patterns, reason): explicit ~/ kept, OS-absolute /x -> //x, root-relative anchored per root."""
     if value.startswith("!"):
         return [], "gitignore negation is not supported"
-    drive = DRIVE.match(value)
+    drive = DRIVE.match(value) or LITERAL_DRIVE.match(value)
     if not drive and (WINDOWS.match(value) or "\\" in value):
         return [], "Windows path is not supported"
     head = None
@@ -218,14 +224,17 @@ def path_patterns(value, anchors):
 
 
 def mcp_tool(name):
-    parts = name.split("__")
-    return len(parts) == 3 and parts[0] == "mcp" and all(TOOL_PART.fullmatch(p) for p in parts[1:])
+    """Exact mcp__<server>__<tool> name; the server part may itself contain __ (official docs)."""
+    return bool(MCP_EXACT.fullmatch(name))
 
 
-def mcp_server_wildcard(name):
-    """True for mcp__<server>__*: the explicit whole-server form (Claude Code allows it in every list)."""
-    parts = name.split("__")
-    return len(parts) == 3 and parts[0] == "mcp" and parts[2] == "*" and bool(TOOL_PART.fullmatch(parts[1]))
+def mcp_wildcard(name):
+    """'server' for mcp__<server>__*, 'tools' for mcp__<server>__<prefix>*, else None. The server
+    segment is literal and glob-free, as Claude Code requires; a lone * elsewhere is never accepted."""
+    found = MCP_WILDCARD.fullmatch(name)
+    if not found:
+        return None
+    return "tools" if found.group(2) else "server"
 
 
 def bash_ok(argv):
@@ -250,7 +259,7 @@ def entries_for(key, value, anchors):
         return ([f"WebFetch(domain:{host[0]})"], None) if host else ([], "not an exact valid DNS domain")
     if key == "tools":
         if value.lower().startswith("mcp__"):
-            if mcp_tool(value) or mcp_server_wildcard(value):
+            if mcp_tool(value) or mcp_wildcard(value):
                 return [value], None
             if value.startswith("mcp__") and "__" not in value[5:] and TOOL_PART.fullmatch(value[5:]):
                 return [], ("bare server-level MCP name: the config contract is an exact mcp__server__tool name, so "
@@ -312,7 +321,7 @@ def translate(cfg, now):
         entries, reason = entries_for(key, value, anchors)
         if reason:
             gaps.append(f"{name}.{key}[{i}]: {reason}; omitted; not enforced")
-        elif key == "tools" and mcp_server_wildcard(value):
+        elif key == "tools" and mcp_wildcard(value):
             if decision == "allow":
                 servers.append(((name, key, i), entries))
         elif key == "tools" and value not in BUILTIN_TOOLS and not mcp_tool(value):
@@ -410,14 +419,18 @@ def translate(cfg, now):
     if scope:
         report.append("WARNING: sandbox scope: with the sandbox enabled and these rules loaded, "
                       + "; ".join(scope) + ".")
-    # One merged line each, and only for selectors whose entries really end up as allow after collapsing.
-    for found, text in ((trees, "whole-tree selectors {}: allow Read and Edit of everything beneath their anchor "
+    # One merged line in total, and only for rules whose entries really end up as allow after collapsing.
+    broad = []
+    for found, text in ((trees, "whole-tree path selectors {}: allow Read and Edit of everything beneath their anchor "
                                 "(each workspace root when relative)"),
-                        (servers, "whole-server MCP rules {}: allow every tool of that server, including tools "
+                        (servers, "MCP wildcard rules {}: allow every tool matching the pattern, including tools "
                                   "added later")):
         names = [f"{n}.{k}[{i}]" for (n, k, i), entries in found if any(final.get(e) == "allow" for e in entries)]
         if names:
-            report.append("WARNING: " + text.format(", ".join(names)) + "; review before merging.")
+            broad.append(text.format(", ".join(names)))
+    if broad:
+        report.append("WARNING: broad allow rules: " + "; ".join(broad) + "; review before merging.")
+
     if custom:
         report.append(f"WARNING: tool spelling: {', '.join(custom)}: not documented built-in tool names; emitted "
                       "exactly as written. Names match exactly, so a misspelled entry matches nothing (a "
