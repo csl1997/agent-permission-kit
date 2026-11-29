@@ -198,7 +198,7 @@ class GeneratorTest(Base):
 
     def test_mcp_names_are_bare_exact_and_canonical_only(self):
         good = "mcp__fake_server__fake_tool"
-        bad = ["mcp__fake_server__*", "mcp__fake_server__tool(arg)", "mcp__Fake Server__tool", "mcp__only"]
+        bad = ["mcp__fake_server__tool(arg)", "mcp__fake_server__x*", "mcp__Fake Server__tool", "mcp__only"]
         # A syntactically valid exact custom name is emitted as written, with a spelling reminder.
         result = self.gen(allow={"tools": [good]}, deny={"tools": bad + ["FakeTool"]},
                           cats={"fake_mcp": {"tools": ["mcp__other__send"]}})
@@ -212,7 +212,8 @@ class GeneratorTest(Base):
         report = section(result.out, "COVERAGE REPORT")
         for index in range(len(bad)):
             self.assertRegex(report, rf"always_deny\.tools\[{index}\]: .*omitted")
-        self.assertRegex(report, r"always_deny\.tools\[3\]: server-level MCP name: it would cover every tool")
+        self.assertRegex(report, r"always_deny\.tools\[3\]: bare server-level MCP name: .*not widened.*mcp__server__\*")
+        self.assertNotRegex(report, r"it would cover every tool")
         self.assertRegex(report, r"WARNING: tool spelling: always_deny\.tools\[4\]")
 
     def test_control_characters_fail_and_unsafe_bash_tokens_are_omitted_without_raw_values(self):
@@ -233,7 +234,7 @@ class GeneratorTest(Base):
         good = ["~/project/notes/**", "/fake/abs/**", "src/*.py", "fake dir/**", "naïve/**", "**", "*", "~/**", "/**",
                 "**/*"]
         bad = ["!docs/**", "../x/**", "./docs/**", "docs/../x", "~other/x", "//x/y",
-               "docs/", "C:\\fake\\x", "docs/[a]*", "docs/*.{py,md}", "a**b/x"]
+               "docs/", "C:fake", "docs/[a]*", "docs/*.{py,md}", "a**b/x"]
         result = self.gen(workspaces=["~/project", "/fake/root"], deny={"paths": good + bad})
         deny = permissions(result.out)["deny"]
         rooted = [f"{a}/{p}" for p in ("src/*.py", "fake dir/**", "naïve/**", "**", "*", "**/*")
@@ -247,8 +248,8 @@ class GeneratorTest(Base):
         self.assertEqual([], [e for e in deny if e.startswith("Write(") or "(*)" in e or "(**)" in e])
 
     def test_unsupported_roots_do_not_anchor_relative_selectors(self):
-        # Spaced home and relative roots now anchor (R0 rework item 1); the Windows root still does not.
-        result = self.gen(workspaces=["C:\\fake\\root", "~/fake dir", "rel dir"], deny={"paths": ["docs/**", "~/fixed/**"]})
+        # Spaced home and relative roots anchor (R0 rework item 1); a root with a rule-breaking character does not.
+        result = self.gen(workspaces=["/fake/a(b)", "~/fake dir", "rel dir"], deny={"paths": ["docs/**", "~/fixed/**"]})
         rel = "//" + str(self.aux / "rel dir").lstrip("/")
         self.assertEqual(sorted(f"{tool}({p})" for tool in ("Read", "Edit") for p in (
             "~/fixed/**", "~/fake dir/docs/**", f"{rel}/docs/**")), permissions(result.out)["deny"])
@@ -433,17 +434,60 @@ class R0ReworkTest(Base):
         self.assertEqual(self.entries("~/**", "//**"), perms["deny"])
         self.assertEqual(self.entries("~/project/**"), perms["allow"], "~/** resolves to deny, which wins")
         report = section(result.out, "COVERAGE REPORT")
-        for i in (0, 1):
-            self.assertRegex(report, rf"always_allow\.paths\[{i}\]: whole-tree")
-        self.assertNotRegex(report, r"always_deny\.paths\[\d\]: whole-tree")
+        lines = [l for l in report.splitlines() if "whole-tree selectors" in l]
+        self.assertEqual(1, len(lines), report)
+        self.assertIn("always_allow.paths[0]", lines[0])
+        self.assertNotIn("always_allow.paths[1]", lines[0], "its entries end up denied, so no allow warning")
+        self.assertNotIn("always_deny", lines[0])
 
     def test_wildcards_never_fall_back_to_unanchored_entries(self):
-        result = self.gen(workspaces=["C:\\fake\\root"], deny={"paths": ["**", "*.pem", "**/*.key"]})
+        result = self.gen(workspaces=["/fake/a(b)"], deny={"paths": ["**", "*.pem", "**/*.key"]})
         perms = permissions(result.out)
         self.assertEqual([], perms["deny"])
         report = section(result.out, "COVERAGE REPORT")
         for i in range(3):
             self.assertRegex(report, rf"always_deny\.paths\[{i}\]: no supported workspace root")
+
+    def test_windows_drive_roots_and_paths_anchor_in_posix_form(self):
+        # Official docs: Windows paths are matched in POSIX form (drive C: becomes /c, written //c in a rule).
+        result = self.gen(workspaces=["C:\\fake dir\\proj", "D:/data", "E:\\"],
+                          deny={"paths": ["docs/**", "C:\\fake\\secrets\\*.pem", "d:/x y/**"]})
+        self.assertEqual(self.entries("//c/fake dir/proj/docs/**", "//d/data/docs/**", "//e/docs/**",
+                                      "//c/fake/secrets/*.pem", "//d/x y/**"), permissions(result.out)["deny"])
+        report = section(result.out, "COVERAGE REPORT")
+        self.assertNotRegex(report, r"workspaces\[\d\]: root form cannot be anchored")
+        self.assertEqual([], [l for l in report.splitlines() if l.startswith("not translated")], report)
+
+    def test_windows_ads_traversal_and_bare_drive_stay_rejected(self):
+        # Unsafe roots (.., ADS) already fail the whole run; selectors are omitted and reported.
+        result = self.gen(workspaces=["C:\\ok"],
+                          deny={"paths": ["C:\\a\\..\\x", "C:\\f:s", "C:x", "C:\\ok\\a*b**"]})
+        self.assertEqual([], permissions(result.out)["deny"])
+        report = section(result.out, "COVERAGE REPORT")
+        for i in range(4):
+            self.assertRegex(report, rf"always_deny\.paths\[{i}\]: ")
+
+    def test_whole_server_mcp_is_only_emitted_when_written_explicitly(self):
+        result = self.gen(allow={"tools": ["mcp__fake_srv__*", "mcp__other__tool"]},
+                          deny={"tools": ["mcp__bad_srv__*", "mcp__bare"]})
+        perms = permissions(result.out)
+        self.assertEqual(["mcp__bad_srv__*"], perms["deny"])
+        self.assertEqual(["mcp__fake_srv__*", "mcp__other__tool"], perms["allow"])
+        report = section(result.out, "COVERAGE REPORT")
+        lines = [l for l in report.splitlines() if "whole-server MCP" in l]
+        self.assertEqual(1, len(lines), report)
+        self.assertIn("always_allow.tools[0]", lines[0])
+        self.assertNotIn("always_deny", lines[0], "a deny needs no allow warning")
+        self.assertRegex(report, r"always_deny\.tools\[1\]: bare server-level MCP name")
+        self.assertNotRegex(report, r"tool spelling: always_allow\.tools\[0\]")
+
+    def test_whole_tree_reminder_is_one_line_and_skips_selectors_that_end_up_denied(self):
+        result = self.gen(allow={"paths": ["**", "/**"]}, deny={"paths": ["**"]})
+        report = section(result.out, "COVERAGE REPORT")
+        lines = [l for l in report.splitlines() if "whole-tree selectors" in l]
+        self.assertEqual(1, len(lines), report)
+        self.assertIn("always_allow.paths[1]", lines[0])
+        self.assertNotIn("always_allow.paths[0]", lines[0], "its entries end up denied")
 
     def test_bash_tokens_with_colon_at_and_plus_are_emitted(self):
         perms = self.perms(allow={"command_prefixes": [["npm", "run", "test:unit"], ["fakepkg", "add", "pkg@1.0"]]},

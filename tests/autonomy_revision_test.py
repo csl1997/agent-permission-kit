@@ -364,19 +364,17 @@ class ClaudeAutonomyTest(Shared, CC.Base):
         found = re.search(rf"^category {re.escape(label)}: (\d+) ask entr", report, re.M)
         return int(found.group(1)) if found else 0
 
-    def test_unanchored_drive_root_is_reported_as_not_anchored(self):
+    def test_drive_root_is_anchored_in_posix_form(self):
+        # Claude Code matches Windows paths in POSIX form: C:\\x becomes /c/x, written //c/x (official docs).
         for drive in ("C:\\", "C:/"):
             with self.subTest(drive=drive):
                 result = self.ok(workspaces=["/", drive], deny={"paths": ["docs/**"]})
-                self.assertEqual(["Edit(//docs/**)", "Read(//docs/**)"], permissions(result.out)["deny"])
+                self.assertEqual(["Edit(//c/docs/**)", "Edit(//docs/**)", "Read(//c/docs/**)", "Read(//docs/**)"],
+                                 permissions(result.out)["deny"])
                 report = self.report(result)
-                drive_lines = [l for l in report.splitlines() if "workspaces[1]" in l]
-                self.assertTrue(any("drive root" in l and re.search(r"not anchored|cannot be anchored", l)
-                                    for l in drive_lines), report)
-                self.assertEqual([], [l for l in drive_lines if "anchored to it" in l],
-                                 "the drive root must not be described as anchored")
-                self.assertTrue(any("workspaces[0]" in l and "anchored to it" in l for l in root_warnings(report)),
-                                "the filesystem root is still described as anchored")
+                self.assertNotRegex(report, r"workspaces\[1\]: root form cannot be anchored")
+                self.assertTrue(any("workspaces[1]" in l and "drive root" in l and "anchored to it" in l
+                                    for l in root_warnings(report)), report)
 
     def assert_baseline_shape(self, result):
         snippet = section(result.out, "JSON SNIPPET")

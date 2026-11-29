@@ -393,7 +393,8 @@ def translate(cfg, now):
                 add(argv, "prompt", f"category {cid}")
                 prompts.setdefault(argv, f"dangerous_categories.{cid}.matchers.command_prefixes[{i}]")
                 emitted.setdefault(cid, {})[argv] = None
-    overlap = overlaps(allows, {p: l for p, l in prompts.items() if want[p][0] == "prompt"}, "prompt")
+    overlap = overlaps(allows, {p: l for p, l in prompts.items() if want[p][0] == "prompt"}, "prompt",
+                       lambda a: want.get(a, ("",))[0] == "allow")
     code_exec = code_exec_warning(cfg, [(i, a) for i, a in enumerate(allows) if want[a][0] == "allow"],
                                   CODE_EXEC_NOTE, [a for a, (d, _) in want.items() if d != "allow"])
     root_warning, basis = root_report(cfg, ROOT_EFFECT)
