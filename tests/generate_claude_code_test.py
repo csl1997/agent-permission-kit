@@ -154,9 +154,10 @@ class GeneratorTest(Base):
                         "Edit(~/project/notes/**)", "WebFetch(domain:dup.example.com)"):
             self.assertIn(matcher, perms["deny"], matcher)
             self.assertNotIn(matcher, perms["ask"] + perms["allow"], matcher)
-        for matcher in ("Bash(git push *)", "Bash(fakeask *)"):
-            self.assertIn(matcher, perms["ask"], matcher)
-            self.assertNotIn(matcher, perms["allow"] + perms["deny"], matcher)
+        self.assertIn("Bash(fakeask *)", perms["ask"])
+        self.assertNotIn("Bash(fakeask *)", perms["allow"] + perms["deny"])
+        self.assertIn("Bash(git push *)", perms["allow"], "an owner allow covering the built-in ask wins")
+        self.assertNotIn("Bash(git push *)", perms["ask"] + perms["deny"])
         self.assertEqual(1, perms["deny"].count("Bash(fakeboth *)"))
         self.assertIn("conflict", section(result.out, "COVERAGE REPORT"))
 
@@ -238,12 +239,13 @@ class GeneratorTest(Base):
         self.assertEqual([], [e for e in deny if e.startswith("Write(") or "(*)" in e or "(**)" in e])
 
     def test_unsupported_roots_do_not_anchor_relative_selectors(self):
-        result = self.gen(workspaces=["C:\\fake\\root", "~/fake dir", "rel-root"], deny={"paths": ["docs/**", "~/fixed/**"]})
+        result = self.gen(workspaces=["C:\\fake\\root", "~/fake dir", "rel dir"], deny={"paths": ["docs/**", "~/fixed/**"]})
         self.assertEqual(["Edit(~/fixed/**)", "Read(~/fixed/**)"], permissions(result.out)["deny"])
         report = section(result.out, "COVERAGE REPORT")
         for text in (r"workspaces\[0\]", r"workspaces\[1\]", r"workspaces\[2\]", r"always_deny\.paths\[0\]"):
             self.assertRegex(report, text)
         self.assertNotIn("fake dir", result.out)
+        self.assertNotIn("rel dir", result.out)
 
     def test_report_gaps_and_advisory_categories(self):
         cats = {"fake_site": {"paths": ["site/**"], "tools": ["FakeTool"]}}
@@ -286,7 +288,7 @@ class GeneratorTest(Base):
             "syntax": 'mode = "normal\nsecret_marker_value = 1\n', "empty": "", "mode": config(mode="yolo"),
             "duplicate": "secret_marker_key = 1\nsecret_marker_key = 2\n" + good,
             "mode type": good.replace('"normal"', "3", 1),
-            "no builtin": good.replace("[dangerous_categories.payment]", "[x.payment]"),
+            "builtin unknown field": good.replace("[dangerous_categories.payment]\n", "[dangerous_categories.payment]\nsecret_marker = 1\n"),
             "empty argv": config(deny={"command_prefixes": [[]]}),
             "flat prefix": config(deny={"command_prefixes": ["secret_marker"]}),
             "argv type": config(deny={"command_prefixes": [["fakecli", 1]]}),
@@ -295,7 +297,7 @@ class GeneratorTest(Base):
             "path entry type": config(deny={"paths": [3]}),
             "unknown field": good.replace("[always_deny]\n", "[always_deny]\nsecret_marker = []\n"),
             "custom no matcher": config(cats={"fake_custom": {}}),
-            "workspace dots": config(workspaces=["/fake/../x"]), "workspace broad": config(workspaces=["/"]),
+            "workspace dots": config(workspaces=["/fake/../x"]), "workspace relative dots": config(workspaces=["secret_marker/../x"]),
             "wildcard host": config(domains=["*.example.com"]),
             "host url": config(allow={"domains": ["https://sub.example.com/x"]}),
             "not utf8": None,

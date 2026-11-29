@@ -37,6 +37,14 @@ BUILTIN_PREFIXES = {
     "git_push": (("git", "push"),),
 }
 RANK = {"allow": 0, "prompt": 1, "forbidden": 2}
+# Leading command names (or name plus subcommand) that run arbitrary code; matched on the
+# base name of the first token, never on trailing tokens. Shared by both adapters.
+CODE_EXEC = (
+    ("python",), ("python3",), ("node",), ("bash",), ("sh",), ("zsh",), ("npx",), ("uv", "run"), ("make",),
+    ("perl",), ("ruby",), ("deno",), ("bun",), ("pwsh",), ("powershell",), ("php",), ("lua",), ("env",),
+)
+BROAD_ROOT = re.compile(r"/|~/|[A-Za-z]:[\\/]")
+BROAD_NAMES = {"/": "filesystem root", "~/": "home directory"}
 CATEGORY_ID = re.compile(r"[a-z][a-z0-9_]*", re.ASCII)
 LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
 DEFAULT_CONFIG = "agent-permission.toml"
@@ -67,7 +75,9 @@ FIXED_GAPS = (
     "roots listed here add to it. Network limits apply only to sandboxed commands. "
     "Paths, domains and tools categories remain soft guardrails.",
     "conflicts resolve conservatively as forbidden > prompt > allow; this is not parity with the "
-    "core per-effect always_allow precedence.",
+    "core per-effect always_allow precedence. A built-in default prompt prefix that an owner "
+    "always_allow prefix fully covers (same or shorter token prefix) is not emitted; explicit deny "
+    "and explicit category matchers are never skipped, and a narrower allow cannot remove a broader prompt.",
     "file sandboxes that grant write access cannot distinguish a normal edit from a deletion in "
     "writable directories; not enforced.",
     "compatibility is provisional: only a generated normal-mode sample was accepted by codex-cli 0.160.1 "
@@ -161,34 +171,41 @@ def selectors(section, where, keys, errs):
 
 
 def root_kind(root):
+    """(kind, parts): kind is 'bad', 'broad' (/, ~/ or a drive root), 'ok' (absolute) or 'relative'."""
     if has_control(root):
-        return "bad"
+        return "bad", []
+    if BROAD_ROOT.fullmatch(root):
+        return "broad", []
     prefix = re.match(r"(~/|/|[A-Za-z]:[\\/])", root)
-    if not prefix:
-        return "relative"
-    parts = [p for p in re.split(r"[\\/]+", root[prefix.end() :]) if p]
+    if not prefix and (root.startswith(("~", "\\")) or (os.name != "nt" and "\\" in root)):
+        return "bad", []  # ~user forms, rooted or separator-ambiguous relative forms
+    parts = [p for p in re.split(r"[\\/]+", root[prefix.end() :] if prefix else root) if p]
     if not parts or any(p in (".", "..") or ":" in p for p in parts):
-        return "bad"
-    return "ok"
+        return "bad", []
+    return ("ok" if prefix else "relative"), parts
 
 
-def parse(data):
-    """Returns a validated settings namespace, or raises Failure."""
+def parse(data, base):
+    """Returns a validated settings namespace, or raises Failure. Relative roots are joined
+    lexically to base (the config file's directory); nothing is resolved on disk."""
     errs = []
     mode = data.get("mode")
     if mode not in MODES:
         errs.append("mode: must be strict, normal or full")
+    ack = data.get("acknowledge_code_exec", False)
+    if not isinstance(ack, bool):
+        errs.append("acknowledge_code_exec: must be true or false")
     if "workspaces" not in data:
         errs.append("workspaces: required")
-    roots, relative = [], []
+    roots, root_info = [], []
     for i, root in enumerate(strings(data.get("workspaces"), "workspaces", errs)):
-        kind = root_kind(root)
-        if kind == "ok":
-            roots.append(root)
-        elif kind == "relative":
-            relative.append((i, root))
-        else:
-            errs.append(f"workspaces[{i}]: unsafe root (control characters, '..', ADS or too broad)")
+        kind, parts = root_kind(root)
+        if kind == "bad":
+            errs.append(f"workspaces[{i}]: unsafe root (control characters, '.', '..', ADS or ambiguous form)")
+            continue
+        effective = os.path.join(base, *parts) if kind == "relative" else root
+        roots.append(effective)
+        root_info.append((i, effective, kind))
     network = data.get("network")
     if network is not None and not isinstance(network, dict):
         errs.append("network: must be a table")
@@ -199,13 +216,10 @@ def parse(data):
     for section, name in ((allow, "always_allow"), (deny, "always_deny")):
         section["domains"] = hosts(section["domains"], f"{name}.domains", errs)
     cats = {}
-    raw = data.get("dangerous_categories")
+    raw = data.get("dangerous_categories", {})  # an absent table, or category, means none
     if not isinstance(raw, dict):
         errs.append("dangerous_categories: must be a table")
         raw = {}
-    for cid in BUILTIN:
-        if cid not in raw:
-            errs.append(f"dangerous_categories: missing built-in category {cid}")
     for i, (cid, entry) in enumerate(raw.items()):
         builtin = cid in BUILTIN
         where = f"dangerous_categories.{cid}" if builtin else f"dangerous_categories[custom entry {i}]"
@@ -221,9 +235,64 @@ def parse(data):
         raise Failure(errs)
     learned = data.get("learned_rules", [])
     return SimpleNamespace(
-        mode=mode, roots=list(dict.fromkeys(roots)), relative=relative, domains=domains,
-        allow=allow, deny=deny, cats=cats, learned=learned,
+        mode=mode, roots=list(dict.fromkeys(roots)), root_info=root_info, domains=domains,
+        allow=allow, deny=deny, cats=cats, learned=learned, ack=ack,
     )
+
+
+# --- shared report helpers (also used by generate_claude_code) ------------------
+
+
+def root_report(cfg, effect):
+    """(one leading warning line or none, basis lines) for broad and relative roots, by index."""
+    broad = [f"workspaces[{i}] ({BROAD_NAMES.get(r, 'drive root')})" for i, r, kind in cfg.root_info if kind == "broad"]
+    warning = [f"WARNING: broad workspace root: {', '.join(broad)}: {effect}"] if broad else []
+    basis = [f"workspaces[{i}]: relative root resolved lexically against the config file's directory "
+             "(symlinks are not resolved; the working directory is not used)"
+             for i, _, kind in cfg.root_info if kind == "relative"]
+    return warning, basis
+
+
+def covering(argv, allows, usable=None):
+    """Index of the first owner allow whose tokens are a prefix of argv (identity included), or None."""
+    for j, a in enumerate(allows):
+        if (usable is None or usable(a)) and tuple(argv[: len(a)]) == tuple(a):
+            return j
+    return None
+
+
+def overlaps(allows, prompts, word, usable=None):
+    """Report lines for owner allows narrower than a broader emitted prompt; both entries stay."""
+    return [
+        f"conflict: overlap: always_allow.command_prefixes[{j}] is narrower than the {label} {word}; "
+        f"both are emitted and the broader {word} still applies to matching commands"
+        for j, a in enumerate(allows) if usable is None or usable(a)
+        for p, label in prompts.items() if len(p) < len(a) and tuple(a[: len(p)]) == tuple(p)
+    ]
+
+
+def code_exec_name(argv):
+    """Recognized code-execution prefix (from CODE_EXEC) that argv starts with or would cover, or None."""
+    tokens = (re.split(r"[\\/]", argv[0])[-1].lower().removesuffix(".exe"), *argv[1:])
+    for prefix in CODE_EXEC:
+        n = min(len(prefix), len(tokens))
+        if tuple(tokens[:n]) == prefix[:n]:
+            return " ".join(prefix)
+    return None
+
+
+def code_exec_warning(cfg, items, note):
+    """One consolidated report line for effective allows of code-execution prefixes; report only."""
+    hits = [(i, name) for i, argv in items if (name := code_exec_name(argv))]
+    if cfg.ack or not hits:
+        return []
+    listed = ", ".join(f"always_allow.command_prefixes[{i}] ({safe(name)})" for i, name in hits)
+    return [
+        f"WARNING: high risk: arbitrary code execution: {listed} allow an interpreter, shell or task runner "
+        "that can run any code. Deletes, git push or external messages done indirectly by that code may not "
+        f"hit a separate ask or prompt rule. {note} Top-level acknowledge_code_exec = true silences only this "
+        "warning; rules are not changed."
+    ]
 
 
 def read_config(path):
@@ -269,8 +338,19 @@ LEARNED_TEXT = {
 }
 
 
+CODE_EXEC_NOTE = (
+    "Codex still applies a matching forbidden or prompt rule (strictest decision wins), but a command allowed "
+    "here runs outside the sandbox and the commands it starts are not checked against these rules."
+)
+ROOT_EFFECT = (
+    "the profile adds it as a workspace root, so the sandbox may allow writes anywhere beneath it; "
+    "review before merging."
+)
+
+
 def translate(cfg, now):
-    want, conflicts = {}, set()
+    want, conflicts, covered, prompts, emitted, skipped = {}, set(), [], {}, {}, {}
+    allows = cfg.allow["command_prefixes"]
 
     def add(argv, decision, source):
         old = want.get(argv)
@@ -281,15 +361,29 @@ def translate(cfg, now):
 
     for argv in cfg.deny["command_prefixes"]:
         add(argv, "forbidden", "always_deny")
-    for argv in cfg.allow["command_prefixes"]:
+    for argv in allows:
         add(argv, "allow", "always_allow")
     if cfg.mode != "full":
-        for cid, prefixes in BUILTIN_PREFIXES.items():
-            for argv in prefixes:
-                add(argv, "prompt", f"built-in {cid}")
         for cid, matchers in cfg.cats.items():
-            for argv in matchers["command_prefixes"]:
+            for argv in BUILTIN_PREFIXES.get(cid, ()):
+                shown = f"built-in {cid} prefix {safe(' '.join(argv))}"
+                j = covering(argv, allows)
+                if j is None:
+                    add(argv, "prompt", f"built-in {cid}")
+                    prompts.setdefault(argv, shown)
+                    emitted[cid] = emitted.get(cid, 0) + 1
+                else:
+                    covered.append(f"conflict: {shown} is covered by always_allow.command_prefixes[{j}]; prompt not "
+                                   "emitted (owner allow wins; an explicit deny is never skipped)")
+                    skipped[cid] = skipped.get(cid, 0) + 1
+            for i, argv in enumerate(matchers["command_prefixes"]):
                 add(argv, "prompt", f"category {cid}")
+                prompts.setdefault(argv, f"dangerous_categories.{cid}.matchers.command_prefixes[{i}]")
+                emitted[cid] = emitted.get(cid, 0) + 1
+    overlap = overlaps(allows, {p: l for p, l in prompts.items() if want[p][0] == "prompt"}, "prompt")
+    code_exec = code_exec_warning(cfg, [(i, a) for i, a in enumerate(allows) if want[a][0] == "allow"],
+                                  CODE_EXEC_NOTE)
+    root_warning, basis = root_report(cfg, ROOT_EFFECT)
     ordered = sorted(want.items(), key=lambda item: (-RANK[item[1][0]], item[0]))
     counts = {d: sum(1 for _, (x, _) in ordered if x == d) for d in RANK}
     rules = [
@@ -302,8 +396,8 @@ def translate(cfg, now):
         pattern = ", ".join(literal(token) for token in argv)
         rules.append(f'prefix_rule(pattern = [{pattern}], decision = "{decision}")')
 
-    allowed = list(dict.fromkeys(cfg.domains))
-    extra = [h for h in dict.fromkeys(cfg.allow["domains"]) if h not in allowed]
+    # Explicit always_allow hosts join the baseline allowlist; deny wins for any host in both.
+    allowed = list(dict.fromkeys([*cfg.domains, *cfg.allow["domains"]]))
     table = {h: "allow" for h in allowed}
     table.update({h: "deny" for h in dict.fromkeys(cfg.deny["domains"])})
     enabled = "allow" in table.values()
@@ -319,10 +413,10 @@ def translate(cfg, now):
         snippet += [f"[permissions.{PROFILE}.network.domains]"]
         snippet += [f'"{h}" = "{d}"' for h, d in table.items()]
 
-    gaps = [f"workspaces[{i}] = {safe(r)}: relative root, no safe transport; omitted; not enforced" for i, r in cfg.relative]
-    gaps += [f"always_allow.domains[{i}]: not in network.allowed_domains; not added (would widen); not enforced"
-             for i, h in enumerate(cfg.allow["domains"]) if h in extra]
-    gaps += [f"network.allowed_domains[{i}]: also denied; deny wins" for i, h in enumerate(cfg.domains) if table[h] == "deny"]
+    hosts_added = [f"always_allow.domains[{i}]: also denied; deny wins" if table[h] == "deny" else
+                   f"always_allow.domains[{i}]: exact host added to the profile network allowlist (sandboxed commands only)"
+                   for i, h in enumerate(cfg.allow["domains"])]
+    gaps = [f"network.allowed_domains[{i}]: also denied; deny wins" for i, h in enumerate(cfg.domains) if table[h] == "deny"]
     for name, section in (("always_allow", cfg.allow), ("always_deny", cfg.deny)):
         for key in ("paths", "tools", "categories"):
             gaps += [f"{name}.{key}[{i}] = {safe(v)}: {GAP_REASONS[key]}" for i, v in enumerate(section[key])]
@@ -331,14 +425,18 @@ def translate(cfg, now):
             gaps += [f"dangerous_categories.{cid}.matchers.{key}[{i}] = {safe(v)}: {GAP_REASONS[key]}"
                      for i, v in enumerate(matchers[key])]
     categories = []
-    for cid, matchers in cfg.cats.items():
-        n = len(BUILTIN_PREFIXES.get(cid, ())) + len(matchers["command_prefixes"])
+    for cid in cfg.cats:
+        n, k = emitted.get(cid, 0), skipped.get(cid, 0)
         if cfg.mode == "full":
             state = "no mode gate in full: no rules emitted; not enforced"
         elif n:
             state = f"{n} command prefix rule(s) -> prompt; other effects advisory"
+        elif k:
+            state = "no prompt rule emitted; other effects advisory"
         else:
             state = "no command prefix: advisory only, not enforced"
+        if k and cfg.mode != "full":
+            state += f"; {k} built-in prefix(es) covered by owner allow, not emitted"
         categories.append(f"{cid}: {state}")
 
     learned = cfg.learned if isinstance(cfg.learned, list) else None
@@ -353,9 +451,12 @@ def translate(cfg, now):
             "OUTSIDE the sandbox without a prompt, and permission profiles do not apply to them."
         )
     report = [f"mode: {cfg.mode}", f"rules: {counts['forbidden']} forbidden, {counts['prompt']} prompt, {counts['allow']} allow"]
+    report += code_exec + root_warning
     report += [f"WARNING: {w}" for w in warnings]
-    report += ["conflict: " + c for c in sorted(conflicts)]
+    report += basis
+    report += ["conflict: " + c for c in sorted(conflicts)] + covered + overlap
     report += ["category " + c for c in categories]
+    report += hosts_added
     report += ["not translated: " + g for g in gaps]
     report += notes
     report += ["advisory: " + g for g in FIXED_GAPS]
@@ -367,7 +468,7 @@ def translate(cfg, now):
 
 def build(path, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
-    return translate(parse(read_config(path)), now)
+    return translate(parse(read_config(path), os.path.dirname(os.path.abspath(path))), now)
 
 
 def block(title, body):

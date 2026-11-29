@@ -55,9 +55,13 @@ FIXED_GAPS = (
     "native precedence (documented by Claude Code, not verified here): deny is evaluated first, then ask, "
     "then allow, and the first match decides. Overlapping patterns are kept as independent entries, never "
     "merged, narrowed or widened, so a broad deny or ask overrides a narrower allow. Only exactly "
-    "identical entries are collapsed, strongest first (deny > ask > allow).",
-    "mode semantics: strict and normal only add native ask entries; strict's two confirmations and normal's "
-    "single approval are not enforced. full adds no ask entries and does not change native defaults.",
+    "identical entries are collapsed, strongest first (deny > ask > allow). A built-in default ask prefix "
+    "that a translatable owner always_allow prefix fully covers (same or shorter token prefix) is not emitted; "
+    "explicit deny and explicit category matchers are never skipped, and a narrower allow cannot remove a "
+    "broader ask.",
+    "mode semantics: strict and normal only add native ask entries, and built-in default prefixes only for "
+    "categories present in the config; strict's two confirmations and normal's single approval are not "
+    "enforced. full adds no ask entries and does not change native defaults.",
     "semantic categories: external_message and payment have no command or tool meaning; only explicit "
     "matchers added to them are translated (partial), and uncertainty asks are not enforced.",
     "double confirmation, approval context, approval_timeout_seconds and notify.on_timeout: not enforced.",
@@ -67,8 +71,10 @@ FIXED_GAPS = (
     "rules in the allow array have no automatic expiry, so they are not suitable for learned expiry; ask and "
     "deny are not allow. A universal expiry (TTL) for an interactive human approval prompt is unverified; "
     "no timeout behavior is assumed.",
-    "scope: workspaces only anchor root-relative path selectors and are not enforced as a boundary; "
-    "network.allowed_domains is report-only and not enforced; no sandbox keys are generated.",
+    "scope: workspaces only anchor root-relative path selectors and are not enforced as a boundary; they "
+    "never become additionalDirectories and grant nothing by themselves. Relative roots are resolved "
+    "lexically against the config file's directory. network.allowed_domains is report-only and not enforced; "
+    "no sandbox keys are generated.",
     "sandbox: permission rules and Claude Code's sandbox are separate layers. The sandbox, if you enable it, "
     "applies to shell commands such as Bash and their subprocesses, not to built-in file or web tools, MCP or "
     "hooks. Permission rules govern tool calls, and Read and Edit deny rules also apply to recognizable Bash "
@@ -91,6 +97,14 @@ FIXED_GAPS = (
     "other tool integrations are covered only by exact tool names in always_allow, always_deny and matchers.",
     "compatibility is provisional: no Claude Code CLI run has accepted this fragment here; runtime "
     "precedence and acceptance are pending.",
+)
+CODE_EXEC_NOTE = (
+    "Claude Code still applies a matching deny or ask entry (deny, then ask, then allow), but the commands and "
+    "file changes that program makes are not checked against these rules."
+)
+ROOT_EFFECT = (
+    "root-relative path selectors are anchored to it, so they match across the whole tree beneath it; it is "
+    "not added as additionalDirectories and generates no allow entry by itself; review before merging."
 )
 
 
@@ -122,6 +136,8 @@ def read_source(path):
 
 def anchor(root):
     """Claude path prefix for a configured root, or None when it cannot be written safely."""
+    if root in ("/", "~/"):
+        return root[:-1] or "/"  # joined with "/" below: "//x" (filesystem root) and "~/x" (home)
     if WINDOWS.match(root) or "\\" in root:
         return None
     if root.startswith("~/"):
@@ -170,11 +186,19 @@ def mcp_tool(name):
     return len(parts) == 3 and parts[0] == "mcp" and all(TOOL_PART.fullmatch(p) for p in parts[1:])
 
 
+def bash_ok(argv):
+    return all(BASH_TOKEN.fullmatch(token) for token in argv)
+
+
+def bash_entry(argv):
+    return f"Bash({' '.join(argv)} *)"
+
+
 def entries_for(key, value, anchors):
     """(native entries, reason); the entries are empty exactly when a reason is given."""
     if key == "command_prefixes":
-        if all(BASH_TOKEN.fullmatch(token) for token in value):
-            return [f"Bash({' '.join(value)} *)"], None
+        if bash_ok(value):
+            return [bash_entry(value)], None
         return [], "Bash token outside the narrow safe ASCII set"
     if key == "paths":
         patterns, reason = path_patterns(value, anchors)
@@ -202,16 +226,18 @@ def plural(n, one, many):
 # --- translation ----------------------------------------------------------------
 
 
-def translate(cfg, workspaces, now):
-    wanted, gaps, catn = {}, [], {}
+def translate(cfg, now):
+    wanted, gaps, catn, skipped, covered, prompts = {}, [], {}, {}, [], {}
+    allows = cfg.allow["command_prefixes"]
     labels = {cid: cid if cid in GC.BUILTIN else f"custom entry {i}" for i, cid in enumerate(cfg.cats)}
 
     def where(cid):
         return f"dangerous_categories.{cid}" if cid in GC.BUILTIN else f"dangerous_categories[{labels[cid]}]"
 
+    # Effective roots (relative ones already resolved by GC.parse), reported by original index.
     anchors, seen = [], set()
-    for i, root in enumerate(workspaces):
-        if root in seen or root not in cfg.roots:
+    for i, root, _ in cfg.root_info:
+        if root in seen:
             continue
         seen.add(root)
         prefix = anchor(root)
@@ -220,7 +246,6 @@ def translate(cfg, workspaces, now):
         else:
             gaps.append(f"workspaces[{i}]: root form cannot be anchored; root-relative selectors skip it; not enforced")
     anchors = list(dict.fromkeys(anchors))
-    gaps += [f"workspaces[{i}]: relative root, no safe anchor; omitted; not enforced" for i, _ in cfg.relative]
 
     def emit(name, key, i, value, decision, source):
         entries, reason = entries_for(key, value, anchors)
@@ -235,17 +260,31 @@ def translate(cfg, workspaces, now):
             for i, value in enumerate(selectors[key]):
                 emit(name, key, i, value, decision, name)
     if cfg.mode != "full":
-        for cid, prefixes in GC.BUILTIN_PREFIXES.items():
-            for argv in prefixes:
-                wanted.setdefault(f"Bash({' '.join(argv)} *)", {})[f"category {cid}"] = "ask"
-                catn[cid] = catn.get(cid, 0) + 1
+        # Built-in defaults only for configured categories; a translatable owner allow that covers one wins.
         for cid, matchers in cfg.cats.items():
+            for argv in GC.BUILTIN_PREFIXES.get(cid, ()):
+                shown = f"built-in {cid} prefix {GC.safe(' '.join(argv))}"
+                j = GC.covering(argv, allows, bash_ok)
+                if j is None:
+                    wanted.setdefault(bash_entry(argv), {})[f"category {cid}"] = "ask"
+                    prompts.setdefault(argv, shown)
+                    catn[cid] = catn.get(cid, 0) + 1
+                else:
+                    covered.append(f"conflict: {shown} is covered by always_allow.command_prefixes[{j}]; ask not "
+                                   "emitted (owner allow wins; an explicit deny is never skipped)")
+                    skipped[cid] = skipped.get(cid, 0) + 1
             for key in GC.MATCHERS:
                 for i, value in enumerate(matchers[key]):
-                    catn[cid] = catn.get(cid, 0) + emit(
-                        f"{where(cid)}.matchers", key, i, value, "ask", f"category {labels[cid]}")
+                    n = emit(f"{where(cid)}.matchers", key, i, value, "ask", f"category {labels[cid]}")
+                    catn[cid] = catn.get(cid, 0) + n
+                    if key == "command_prefixes" and n:
+                        prompts.setdefault(value, f"{where(cid)}.matchers.command_prefixes[{i}]")
 
     final = {entry: max(by.values(), key=RANK.get) for entry, by in wanted.items()}
+    overlap = GC.overlaps(allows, {p: l for p, l in prompts.items() if final[bash_entry(p)] == "ask"}, "ask", bash_ok)
+    code_exec = GC.code_exec_warning(
+        cfg, [(i, a) for i, a in enumerate(allows) if bash_ok(a) and final[bash_entry(a)] == "allow"], CODE_EXEC_NOTE)
+    root_warning, basis = GC.root_report(cfg, ROOT_EFFECT)
     conflicts = sorted({
         "conflict: identical entry requested as " + " vs ".join(sorted(f"{d} by {s}" for s, d in by.items()))
         + "; strictest kept"
@@ -256,7 +295,7 @@ def translate(cfg, workspaces, now):
 
     categories = []
     for cid in cfg.cats:
-        n = catn.get(cid, 0)
+        n, k = catn.get(cid, 0), skipped.get(cid, 0)
         if cfg.mode == "full":
             state = "no mode ask in full: no entries emitted; not enforced"
         elif cid in GC.BUILTIN_PREFIXES:
@@ -268,6 +307,8 @@ def translate(cfg, workspaces, now):
             state = f"{plural(n, 'ask entry', 'ask entries')} from matchers; other effects not enforced"
         else:
             state = "no expressible matcher: nothing emitted; not enforced"
+        if k and cfg.mode != "full":
+            state += f"; {plural(k, 'built-in prefix', 'built-in prefixes')} covered by owner allow, not emitted"
         categories.append(f"category {labels[cid]}: {state}")
 
     network = [f"network.allowed_domains[{i}]: report-only; no sandbox or network rule generated; not enforced"
@@ -289,11 +330,13 @@ def translate(cfg, workspaces, now):
         ("Edit(", "Edit(...) allow rules may expand file write access"),
     ) if any(e.startswith(prefix) for e in perms["allow"])]
     report = [f"mode: {cfg.mode}", f"entries: {counts['deny']} deny, {counts['ask']} ask, {counts['allow']} allow"]
+    report += code_exec + root_warning
     report += [f"WARNING: {w}" for w in warnings]
     if scope:
         report.append("WARNING: sandbox scope: with the sandbox enabled and these rules loaded, "
                       + "; ".join(scope) + ".")
-    report += conflicts + categories
+    report += basis
+    report += conflicts + covered + overlap + categories
     report += ["not translated: " + g for g in gaps] + network + notes
     report += ["advisory: " + g for g in FIXED_GAPS]
     return SimpleNamespace(snippet=snippet, report="\n".join(report) + "\n", warnings=warnings)
@@ -301,8 +344,7 @@ def translate(cfg, workspaces, now):
 
 def build(path, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
-    data = read_source(path)
-    return translate(GC.parse(data), data["workspaces"], now)
+    return translate(GC.parse(read_source(path), os.path.dirname(os.path.abspath(path))), now)
 
 
 def render(result):

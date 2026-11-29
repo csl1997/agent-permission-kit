@@ -189,7 +189,7 @@ class GeneratorTest(Base):
         self.assertEqual("allow", rules[("fakecli",)])
         self.assertEqual("forbidden", rules[("fakecli", "wipe")])
         self.assertEqual("forbidden", rules[("fakeboth",)])
-        self.assertEqual("prompt", rules[("git", "push")], "prompt beats allow")
+        self.assertEqual("allow", rules[("git", "push")], "an owner allow covering the built-in prompt wins")
         self.assertEqual("prompt", rules[("fakepay",)])
         self.assertEqual("prompt", rules[("fakedeploy", "--prod")])
         self.assertEqual(1, section(result.out, "RULES").count('"fakeboth"'))
@@ -215,13 +215,13 @@ class GeneratorTest(Base):
         self.assertEqual("agent_permission_kit", data["default_permissions"])
         self.assertEqual({"network_proxy": True}, data["features"])
         self.assertEqual(":workspace", profile["extends"])
-        self.assertEqual({"~/fake-ws": True, "/fake/abs ws": True}, profile["workspace_roots"])
+        self.assertEqual({"~/fake-ws": True, "/fake/abs ws": True, str(self.aux / "rel-root"): True}, profile["workspace_roots"])
         self.assertTrue(profile["network"]["enabled"])
-        self.assertEqual({"allowed.example.com": "allow", "both.example.com": "deny", "blocked.example.com": "deny"},
-                         profile["network"]["domains"])
+        self.assertEqual({"allowed.example.com": "allow", "both.example.com": "deny", "blocked.example.com": "deny",
+                          "unlisted.example.com": "allow"}, profile["network"]["domains"])
         report = section(result.out, "COVERAGE REPORT")
-        self.assertIn('workspaces[2] = "rel-root"', report)
-        self.assertIn("always_allow.domains[1]: not in network.allowed_domains; not added", report)
+        self.assertRegex(report, r"workspaces\[2\].*relative.*config")
+        self.assertRegex(report, r"always_allow\.domains\[0\].*deny wins")
 
     def test_snippet_without_domains_denies_network(self):
         data = tomllib.loads(section(self.gen().out, "TOML SNIPPET"))
@@ -273,14 +273,14 @@ class GeneratorTest(Base):
 
     def test_malformed_and_invalid_configs_fail_cleanly(self):
         good = config()
-        bad_cat = good.replace("[dangerous_categories.payment]", "[x.payment]")
+        bad_cat = good.replace("[dangerous_categories.payment]\n", "[dangerous_categories.payment]\nsecret_marker = 1\n")
         cases = {
             "syntax": 'mode = "normal\nsecret_marker_value = 1\n', "duplicate": "secret_marker_key = 1\nsecret_marker_key = 2\n" + good,
-            "empty": "", "mode": config(mode="yolo"), "mode type": good.replace('"normal"', "3", 1), "no builtin": bad_cat,
+            "empty": "", "mode": config(mode="yolo"), "mode type": good.replace('"normal"', "3", 1), "builtin unknown field": bad_cat,
             "empty argv": config(deny={"command_prefixes": [[]]}), "flat prefix": config(deny={"command_prefixes": ["secret_marker"]}),
             "argv type": config(deny={"command_prefixes": [["fakecli", 1]]}), "unknown field": good.replace("[always_deny]\n", "[always_deny]\nsecret_marker = []\n"),
             "custom no matcher": config(cats={"fake_custom": {}}), "workspace dots": config(workspaces=["/fake/../x"]),
-            "workspace broad": config(workspaces=["/"]), "wildcard host": config(domains=["*.example.com"]),
+            "workspace relative dots": config(workspaces=["secret_marker/../x"]), "wildcard host": config(domains=["*.example.com"]),
             "host url": config(domains=["https://sub.example.com/x"]), "single label": config(allow={"domains": ["localhost"]}),
             "not utf8": None,
         }
