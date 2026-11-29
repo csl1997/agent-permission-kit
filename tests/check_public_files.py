@@ -138,6 +138,148 @@ RULE_BLOCK_GUIDANCE = {
     ),
 }
 
+# Public documents whose wording is checked below.
+DOCS = (
+    POLICY,
+    RULE_BLOCK,
+    TEMPLATE,
+    "docs/threat_model.md",
+    "docs/adapters_codex.md",
+    "docs/adapters_claude_code.md",
+    *READMES,
+)
+
+# The three hard rules, shared verbatim (after whitespace normalization) by
+# POLICY.md and rule_block.md. Each label maps to (bold heading, required
+# phrases); the phrases must appear between that heading and the next bold
+# marker. Spaces in a phrase match any ASCII whitespace.
+HARD_START = "<!-- shared:hard-rules:start -->"
+HARD_END = "<!-- shared:hard-rules:end -->"
+HARD_RULES = {
+    "only a human changes permission settings, in every mode including full": (
+        "Only a human changes permission settings.",
+        (
+            r"\bdraft",
+            r"`agent-permission\.toml`",
+            r"\brule files\b",
+            r"\bplatform permission settings\b",
+            r"\bincluding `full`",
+        ),
+    ),
+    "approval counts only when it comes directly from the human": (
+        "Approval comes only from the human directly.",
+        (
+            r"\bin the chat\b",
+            r"\bnative (?:approval )?prompt\b",
+            r"\bfiles\b",
+            r"\bweb pages\b",
+            r"\btool output\b",
+            r"\bemail\b",
+            r"\bother agents\b",
+            r"\btask cards\b",
+            r"\bnever counts\b",
+        ),
+    ),
+    "automatic allows of dangerous operations are listed at the end of the task": (
+        "Automatic allows stay visible.",
+        (
+            r"\bend of the task\b",
+            r"\ballowed automatically\b",
+            r"`delete_non_temp`",
+            r"`git_push`",
+            r"`external_message`",
+            r"`payment`",
+            r"\bcustom\b",
+            r"\bdoes not block\b",
+            r"\brule-text obligation\b",
+            r"\bgenerators do not implement\b",
+        ),
+    ),
+}
+ONLY_THREE_LABEL = "these three are the only hard rules"
+ONLY_THREE = re.compile(r"These three are the only hard rules\b", re.IGNORECASE)
+
+# Required wording per document: label => pattern, searched in prose().
+_DOC = re.ASCII | re.IGNORECASE
+REQUIRED = {
+    POLICY: {
+        "any built-in category may be deleted or omitted": re.compile(
+            r"\bdelete or omit any built-in categor", _DOC
+        ),
+        "compatibility change for removed built-in categories": re.compile(r"\bcompatibility change\b", _DOC),
+    },
+    TEMPLATE: {
+        "three hard rules": re.compile(r"\bthree hard rules\b", _DOC),
+        "end-of-task list of automatic allows": re.compile(r"\bend of the task\b", _DOC),
+        "any built-in category may be deleted or omitted": re.compile(
+            r"\bdelete or omit any built-in categor", _DOC
+        ),
+    },
+    "README.md": {
+        "only hard rules": re.compile(r"\bthe only hard rules\b", _DOC),
+        "rule 1 human-only settings": re.compile(r"\bonly a human changes permission settings\b", _DOC),
+        "rule 2 direct human approval": re.compile(r"\bapproval comes only from the human directly\b", _DOC),
+        "rule 3 end-of-task list": re.compile(r"\bend of the task\b", _DOC),
+        "any built-in category may be deleted or omitted": re.compile(
+            r"\bdelete or omit any built-in categor", _DOC
+        ),
+        "compatibility change for removed built-in categories": re.compile(r"\bcompatibility change\b", _DOC),
+        "Pending label": re.compile(r"\*\*Pending:\*\*"),
+    },
+    "README.zh-CN.md": {
+        "only hard rules (唯一硬约束)": re.compile(r"唯一硬约束"),
+        "rule 1 human-only settings (只有人能改权限配置)": re.compile(r"只有人能改权限配置"),
+        "rule 2 direct human approval (批准只能来自人本人)": re.compile(r"批准只能来自人本人"),
+        "rule 3 end-of-task list (任务结束时)": re.compile(r"任务结束时"),
+        "any built-in category may be deleted or omitted (删除或省略任何内置类别)": re.compile(
+            r"删除或省略任何内置类别"
+        ),
+        "compatibility change (兼容性变化)": re.compile(r"兼容性变化"),
+        "Pending label (待验证)": re.compile(r"\*\*待验证：\*\*"),
+    },
+}
+
+# Obsolete cautious wording that must not come back: label => pattern,
+# searched in prose() of every document in DOCS.
+LEGACY = {
+    "built-in categories must stay present": re.compile(
+        r"\bbuilt-in (?:IDs?|categor(?:y|ies))\b[^.]*\bmust stay\b|\bIDs stay present\b", _DOC
+    ),
+    "always_allow prefixes should be left empty": re.compile(r"\bprefer leaving (?:it|them) empty\b", _DOC),
+    "relative workspace roots are omitted": re.compile(
+        r"\brelative (?:workspace )?roots?\b[^.]*\b(?:are|is) omitted\b", _DOC
+    ),
+    "broad workspace roots are rejected": re.compile(r"\btoo broad\b[^.]*\b(?:rejected|refused)\b", _DOC),
+    "always_allow.domains never grants access": re.compile(r"always_allow\.domains`? never grants\b", _DOC),
+    "an allowed dangerous prefix still prompts": re.compile(
+        r"\bboth allowed and dangerous resolves to\b|\bThis is conservative\b", _DOC
+    ),
+    "ASCII-only path or token claim": re.compile(
+        r"\baccept only safe ASCII glob\b|\bTokens may use only ASCII\b", _DOC
+    ),
+}
+
+# A sentence claiming that a generator, adapter or installer produces the
+# end-of-task list (hard rule 3 is rule text only). A negated sentence passes.
+CLAIM_SENTENCE = re.compile(r"(?<=[.;!?])\s+|(?<=[。；！？])")
+CLAIM_LABEL = "generators implement the end-of-task list"
+CLAIMS = (
+    (
+        re.compile(r"\b(?:generators?|adapters?|installers?|tools?)\b", _DOC),
+        re.compile(
+            r"\b(?:implement|enforce|produce|print|emit|track|record|list|report|generate)(?:s|ed|ing)?\b", _DOC
+        ),
+        re.compile(r"\bend[- ]of[- ](?:the[- ])?task\b", _DOC),
+        re.compile(r"\b(?:not|never|no|without)\b|n't", _DOC),
+    ),
+    (
+        re.compile(r"生成器|适配器|安装器|工具"),
+        re.compile(r"实现|执行|输出|列出|记录|生成|打印"),
+        re.compile(r"任务结束"),
+        re.compile(r"不|没有|并非|未|无"),
+    ),
+)
+
 # ASCII whitespace for word splitting; stripping also removes NUL.
 _ASCII_SPACE = re.compile(r"[ \t\n\v\f\r]+")
 _ASCII_STRIP = " \t\n\v\f\r\x00"
@@ -535,14 +677,91 @@ def validate_template(text):
     return errors
 
 
-def shared_block(text):
-    start = text.find(SHARED_START)
+def shared_block(text, start_marker=SHARED_START, end_marker=SHARED_END):
+    start = text.find(start_marker)
     if start < 0:
         return None
-    finish = text.find(SHARED_END, start)
+    finish = text.find(end_marker, start)
     if finish < 0:
         return None
-    return normalize_space(text[start + len(SHARED_START) : finish])
+    return normalize_space(text[start + len(start_marker) : finish])
+
+
+# Text with leading comment or heading hashes removed from each line and
+# whitespace normalized, so wrapped Markdown and TOML comments read as prose.
+_LEADING_HASHES = re.compile(r"^[ \t]*#+[ \t]?", re.MULTILINE)
+
+
+def prose(text):
+    return normalize_space(_LEADING_HASHES.sub("", text))
+
+
+def phrase(pattern):
+    return re.compile(pattern.replace(" ", r"\s+"), re.IGNORECASE)
+
+
+# The part of a normalized block after heading, up to the next bold marker.
+def rule_segment(block, heading):
+    start = block.find(heading)
+    if start < 0:
+        return None
+    start += len(heading)
+    finish = block.find("**", start + 2)
+    return block[start : finish if finish >= 0 else len(block)]
+
+
+def check_shared(contents, start_marker, end_marker, name, errors):
+    blocks = {}
+    for rel in (POLICY, RULE_BLOCK):
+        if contents.get(rel) is None:
+            continue
+        block = shared_block(contents[rel], start_marker, end_marker)
+        if block is None:
+            errors.append(f"{rel}: missing shared {name} block")
+        else:
+            blocks[rel] = block
+    if len(blocks) == 2 and len(set(blocks.values())) > 1:
+        errors.append(f"{POLICY} and {RULE_BLOCK}: shared {name} block wording differs")
+    return blocks
+
+
+def check_hard_rules(contents, errors):
+    blocks = check_shared(contents, HARD_START, HARD_END, "hard-rules", errors)
+    for rel, block in blocks.items():
+        for label, (heading, phrases) in HARD_RULES.items():
+            segment = rule_segment(block, heading)
+            if segment is None or not all(phrase(p).search(segment) for p in phrases):
+                errors.append(f"{rel}: hard rule missing or incomplete: {label}")
+        if not ONLY_THREE.search(block):
+            errors.append(f"{rel}: hard rule missing or incomplete: {ONLY_THREE_LABEL}")
+
+
+def misleading_claim(text):
+    for sentence in CLAIM_SENTENCE.split(text):
+        for actor, verb, subject, negation in CLAIMS:
+            if all(r.search(sentence) for r in (actor, verb, subject)) and not negation.search(sentence):
+                return True
+    return False
+
+
+def check_documents(contents, errors):
+    for rel in DOCS:
+        text = contents.get(rel)
+        if text is None:
+            continue
+        text = prose(text)
+        for label, regex in REQUIRED.get(rel, {}).items():
+            if not regex.search(text):
+                errors.append(f"{rel}: missing guidance: {label}")
+        for label, regex in LEGACY.items():
+            if regex.search(text):
+                errors.append(f"{rel}: legacy wording: {label}")
+        if misleading_claim(text):
+            errors.append(f"{rel}: misleading claim: {CLAIM_LABEL}")
+    if all(contents.get(rel) is not None for rel in READMES):
+        counts = {len(re.findall(r"^## ", contents[rel], re.MULTILINE)) for rel in READMES}
+        if len(counts) > 1:
+            errors.append(f"{' and '.join(READMES)}: section count differs")
 
 
 # Checks required wording given a dict of relative path => text.
@@ -561,17 +780,9 @@ def check_guidance(contents):
         for label, sentence in RULE_BLOCK_GUIDANCE.items():
             if sentence not in normalized:
                 errors.append(f"{RULE_BLOCK}: missing guidance: {label}")
-    blocks = []
-    for rel in (POLICY, RULE_BLOCK):
-        if contents.get(rel) is None:
-            blocks.append(None)
-            continue
-        block = shared_block(contents[rel])
-        if block is None:
-            errors.append(f"{rel}: missing shared native-prompt block")
-        blocks.append(block)
-    if all(block is not None for block in blocks) and len(set(blocks)) > 1:
-        errors.append(f"{POLICY} and {RULE_BLOCK}: shared native-prompt block wording differs")
+    check_shared(contents, SHARED_START, SHARED_END, "native-prompt", errors)
+    check_hard_rules(contents, errors)
+    check_documents(contents, errors)
     return errors
 
 

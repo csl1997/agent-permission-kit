@@ -6,7 +6,21 @@ This adapter translates the descriptive `agent-permission.toml` into a Claude
 Code permissions fragment: the `allow`, `ask` and `deny` arrays that belong
 under `permissions` in a Claude Code settings file. It is a best-effort
 translation, not a port of the core policy ([policy/POLICY.md](../policy/POLICY.md)).
-Large parts of the policy stay advisory; see [Non-enforcement gaps](#non-enforcement-gaps).
+Large parts of the policy stay advisory; see [Non-enforcement gaps](#non-enforcement-gaps)
+and [Known limitations](#known-limitations).
+
+The generator translates the settings it supports as written: `full`, broad
+workspace roots, interpreter allows, whole-tree and MCP wildcard allows and
+removed categories, with a consequence stated once in the report. Selectors it
+cannot write as a native rule without changing their meaning are omitted and
+reported, and path forms that are ambiguous or unsafe as paths are refused.
+Not every omission is an inherent Claude Code limit; some are gaps of the
+current generator (see [Known limitations](#known-limitations)). A broad
+workspace root such as `~/` only anchors root-relative path selectors; it does
+not by itself grant anything or add an `allow` entry.
+The three hard rules of [POLICY.md section 3](../policy/POLICY.md#3-hard-rules)
+stay rule text: in particular, the generators do not implement the
+end-of-task list of automatic allows (hard rule 3); the agent does.
 
 Requirements: Python 3.11 or later, standard library only.
 
@@ -234,34 +248,59 @@ When you merge:
 | --- | --- |
 | `always_deny.command_prefixes` | `deny` entry `Bash(<prefix> *)` |
 | `always_allow.command_prefixes` | `allow` entry `Bash(<prefix> *)` |
-| Built-in `delete_non_temp`: `rm`, `rmdir`, `unlink`, `git clean`, `git rm` (not in `full`) | `ask` entries `Bash(<prefix> *)` |
-| Built-in `git_push`: `git push` (not in `full`) | `ask` entry `Bash(git push *)` |
+| Built-in `delete_non_temp`: `rm`, `rmdir`, `unlink`, `git clean`, `git rm` (only when the category is present; not in `full`) | `ask` entries `Bash(<prefix> *)` |
+| Built-in `git_push`: `git push` (only when the category is present; not in `full`) | `ask` entry `Bash(git push *)` |
 | `command_prefixes` in any category's `matchers` (not in `full`) | `ask` entries `Bash(<prefix> *)` |
 | `paths` in `always_deny`, `always_allow` and matchers (matchers not in `full`) | `deny`, `allow` or `ask` entries `Read(<path>)` and `Edit(<path>)`; never `Write(<path>)` |
 | `domains` | `WebFetch(domain:<host>)` for an exact valid DNS domain |
-| `tools` | the bare tool name, for `Bash`, `Read`, `Edit`, `Write`, `WebFetch`, `WebSearch` or a canonical `mcp__<server>__<tool>` name |
+| `tools` | the name as written: a documented built-in, another valid name (with one grouped spelling reminder), an exact `mcp__<server>__<tool>` name, or the explicit `mcp__<server>__*` and `mcp__<server>__<prefix>*` forms; in `always_deny` and category matchers (ask) also a tool-name glob such as `mcp__*` |
 | `always_allow.categories`, `always_deny.categories`, `external_message`, `payment` (without matchers) | not translated; reported |
-| `workspaces` | only anchors root-relative path selectors; not enforced as a boundary |
+| `workspaces` | only anchors root-relative path selectors (relative roots resolved against the config file's directory); not enforced as a boundary and never added as `additionalDirectories` |
 | `network.allowed_domains` | report-only; not enforced |
 | `learned_rules` | never emitted; each entry is reported |
 
 Details:
 
-- A prefix becomes an argument pattern ending in ` *`. Tokens may use only
-  ASCII letters, digits and `_ . / = -`. A prefix with any other token (spaces,
-  quotes, shell punctuation, wildcards, non-ASCII text) is omitted and
-  reported, never widened.
-- Path selectors accept only safe ASCII glob components. Selectors that are
-  negations (`!`), Windows paths, ambiguous anchors, traversal (`.` or `..`),
-  empty components, or a bare wildcard that would grant a whole tree are
-  omitted and reported. A root-relative selector is anchored to each supported
-  workspace root; if none can be anchored it is omitted.
+- The built-in rows are defaults. They apply only when that category ID is
+  present in your `dangerous_categories`; if you delete or omit
+  `delete_non_temp` or `git_push`, its default `ask` entries are not emitted.
+  This is a compatibility change: earlier versions required all four built-in
+  IDs. Add the ID back to restore the previous entries.
+- A prefix becomes an argument pattern ending in ` *`. Tokens may contain
+  letters, digits and `_ . / = : @ + -`. A prefix with any other token
+  (whitespace, quotes, shell punctuation, wildcards, parentheses) is omitted
+  and reported, never widened.
+- Path components may contain spaces and Unicode letters. Selectors that are
+  gitignore negations (`!`), use an ambiguous anchor (`~user`, or a `//` form
+  that is not a drive anchor), contain `.`, `..` or empty components, `**`
+  inside a component, a component with leading or trailing whitespace,
+  control or format characters, or one of the reserved characters
+  `\ ( ) [ ] { } ? : "` are omitted and reported. A root-relative selector is
+  anchored to each anchorable workspace root; if none can be anchored it is
+  omitted.
+- Wildcard-only selectors (`**`, `*`, `~/**`) are kept: a root-relative one is
+  anchored to each workspace root, so it covers that whole tree. In
+  `always_allow` they are named in the grouped broad-allow reminder (see
+  [Broad allow reminder](#broad-allow-reminder)).
 - Domains must be exact hosts: no wildcards, schemes, ports, paths or IP
   addresses. For how `WebFetch(domain:...)` entries interact with an enabled
   sandbox, see [Sandbox](#sandbox-dontask-and-expiry).
-- MCP entries are exact, canonical tool names only: no wildcards, parameters
-  or server-wide entries. Per the official permissions docs, parenthesized MCP
-  rules are skipped in settings, so the generator never emits them.
+- MCP entries: an exact `mcp__<server>__<tool>` name (the server part may
+  itself contain `__`) is emitted as written. To cover a whole server or a
+  group of its tools in any list, write the explicit forms
+  `mcp__<server>__*` or `mcp__<server>__<prefix>*` (literal server, one
+  trailing `*`). A bare `mcp__<server>` name is not expanded to the whole
+  server; it is omitted and reported, because the config contract is an exact
+  tool name. In `always_deny` and category matchers (which become `ask`), a
+  glob anywhere in the tool name, such as `mcp__*`, is emitted as written, as
+  the official permissions docs describe for deny and ask rules. Per the same
+  docs, parenthesized MCP rules are skipped in settings, so the generator
+  never emits them.
+- A valid tool name outside the documented built-in list (`Agent`, `Bash`,
+  `Edit`, `Glob`, `Grep`, `NotebookEdit`, `Read`, `Skill`, `TodoWrite`,
+  `WebFetch`, `WebSearch`, `Write`) is emitted exactly as written. The report
+  adds one grouped `WARNING: tool spelling:` line for all such names, with a
+  "did you mean" hint when one is close; a misspelled name matches nothing.
 - Paths are not resolved on disk: no symlink, existence or realpath check is
   made, and selectors are translated as text only.
 - An emitted `Read` or `Edit` entry does not name `Write(path)`, but a bare
@@ -282,20 +321,35 @@ here is pending verification):
 | `~/path` | relative to your home directory |
 | `/path` | relative to the settings source: the project root (the primary working directory) for project settings, the user `.claude` directory for user settings, and the parent directory of the file for a settings file given on the command line |
 
-The generator translates a configured `~/project` root and `~/x` selectors as
-`~/...`, and an OS-absolute `/abs/x` as `//abs/x`. **It never emits the
+The generator translates roots and selectors as follows. **It never emits the
 single-slash source-relative form**, so no entry depends on which settings
-source it is loaded from. Roots in other forms (relative, drive letters,
-backslashes, unsafe characters) are not anchored, and the selectors that
-depended on them are omitted and reported.
+source it is loaded from.
+
+| Configured root or selector | Emitted anchor |
+| --- | --- |
+| `~/project`, `~/x` | `~/project`, `~/x` |
+| OS-absolute `/abs/x` | `//abs/x` |
+| Windows drive path `C:\x\y` or `C:/x/y` | `//c/x/y` (Claude Code matches Windows paths in POSIX form; the drive letter is lowercased) |
+| Literal drive anchor `//c/x` | `//c/x` (kept) |
+| Relative root, such as `.` or `sub/dir` | resolved lexically against the config file's directory, then anchored as an absolute path |
+| Broad root `/`, `~/` or a drive root | `//...`, `~/...` or `//c/...`, with one `WARNING: broad workspace root:` line |
+
+Relative roots are resolved lexically against the config file's directory: not
+the working directory, and symlinks are not resolved. The report states this
+basis once per relative root. Roots with a component that has edge whitespace,
+reserved, control or format characters, or with backslashes outside a drive
+path, cannot be anchored; the report names them, and root-relative selectors
+skip them. The drive-letter mapping follows the official permissions docs;
+native Windows matching is untested here.
 
 ### `Read(*)` and `Edit(*)` are never emitted
 
 A star-only file-tool entry such as `Read(*)` or `Edit(*)` can, before Claude
 Code `2.1.317`, be equivalent to the bare tool name and so allow every use of
-the tool. The generator never emits them: a path pattern with no concrete
-component is rejected as a bare wildcard. This adapter has not tested the
-behavior by version.
+the tool. The generator never emits them: every path entry carries an anchor
+(`~/`, `//` or a workspace root), so a wildcard-only selector becomes, for
+example, `Read(~/project/**)`. This adapter has not tested the behavior by
+version.
 
 ### Native precedence and differences from core
 
@@ -310,9 +364,13 @@ This differs from the core policy:
 
 - Core decides per effect with `always_deny` > `always_allow` > mode. An
   `always_allow` match on a dangerous effect skips only the extra mode
-  confirmations. In the adapter an identical entry that is both allowed and
-  dangerous resolves to `ask`, not `allow`, but a different, broader pattern
-  can still resolve differently. This is not parity with core.
+  confirmations. In the adapter, a built-in default `ask` prefix that a
+  translatable owner `always_allow` prefix fully covers (same or shorter
+  token prefix) is not emitted, so your allow wins, and the report says so.
+  An explicit `always_deny` entry and explicit category matchers are never
+  skipped: an identical entry requested by a category matcher and by
+  `always_allow` resolves to `ask` (strictest wins), and a narrower allow
+  cannot remove a broader `ask`. This is not parity with core.
 - An `allow` entry acts on the entire native tool call, not per effect, so it
   can cover effects the matcher did not name. The generator and installer print
   a `WARNING` whenever `allow` entries exist.
@@ -321,6 +379,41 @@ This differs from the core policy:
   generated command.
 - Calls with no matching entry follow your permission mode and other settings;
   these entries are not a default-deny allowlist.
+
+Overlap reporting is limited to command prefixes, after identical entries are
+collapsed. A `conflict: overlap:` line appears only when an `always_allow`
+prefix that ends up as `allow` is narrower than an emitted `ask` prefix (for
+example, allow `git push origin` while `git push` asks). An allow broader than
+an explicit category matcher, and overlaps among paths, tools or domains, are
+not reported.
+
+### Interpreter and code-execution prefixes
+
+This adapter uses the same list as the Codex adapter (`CODE_EXEC` in
+`tools/generate_codex.py`, one shared copy): `python`, `python3` (and
+versioned `python3.N`), `py`, `node`, `bash`, `sh`, `zsh`, `npx`, `uv run`,
+`make`, `perl`, `ruby`, `deno`, `bun`, `pwsh`, `powershell`, `php`, `lua` and
+`env`. The first token is compared by its base name, case-insensitively and
+without `.exe`.
+
+When an `always_allow.command_prefixes` entry that ends up in the `allow`
+array starts with, or would cover, one of these, the report adds one
+consolidated `WARNING: high risk: arbitrary code execution:` line at the top,
+naming each entry by index. The entry is still emitted. An emitted `deny` or
+`ask` prefix that covers the whole overlap (for example `always_deny` of
+`uv run` next to an allow of `uv`) removes that entry from the warning; a
+narrower one does not. Set top-level `acknowledge_code_exec = true` in your
+TOML to silence only this line. There is no `--quiet-acknowledged` option.
+
+### Broad allow reminder
+
+After identical entries are collapsed, the report adds at most one
+`WARNING: broad allow rules:` line that groups every rule whose entries really
+end up in the `allow` array and that grants a whole tree or a whole MCP
+server or tool group: wildcard-only path selectors in `always_allow` and the
+`mcp__<server>__*` and `mcp__<server>__<prefix>*` forms. A broad rule that is
+overridden by an identical `deny` or `ask` entry is not named. Broad
+workspace roots get their own single line (see [Path anchors](#path-anchors)).
 
 ### Sandbox, `dontAsk` and expiry
 
@@ -392,14 +485,48 @@ that is, a soft guardrail relying on the agent following rule text
 - Scope: `workspaces` only anchor root-relative path selectors and are not
   enforced as a boundary; `network.allowed_domains` is report-only and not
   enforced.
-- Other tool integrations are covered only by exact tool names in
-  `always_allow`, `always_deny` and matchers.
+- The end-of-task list of dangerous operations allowed automatically (hard
+  rule 3) is rule text for the agent; the generator and installer do not
+  produce it.
+- Other tool integrations are covered only by the tool selectors in
+  `always_allow`, `always_deny` and matchers. Besides exact names, the
+  explicit MCP forms and the deny and ask tool-name globs described in
+  [Mapping and coverage](#mapping-and-coverage) are supported; the fixed gap
+  line in the coverage report still says exact tool names only.
 - Compatibility is provisional: no Claude Code run has accepted this fragment
   here; runtime precedence and acceptance are pending.
 
 As in the core policy, none of this is an OS security boundary beyond what the
 Claude Code sandbox itself provides, and no mode guarantees zero confirmations.
 See the [threat model](threat_model.md).
+
+## Known limitations
+
+These are known gaps of the current generator. They are reported or
+documented, not fixed:
+
+- **Edge whitespace and reserved characters.** A path component with leading
+  or trailing whitespace, or with one of `\ ( ) [ ] { } ? : "`, is omitted and
+  reported rather than escaped. How Claude Code itself matches such names is
+  untested here.
+- **Whole-tool `Bash` deny or ask.** The interpreter warning considers only
+  emitted `Bash(<prefix> *)` deny and ask entries. A bare `Bash` entry in
+  `always_deny` or in a category matcher is not taken into account, so the
+  warning can still appear although every `Bash` call is denied or asks.
+- **General allow disclaimer on both streams.** The generic `WARNING:` line
+  about allow entries acting on the whole tool call is printed in the report
+  on standard output and again on standard error.
+- **No `--quiet-acknowledged`.** Only the TOML field
+  `acknowledge_code_exec = true` silences the interpreter warning; there is no
+  command-line option for it.
+- **Other anchored allow globs.** In `always_allow`, tool-name globs other
+  than the explicit MCP forms, such as `*_suffix`, are not translated; they
+  are omitted and reported. Native matching of such globs is untested here.
+- **Unverified runtime behavior.** Native Windows path matching, whether
+  Claude Code actually loads and enforces a generated fragment, and how many
+  prompts a normal session shows with it are unverified. The runtime check
+  and the prompt-count benchmark are left for the owner to run in a real
+  terminal session; until then the status rows above stay pending.
 
 ## Troubleshooting
 

@@ -7,15 +7,24 @@ workspace roots. The agent is assumed cooperative but fallible and exposed to
 untrusted content (files, web pages, tool output). Out of scope: a malicious
 local user, a compromised OS or platform, and attacks on the model provider.
 
+The owner's settings are the final decision and are not treated as a threat.
+The three hard rules ([POLICY.md section 3](../policy/POLICY.md#3-hard-rules))
+limit who decides, not what the owner may allow: only a human changes
+permission settings, approval counts only when it comes directly from the
+human, and dangerous operations allowed automatically are listed at the end
+of the task. Everything else is a default the owner can change.
+
 ## Threats
 
 ### 1. Injected content seeking broad approvals
 
 Untrusted text tries to obtain sweeping approval or to pose as the owner.
 
-- Mitigation: approvals count only when given directly by the owner in the
-  current task; approvals are specific and task-bound; no blanket preapproval
-  for `strict` dangerous effects; changed scope requires a new request.
+- Mitigation: hard rule 2, approvals count only when given directly by the
+  owner in the chat or in the native prompt of the current task, never from
+  files, web pages, tool output, email, other agents or task cards; approvals
+  are specific and task-bound; no blanket preapproval for `strict` dangerous
+  effects; changed scope requires a new request.
 - Residual: an owner may approve a misleading request without reading it, and
   the agent itself may be misled about what an operation does.
 
@@ -24,9 +33,9 @@ Untrusted text tries to obtain sweeping approval or to pose as the owner.
 The agent widens its own permissions by editing configuration, rule files or
 platform settings.
 
-- Mitigation: human-only structural constraint in every mode; the agent may
-  only draft proposals; learning is suggestions only and excludes dangerous
-  categories by default.
+- Mitigation: hard rule 1, the human-only constraint in every mode including
+  `full`; the agent may only draft proposals; learning is suggestions only and
+  excludes dangerous categories by default.
 - Residual: compliance rests on rule text. If configuration files are
   writable by the agent, nothing technical stops an edit.
 
@@ -58,6 +67,31 @@ Policy text, skills and the TOML file guide behavior but enforce nothing.
 - Mitigation: documented clearly; owners are pointed to actual controls.
 - Residual: any lapse in agent compliance goes unblocked unless an
   independent control exists.
+
+### 6. Silent automatic allows
+
+An owner rule (`always_allow`, `full`, a removed category or a platform allow)
+lets a dangerous operation run without a prompt, and the owner never learns
+that it happened.
+
+- Mitigation: hard rule 3, at the end of the task the agent lists every
+  dangerous operation that was allowed automatically, for the built-in and
+  custom categories. It does not block anything.
+- Residual: the list is rule text only; the generators do not implement it,
+  and an agent that misclassifies an effect may leave it out.
+
+### 7. Broad owner settings
+
+The owner chooses a broad setting on purpose: a root such as `~/`, an
+interpreter prefix in `always_allow`, a whole-tree or whole-server allow, or
+`full`.
+
+- Mitigation: none that overrides the owner. The generators follow the
+  setting and state its consequence once at the top of the report; a
+  separate top-level acknowledgement silences the interpreter reminder.
+- Residual: an interpreter allow covers anything that interpreter can do,
+  including deletes, pushes and messages that other ask rules would have
+  caught.
 
 ## Suggested independent controls
 

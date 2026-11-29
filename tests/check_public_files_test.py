@@ -859,6 +859,165 @@ class CheckPublicFilesTest(unittest.TestCase):
             "independently of always_allow and full mode",
         )
 
+    # --- hard rules, defaults and documentation wording -----------------------
+
+    def doc_contents(self):
+        return {rel: self.repo_text(rel) for rel in C.DOCS}
+
+    def hard_block(self, rel, contents):
+        return contents[rel][contents[rel].index(C.HARD_START) : contents[rel].index(C.HARD_END)]
+
+    # Applies a regex substitution only inside the shared hard-rules block of rel.
+    def edit_hard_block(self, contents, rel, pattern, repl):
+        block = self.hard_block(rel, contents)
+        edited = re.sub(pattern.replace(" ", r"\s+"), repl, block, flags=re.IGNORECASE)
+        self.assertNotEqual(block, edited, f"pattern not found in the {rel} hard-rules block: {pattern}")
+        contents[rel] = contents[rel].replace(block, edited, 1)
+
+    def test_documentation_wording_present_in_repository(self):
+        self.assertEqual([], C.check_guidance(self.doc_contents()))
+
+    def test_docs_list_covers_public_documents(self):
+        for rel in (C.POLICY, C.RULE_BLOCK, T, *READMES, "docs/threat_model.md",
+                    "docs/adapters_codex.md", "docs/adapters_claude_code.md"):
+            self.assertIn(rel, C.DOCS)
+            self.assertIn(rel, C.FILES)
+
+    def test_hard_rules_block_is_shared_by_policy_and_rule_block(self):
+        contents = self.doc_contents()
+        self.assertEqual(
+            C.shared_block(contents[C.POLICY], C.HARD_START, C.HARD_END),
+            C.shared_block(contents[C.RULE_BLOCK], C.HARD_START, C.HARD_END),
+        )
+        self.assertEqual(3, len(C.HARD_RULES))
+
+    def test_hard_rules_block_drift_reported(self):
+        contents = self.doc_contents()
+        self.edit_hard_block(contents, C.RULE_BLOCK, r"\bnever counts\b", "usually counts")
+        self.assertIn(
+            f"{C.POLICY} and {C.RULE_BLOCK}: shared hard-rules block wording differs",
+            C.check_guidance(contents),
+        )
+
+    def test_missing_hard_rules_block_reported(self):
+        for rel in (C.POLICY, C.RULE_BLOCK):
+            contents = self.doc_contents()
+            contents[rel] = contents[rel].replace(C.HARD_END, "", 1)
+            self.assertIn(f"{rel}: missing shared hard-rules block", C.check_guidance(contents))
+
+    def test_each_hard_rule_heading_required(self):
+        for label, (heading, _) in C.HARD_RULES.items():
+            for rel in (C.POLICY, C.RULE_BLOCK):
+                contents = self.doc_contents()
+                pattern = r"\s+".join(re.escape(word) for word in heading.split())
+                self.edit_hard_block(contents, rel, pattern, "A rule.")
+                self.assertIn(f"{rel}: hard rule missing or incomplete: {label}", C.check_guidance(contents))
+
+    def test_each_hard_rule_element_required(self):
+        for label, (_, phrases) in C.HARD_RULES.items():
+            for phrase in phrases:
+                contents = self.doc_contents()
+                self.edit_hard_block(contents, C.POLICY, phrase, "something")
+                self.assertIn(
+                    f"{C.POLICY}: hard rule missing or incomplete: {label}",
+                    C.check_guidance(contents),
+                    f"phrase {phrase!r} is not enforced",
+                )
+
+    def test_end_of_task_disclosure_loss_reported(self):
+        label = "automatic allows of dangerous operations are listed at the end of the task"
+        self.assertIn(label, C.HARD_RULES)
+        for pattern in (r"\bend of the task\b", r"`payment`", r"\bcustom\b", r"\bdoes not block\b",
+                        r"\brule-text obligation\b"):
+            contents = self.doc_contents()
+            self.edit_hard_block(contents, C.POLICY, pattern, "x")
+            self.assertIn(f"{C.POLICY}: hard rule missing or incomplete: {label}", C.check_guidance(contents))
+
+    def test_only_three_hard_rules_statement_required(self):
+        contents = self.doc_contents()
+        self.edit_hard_block(contents, C.POLICY, C.ONLY_THREE.pattern, "There are some rules.")
+        self.assertIn(
+            f"{C.POLICY}: hard rule missing or incomplete: {C.ONLY_THREE_LABEL}", C.check_guidance(contents)
+        )
+
+    def test_required_document_wording_enforced(self):
+        for rel, required in C.REQUIRED.items():
+            for label, regex in required.items():
+                contents = self.doc_contents()
+                prose = C.prose(contents[rel])
+                self.assertIsNotNone(regex.search(prose), f"{rel}: {label}")
+                contents[rel] = regex.sub("removed", prose)
+                self.assertIn(f"{rel}: missing guidance: {label}", C.check_guidance(contents))
+
+    def test_readmes_state_the_three_hard_rules(self):
+        for rel in READMES:
+            labels = " ".join(C.REQUIRED[rel])
+            for word in ("only hard rules", "rule 1", "rule 2", "rule 3", "Pending"):
+                self.assertIn(word, labels, f"{rel} lacks a {word} check")
+
+    def test_misleading_generator_claim_rejected(self):
+        claims = {
+            "README.md": "The generators implement the end-of-task list of automatic allows.",
+            "docs/adapters_codex.md": "The adapter records every automatic allow and prints it at the end of the task.",
+            "docs/adapters_claude_code.md": "Each tool enforces the end of task disclosure.",
+            "README.zh-CN.md": "生成器会在任务结束时列出被自动放行的危险操作。",
+        }
+        for rel, claim in claims.items():
+            contents = self.doc_contents()
+            contents[rel] += "\n" + claim + "\n"
+            self.assertIn(
+                f"{rel}: misleading claim: generators implement the end-of-task list",
+                C.check_guidance(contents),
+            )
+
+    def test_negated_generator_statement_accepted(self):
+        statements = {
+            "README.md": "The generators do not implement the end-of-task list; it is rule text.",
+            "docs/adapters_codex.md": "No tool prints anything at the end of the task.",
+            "README.zh-CN.md": "生成器不会在任务结束时列出任何内容。",
+        }
+        for rel, statement in statements.items():
+            contents = self.doc_contents()
+            contents[rel] += "\n" + statement + "\n"
+            self.assertEqual([], C.check_guidance(contents))
+
+    def test_legacy_wording_rejected(self):
+        samples = {
+            "built-in categories must stay present": "The four built-in IDs MUST stay present.",
+            "always_allow prefixes should be left empty": (
+                "Keep `always_allow.command_prefixes` as narrow as possible and prefer leaving it empty."
+            ),
+            "relative workspace roots are omitted": "Relative roots have no safe transport and are omitted.",
+            "broad workspace roots are rejected": "Roots that are too broad, such as a bare `/`, are rejected.",
+            "always_allow.domains never grants access": "`always_allow.domains` never grants access.",
+            "an allowed dangerous prefix still prompts": (
+                "An identical prefix that is both allowed and dangerous resolves to `prompt`. This is conservative."
+            ),
+            "ASCII-only path or token claim": "Path selectors accept only safe ASCII glob components.",
+        }
+        self.assertEqual(set(samples), set(C.LEGACY))
+        for label, sample in samples.items():
+            for rel in C.DOCS:
+                contents = self.doc_contents()
+                contents[rel] += "\n" + sample + "\n"
+                self.assertIn(f"{rel}: legacy wording: {label}", C.check_guidance(contents))
+
+    def test_legacy_template_comment_rejected(self):
+        contents = self.doc_contents()
+        contents[T] += "# The four built-in IDs must\n# stay. Their effects are fixed.\n"
+        self.assertIn(f"{T}: legacy wording: built-in categories must stay present", C.check_guidance(contents))
+
+    def test_readme_section_parity_required(self):
+        contents = self.doc_contents()
+        contents["README.zh-CN.md"] += "\n## 额外\n\n内容。\n"
+        self.assertIn("README.md and README.zh-CN.md: section count differs", C.check_guidance(contents))
+        contents = self.doc_contents()
+        self.assertEqual(*(len(re.findall(r"^## ", contents[rel], re.MULTILINE)) for rel in READMES))
+
+    def test_missing_documents_are_skipped_by_wording_checks(self):
+        self.assertEqual([], C.check_guidance({}))
+        self.assertEqual([], C.check_guidance({"README.md": self.repo_text("README.md")}))
+
     # --- privacy scan --------------------------------------------------------
 
     def test_privacy_scan_reports_line_without_text(self):

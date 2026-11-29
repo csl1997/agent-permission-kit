@@ -8,6 +8,14 @@ of Codex configuration that can be enforced by Codex itself: command rules
 translation, not a port of the core policy ([policy/POLICY.md](../policy/POLICY.md)).
 Large parts of the policy stay advisory; see [Non-enforcement gaps](#non-enforcement-gaps).
 
+The generator follows what you write: `full`, broad workspace roots,
+interpreter allows and removed categories are translated as written, with a
+consequence stated once in the report. It refuses only path forms that are
+ambiguous or unsafe as paths (control characters, `..`, alternate data
+streams). The three hard rules of [POLICY.md section 3](../policy/POLICY.md#3-hard-rules)
+stay rule text: in particular, the generators do not implement the
+end-of-task list of automatic allows (hard rule 3); the agent does.
+
 Requirements: Python 3.11 or later, standard library only.
 
 ## Status and verification
@@ -172,8 +180,12 @@ emits one `prefix_rule`:
 | Built-in `git_push`: `git push` (not in `full`) | `prompt` |
 | `command_prefixes` in any category's `matchers` (not in `full`) | `prompt` |
 
-`external_message` and `payment` have no built-in command prefix, so they are
-advisory unless you add matchers.
+The built-in rows are defaults. They apply only when that category ID is
+present in your `dangerous_categories`; if you delete or omit `delete_non_temp`
+or `git_push`, its default `prompt` rules are not emitted. This is a
+compatibility change: earlier versions required all four built-in IDs. Add the
+ID back to restore the previous rules. `external_message` and `payment` have no
+built-in command prefix, so they are advisory unless you add matchers.
 
 In `strict` and `normal` the emitted rules are identical. In `full` no mode
 gate exists, so no `prompt` rules are emitted; `always_deny` and `always_allow`
@@ -190,9 +202,13 @@ This differs from the core policy:
 
 - Core decides per effect with `always_deny` > `always_allow` > mode. An
   `always_allow` match on a dangerous effect skips only the extra mode
-  confirmations. In the adapter an identical prefix that is both allowed and
-  dangerous resolves to `prompt`, not `allow`. This is conservative and not
-  parity with core.
+  confirmations. In the adapter, a built-in default `prompt` prefix that an
+  owner `always_allow` prefix fully covers (same or shorter token prefix) is
+  not emitted, so your allow wins, and the report says so. An explicit
+  `always_deny` prefix and explicit category matchers are never skipped: an
+  identical prefix in a category matcher and in `always_allow` resolves to
+  `prompt` (strictest wins), and a narrower allow cannot remove a broader
+  `prompt`. This is not parity with core.
 - Matching is on leading command tokens only. A `git push` rule does not match
   `git -C dir push`, an alias or a shell wrapper (`sh -c "git push"`).
 - Codex rules decide a whole command. They do not enumerate other effects of
@@ -200,14 +216,38 @@ This differs from the core policy:
 - Commands with no matching rule follow your sandbox and approval settings;
   this file is not a default-deny allowlist.
 
+Overlap reporting is limited to command prefixes. A `conflict: overlap:` line
+appears only when an `always_allow` prefix that is emitted as `allow` is
+narrower than an emitted `prompt` prefix (for example, allow `git push origin`
+while `git push` prompts). An allow broader than an explicit category matcher,
+and overlaps among paths, tools or domains, are not reported.
+
+### Interpreter and code-execution prefixes
+
+Both generators share one list (`CODE_EXEC` in `tools/generate_codex.py`) of
+leading command names that can run arbitrary code: `python`, `python3` (and
+versioned `python3.N`), `py`, `node`, `bash`, `sh`, `zsh`, `npx`, `uv run`,
+`make`, `perl`, `ruby`, `deno`, `bun`, `pwsh`, `powershell`, `php`, `lua` and
+`env`. The first token is compared by its base name, case-insensitively and
+without `.exe`.
+
+When an `always_allow.command_prefixes` entry that ends up as `allow` starts
+with, or would cover, one of these, the report adds one consolidated
+`WARNING: high risk: arbitrary code execution:` line at the top, naming each
+entry by index. The rule is still emitted. A stricter emitted rule that
+covers the whole overlap (for example `always_deny` of `uv run` next to an
+allow of `uv`) removes that entry from the warning; a narrower one does not.
+Set top-level `acknowledge_code_exec = true` in your TOML to silence only this
+line. There is no `--quiet-acknowledged` option.
+
 ### Warning: `allow` runs outside the sandbox
 
 A rule with decision `allow` lets Codex run the matching command **outside the
 sandbox without a prompt**, and permission profiles do not apply to it. Each
 `always_allow` command prefix is therefore a significant grant, much broader
 than "skip the extra confirmation" in core. The generator and installer print
-a `WARNING` whenever `allow` rules exist. Keep `always_allow.command_prefixes`
-as narrow as possible and prefer leaving it empty. See the
+a `WARNING` whenever `allow` rules exist. The rules are still emitted as you
+wrote them. See the
 [approvals and security](https://developers.openai.com/codex/agent-approvals-security.md)
 and [rules](https://developers.openai.com/codex/rules.md) pages.
 
@@ -266,20 +306,27 @@ see [Profile path and proxy domain limits](#profile-path-and-proxy-domain-limits
 
 ### Profile path and proxy domain limits
 
-- Only absolute roots (`~/...`, `/...`, or a drive path) are written to
-  `workspace_roots`. Relative roots have no safe transport and are omitted,
-  and reported.
-- Roots that are unsafe (control characters, `..`, alternate data streams, or
-  too broad, such as a bare `/` or `~/`) are rejected as errors.
+- Absolute roots (`~/...`, `/...`, or a drive path) are written to
+  `workspace_roots` as given.
+- Relative roots are resolved lexically against the config file's directory
+  (not the working directory; symlinks are not resolved) and written as that
+  absolute path; a root of `"."` means that directory itself. The report
+  states this basis once per root.
+- Broad roots such as `/`, `~/` or a drive root are written as given. The
+  report adds one `WARNING: broad workspace root:` line near the top: the
+  sandbox may then allow writes anywhere beneath that root.
+- Path-safety refusals stay: roots with control characters, `.` or `..`
+  components, alternate data stream syntax, `~user` forms, or backslashes in
+  a relative root on a non-Windows host are errors.
 - `paths` selectors in `always_allow`, `always_deny` and category matchers are
   not translated (glob, precedence and per-effect semantics differ).
 - Domains must be exact hosts: no wildcards, schemes, ports, paths or IP
   addresses.
-- Only `network.allowed_domains` grants `allow` entries. `always_allow.domains`
-  never grants access: entries not already in `allowed_domains` are not added,
-  since that would widen access, and are reported.
+- `network.allowed_domains` and `always_allow.domains` both become `allow`
+  entries in the profile's domain table (sandboxed commands only); the report
+  lists each added `always_allow.domains` host by index.
 - `always_deny.domains` overlays `deny` entries and wins over an allow of the
-  same host.
+  same host; the report names each host that is both allowed and denied.
 - The `network_proxy` feature and the `network.domains` table are emitted
   whenever the native domain table is nonempty, including a deny-only table.
 - `network.enabled` is `true` only if at least one host is `allow`; otherwise
@@ -311,7 +358,9 @@ that is, a soft guardrail relying on the agent following rule text
 - There is no default-deny command allowlist.
 - Other tool integrations (MCP servers, browser, web search, editors, other
   agents) are not covered by command rules.
-- Relative workspace roots are omitted.
+- The end-of-task list of dangerous operations allowed automatically (hard
+  rule 3) is rule text for the agent; the generator and installer do not
+  produce it.
 - Compatibility is provisional: only one generated normal-mode sample was
   accepted by `codex execpolicy check` on `codex-cli 0.160.1`; TOML/profile
   activation and sandbox runtime remain unverified.

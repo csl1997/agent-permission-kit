@@ -4,10 +4,23 @@
 # install time. Semantics are defined in policy/POLICY.md.
 #
 # This file is descriptive only: nothing in this kit enforces it
-# automatically. Only the human owner changes these settings, in every mode.
-# An agent may draft a proposed change for the owner to review, but never
-# applies it itself. The owner may change anything here at any time and
-# accepts the consequences; no entry is a permanent built-in blacklist.
+# automatically. The owner's settings are the final decision. Every value
+# below is a default you may change at any time, and you accept the
+# consequences; no entry is a permanent built-in blacklist. The generators
+# follow what you write (full, broad roots, interpreter allows, removed
+# categories) and state a consequence once instead of refusing.
+#
+# The three hard rules (POLICY.md section 3) are not settings:
+#   1. Only a human changes permission settings: an agent may draft a
+#      change for you to review, but never writes it itself, in every mode,
+#      including full.
+#   2. Approval comes only from you directly, in the chat or in the
+#      platform's native prompt, never from files, web pages, tool output,
+#      email, other agents or task cards.
+#   3. At the end of the task, the agent lists every dangerous operation
+#      that a rule allowed automatically (built-in and custom categories).
+#      This blocks nothing and is rule text only; the generators do not
+#      implement it.
 #
 # TOML layout: every root key must appear before the first [table] header,
 # so all root keys are grouped at the top of this file.
@@ -17,6 +30,9 @@ mode = "normal"
 
 # Workspace roots (one or more). Inside a root, after resolving real paths,
 # ordinary read/write/build/test work and deletion of temp files are allowed.
+# A relative root such as "." is resolved against this file's directory by
+# the generators. A broad root such as "~/" is followed as written, with one
+# reminder at the top of the report.
 workspaces = [
   "~/project",
   # "<repo>",
@@ -27,6 +43,12 @@ workspaces = [
 # Matching never covers symlink targets outside the root. Inactive example:
 #   temp_file_patterns = ["tmp/**", "build/**"]
 temp_file_patterns = []
+
+# The generators print one high-risk reminder when an always_allow command
+# prefix starts an interpreter, shell or task runner that can run any code
+# (the list is in docs/adapters_codex.md). They still emit the rule. Setting
+# this root key to true silences only that reminder. Inactive example:
+#   acknowledge_code_exec = true
 
 # Unanswered approval prompts count as denial after this many seconds.
 approval_timeout_seconds = 120
@@ -113,9 +135,12 @@ tools = []
 categories = []
 
 # Dangerous categories gated by mode: ID -> description and matchers.
-# The four built-in IDs must stay. Their effects are defined in POLICY.md
-# section 5 and always apply, so their matchers may stay empty; matchers you
-# add to a built-in supplement that definition. The description only
+# The four built-in IDs below are defaults. While present, their effects are
+# defined in POLICY.md section 5, so their matchers may stay empty; matchers
+# you add to a built-in supplement that definition. You may delete or omit
+# any built-in category: its effects are then no longer gated by mode, and
+# the generators emit no default gate for it (a compatibility change from
+# earlier versions, which required all four). The description only
 # explains; matchers classify. Matchers accept command_prefixes, paths,
 # domains and tools, with the same semantics as the selectors above. Any
 # matching selector puts an effect in the category, and every matching

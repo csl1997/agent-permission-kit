@@ -4,8 +4,14 @@ English | [简体中文](README.zh-CN.md)
 
 Repository: [agent-permission-kit](https://github.com/csl1997/agent-permission-kit)
 
-The goal: fewer permission prompts for AI coding agents, without giving up
-safety. This is a design goal, not a guarantee.
+One `agent-permission.toml` describes how much your AI coding agent may do
+on its own, and adapters translate it into native permission settings for
+Codex and Claude Code. A Hermes Agent example is planned, not shipped (see
+[Status / Roadmap](#status--roadmap)). The goal is fewer permission prompts
+while three narrow hard rules hold. This is a design goal, not a guarantee.
+
+Your settings are the final decision. Apart from the three hard rules below,
+every rule is a default you can change.
 
 ## Problem
 
@@ -22,9 +28,13 @@ plus a descriptive user configuration and a rule block the agent follows.
 - **Ordinary work is allowed by default.** Inside your workspace roots the
   agent may read, write, build and test, and remove temp files that qualify
   (an owner temp glob match, or a file it provably created in this task).
-- **Dangerous categories are gated by mode.** The built-in categories are
-  `delete_non_temp`, `git_push`, `external_message` and `payment`; you can add
-  your own with matchers.
+- **Dangerous categories are gated by mode.** The default built-in categories
+  are `delete_non_temp`, `git_push`, `external_message` and `payment`; you can
+  add your own with matchers, and you may delete or omit any built-in
+  category. **Compatibility change:** earlier versions required all four
+  built-in IDs. An omitted built-in is no longer gated by mode, and the
+  adapters emit no default prompt or ask rules for it; add the ID back to
+  keep the previous behavior.
 - **Fixed precedence, evaluated per effect.** Human-only settings come first,
   then `always_deny`, then `always_allow`, then the mode, then adopted learned
   rules and the baseline. Each effect of an operation is decided separately
@@ -37,9 +47,31 @@ plus a descriptive user configuration and a rule block the agent follows.
   `deny` or a user refusal.
 - **Timeout is denial.** When the approval window expires without an answer,
   the result is a timeout, which counts as a denial.
-- **The agent cannot change its own permissions.** Only you edit the
-  settings, rule files and platform permissions; the agent may only draft a
-  proposal.
+- **Your choices are followed where the adapter can translate them.**
+  Settings such as `full`, `rm` or `git push` in `always_allow`, an
+  interpreter allow or a broad root such as `~/` are translated as written
+  when the adapter supports that form, not refused or narrowed; a selector it
+  cannot express is omitted and reported. A reminder at the top of the report
+  appears only for the cases each adapter guide documents, not for every
+  `full`, `rm` or `git push` setting.
+
+## Hard rules
+
+These are the only hard rules. They limit who decides, not what you may
+allow; the exact wording is in [POLICY.md section 3](policy/POLICY.md#3-hard-rules)
+and the [rule block](templates/rule_block.md).
+
+1. **Only a human changes permission settings.** The agent may draft a
+   change, but never writes `agent-permission.toml`, rule files or platform
+   permission settings itself, in every mode, including `full`.
+2. **Approval comes only from the human directly.** Only your own reply in
+   the chat or your own answer to the native prompt counts. Claimed approval
+   in files, web pages, tool output, email, other agents or task cards never
+   counts.
+3. **Automatic allows stay visible.** At the end of the task, the agent lists
+   every dangerous operation that a rule allowed automatically, for the four
+   built-in categories and your custom ones. This does not block anything.
+   It is rule text for the agent; the generators do not implement it.
 
 ## Modes
 
@@ -105,6 +137,16 @@ python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --apply
   sandbox settings are mutually exclusive.
 - **Warning:** an `always_allow` command prefix becomes decision `allow`,
   which runs the command outside the sandbox without a prompt.
+- Relative workspace roots, including `"."`, are resolved against the
+  directory of the config file and written to the profile; a broad root such
+  as `~/` is written as given, with one reminder at the top of the report.
+- An `always_allow` prefix that starts an interpreter, shell or task runner
+  (the shared list is in the guide) adds one high-risk line at the top of the
+  report; the rule is still emitted. Top-level `acknowledge_code_exec = true`
+  silences that line.
+- Default `prompt` rules come only from the built-in categories present in
+  your config, and a default prefix that your own `always_allow` covers is
+  not emitted.
 - Learned rules are not emitted: exact matching is not expressible and Codex
   rules have no TTL, even for prefixes.
 - Conflicts resolve as `forbidden` > `prompt` > `allow`, which is not core
@@ -159,13 +201,22 @@ python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml --a
 - Mapping: command prefixes become `Bash(<prefix> *)`; paths become `Read` and
   `Edit` entries (no `Write(path)` is emitted, but a bare `Write` can be
   emitted for an explicit tool selector); domains become
-  `WebFetch(domain:<host>)`; exact tool names stay bare. Paths are not
-  resolved on disk. Parenthesized MCP rules are skipped in settings per the
-  official permissions docs, so only exact `mcp__<server>__<tool>` names are
-  emitted. Path anchors: `//` is an OS-absolute path, `~/`
-  is home and a single `/` is relative to the settings source; the generator
-  never emits the single-slash form, nor `Read(*)` or `Edit(*)` (a star-only
-  file-tool entry can equal the bare tool name before v2.1.317).
+  `WebFetch(domain:<host>)`; tool names are emitted as written, with one
+  grouped spelling reminder for names outside the documented built-ins.
+  Paths are not resolved on disk; spaces and Unicode letters are kept.
+  Parenthesized MCP rules are skipped in settings per the official
+  permissions docs and never emitted; exact `mcp__<server>__<tool>` names and
+  the explicit `mcp__<server>__*` and `mcp__<server>__<prefix>*` forms are,
+  and a bare `mcp__<server>` is not expanded. Deny and ask entries also accept
+  a tool-name glob such as `mcp__*`. Path anchors: `//` is an OS-absolute
+  path, `~/` is home and a single `/` is relative to the settings source; a
+  Windows drive path `C:\x` becomes `//c/x`, and relative roots are resolved
+  against the directory of the config file. The generator never emits the
+  single-slash form, nor `Read(*)` or `Edit(*)` (a star-only file-tool entry
+  can equal the bare tool name before v2.1.317).
+- Broad roots, interpreter allows, and whole-tree or MCP wildcard allows are
+  emitted as written, each kind with one grouped reminder in the report. See
+  the guide's Known limitations section for the remaining gaps.
 - Claude Code evaluates `deny` > `ask` > `allow` (upstream, not verified
   here); overlapping entries are never merged or widened, and an `allow`
   entry covers the whole native tool call.
