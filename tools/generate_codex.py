@@ -41,8 +41,10 @@ RANK = {"allow": 0, "prompt": 1, "forbidden": 2}
 # base name of the first token, never on trailing tokens. Shared by both adapters.
 CODE_EXEC = (
     ("python",), ("python3",), ("node",), ("bash",), ("sh",), ("zsh",), ("npx",), ("uv", "run"), ("make",),
-    ("perl",), ("ruby",), ("deno",), ("bun",), ("pwsh",), ("powershell",), ("php",), ("lua",), ("env",),
+    ("perl",), ("ruby",), ("deno",), ("bun",), ("pwsh",), ("powershell",), ("php",), ("lua",), ("env",), ("py",),
 )
+# Versioned interpreter names (python3.12) count as python3; exact digits only, so pyfake is not matched.
+CODE_EXEC_VERSIONED = re.compile(r"python3\.[0-9]+", re.ASCII)
 BROAD_ROOT = re.compile(r"/|~/|[A-Za-z]:[\\/]")
 BROAD_NAMES = {"/": "filesystem root", "~/": "home directory"}
 CATEGORY_ID = re.compile(r"[a-z][a-z0-9_]*", re.ASCII)
@@ -174,6 +176,8 @@ def root_kind(root):
     """(kind, parts): kind is 'bad', 'broad' (/, ~/ or a drive root), 'ok' (absolute) or 'relative'."""
     if has_control(root):
         return "bad", []
+    if root == ".":
+        return "relative", []  # exactly the config file's directory; '.' inside a root stays refused
     if BROAD_ROOT.fullmatch(root):
         return "broad", []
     prefix = re.match(r"(~/|/|[A-Za-z]:[\\/])", root)
@@ -243,9 +247,11 @@ def parse(data, base):
 # --- shared report helpers (also used by generate_claude_code) ------------------
 
 
-def root_report(cfg, effect):
-    """(one leading warning line or none, basis lines) for broad and relative roots, by index."""
-    broad = [f"workspaces[{i}] ({BROAD_NAMES.get(r, 'drive root')})" for i, r, kind in cfg.root_info if kind == "broad"]
+def root_report(cfg, effect, applies=None):
+    """(one leading warning line or none, basis lines) for broad and relative roots, by index.
+    applies(root), when given, keeps only the broad roots the effect is true for."""
+    broad = [f"workspaces[{i}] ({BROAD_NAMES.get(r, 'drive root')})" for i, r, kind in cfg.root_info
+             if kind == "broad" and (applies is None or applies(r))]
     warning = [f"WARNING: broad workspace root: {', '.join(broad)}: {effect}"] if broad else []
     basis = [f"workspaces[{i}]: relative root resolved lexically against the config file's directory "
              "(symlinks are not resolved; the working directory is not used)"
@@ -271,19 +277,26 @@ def overlaps(allows, prompts, word, usable=None):
     ]
 
 
-def code_exec_name(argv):
-    """Recognized code-execution prefix (from CODE_EXEC) that argv starts with or would cover, or None."""
-    tokens = (re.split(r"[\\/]", argv[0])[-1].lower().removesuffix(".exe"), *argv[1:])
+def code_exec_name(argv, stricter=()):
+    """Recognized code-execution prefix that argv starts with or would cover, or None. The check runs on
+    the intersection of argv and that prefix; a stricter emitted prefix covering the whole intersection
+    removes the hit, while a narrower one does not."""
+    name = re.split(r"[\\/]", argv[0])[-1].lower().removesuffix(".exe")
+    tokens = ("python3" if CODE_EXEC_VERSIONED.fullmatch(name) else name, *argv[1:])
     for prefix in CODE_EXEC:
         n = min(len(prefix), len(tokens))
-        if tuple(tokens[:n]) == prefix[:n]:
-            return " ".join(prefix)
+        if tuple(tokens[:n]) != prefix[:n]:
+            continue
+        both = (*argv, *prefix[len(argv):])
+        if not any(tuple(both[: len(s)]) == tuple(s) for s in stricter):
+            return name if len(prefix) == 1 else " ".join(prefix)
     return None
 
 
-def code_exec_warning(cfg, items, note):
-    """One consolidated report line for effective allows of code-execution prefixes; report only."""
-    hits = [(i, name) for i, argv in items if (name := code_exec_name(argv))]
+def code_exec_warning(cfg, items, note, stricter=()):
+    """One consolidated report line for effective allows of code-execution prefixes; report only.
+    stricter holds the emitted argv prefixes whose decision beats allow."""
+    hits = [(i, name) for i, argv in items if (name := code_exec_name(argv, stricter))]
     if cfg.ack or not hits:
         return []
     listed = ", ".join(f"always_allow.command_prefixes[{i}] ({safe(name)})" for i, name in hits)
@@ -371,7 +384,7 @@ def translate(cfg, now):
                 if j is None:
                     add(argv, "prompt", f"built-in {cid}")
                     prompts.setdefault(argv, shown)
-                    emitted[cid] = emitted.get(cid, 0) + 1
+                    emitted.setdefault(cid, {})[argv] = None
                 else:
                     covered.append(f"conflict: {shown} is covered by always_allow.command_prefixes[{j}]; prompt not "
                                    "emitted (owner allow wins; an explicit deny is never skipped)")
@@ -379,10 +392,10 @@ def translate(cfg, now):
             for i, argv in enumerate(matchers["command_prefixes"]):
                 add(argv, "prompt", f"category {cid}")
                 prompts.setdefault(argv, f"dangerous_categories.{cid}.matchers.command_prefixes[{i}]")
-                emitted[cid] = emitted.get(cid, 0) + 1
+                emitted.setdefault(cid, {})[argv] = None
     overlap = overlaps(allows, {p: l for p, l in prompts.items() if want[p][0] == "prompt"}, "prompt")
     code_exec = code_exec_warning(cfg, [(i, a) for i, a in enumerate(allows) if want[a][0] == "allow"],
-                                  CODE_EXEC_NOTE)
+                                  CODE_EXEC_NOTE, [a for a, (d, _) in want.items() if d != "allow"])
     root_warning, basis = root_report(cfg, ROOT_EFFECT)
     ordered = sorted(want.items(), key=lambda item: (-RANK[item[1][0]], item[0]))
     counts = {d: sum(1 for _, (x, _) in ordered if x == d) for d in RANK}
@@ -426,12 +439,14 @@ def translate(cfg, now):
                      for i, v in enumerate(matchers[key])]
     categories = []
     for cid in cfg.cats:
-        n, k = emitted.get(cid, 0), skipped.get(cid, 0)
+        # Distinct prefixes of this category that are emitted as prompt after the strictest decision.
+        requested = emitted.get(cid, {})
+        n, k = sum(1 for a in requested if want[a][0] == "prompt"), skipped.get(cid, 0)
         if cfg.mode == "full":
             state = "no mode gate in full: no rules emitted; not enforced"
         elif n:
             state = f"{n} command prefix rule(s) -> prompt; other effects advisory"
-        elif k:
+        elif k or requested:
             state = "no prompt rule emitted; other effects advisory"
         else:
             state = "no command prefix: advisory only, not enforced"

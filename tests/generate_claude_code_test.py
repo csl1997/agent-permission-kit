@@ -198,18 +198,22 @@ class GeneratorTest(Base):
 
     def test_mcp_names_are_bare_exact_and_canonical_only(self):
         good = "mcp__fake_server__fake_tool"
-        bad = ["mcp__fake_server__*", "mcp__fake_server__tool(arg)", "mcp__Fake Server__tool", "mcp__only", "FakeTool"]
-        result = self.gen(allow={"tools": [good]}, deny={"tools": bad}, cats={"fake_mcp": {"tools": ["mcp__other__send"]}})
+        bad = ["mcp__fake_server__*", "mcp__fake_server__tool(arg)", "mcp__Fake Server__tool", "mcp__only"]
+        # A syntactically valid exact custom name is emitted as written, with a spelling reminder.
+        result = self.gen(allow={"tools": [good]}, deny={"tools": bad + ["FakeTool"]},
+                          cats={"fake_mcp": {"tools": ["mcp__other__send"]}})
         perms = permissions(result.out)
         self.assertIn(good, perms["allow"])
         self.assertIn("mcp__other__send", perms["ask"])
         every = [e for key in LISTS for e in perms[key]]
         for name in bad:
             self.assertNotIn(name, every, name)
-        self.assertEqual([], [e for e in perms["deny"]], "no invalid tool may become a deny entry")
+        self.assertEqual(["FakeTool"], perms["deny"], "no invalid tool may become a deny entry")
         report = section(result.out, "COVERAGE REPORT")
         for index in range(len(bad)):
-            self.assertRegex(report, rf"always_deny\.tools\[{index}\]")
+            self.assertRegex(report, rf"always_deny\.tools\[{index}\]: .*omitted")
+        self.assertRegex(report, r"always_deny\.tools\[3\]: server-level MCP name: it would cover every tool")
+        self.assertRegex(report, r"WARNING: tool spelling: always_deny\.tools\[4\]")
 
     def test_control_characters_fail_and_unsafe_bash_tokens_are_omitted_without_raw_values(self):
         for bad in ("\x01", "\x7f", "\x85"):
@@ -225,27 +229,33 @@ class GeneratorTest(Base):
         self.assertNotIn("fakeecho", result.out + result.err)
 
     def test_path_selector_rules_reject_unsafe_forms_without_widening(self):
-        good = ["~/project/notes/**", "/fake/abs/**", "src/*.py"]
-        bad = ["!docs/**", "../x/**", "./docs/**", "docs/../x", "**", "*", "~/**", "/**", "**/*", "~other/x", "//x/y",
-               "docs/", "C:\\fake\\x", "fake dir/**", "docs/[a]*", "docs/*.{py,md}", "naïve/**", "a**b/x"]
+        # Spaces, common Unicode and deny wildcards are anchored per root (R0 rework items 1 and 2).
+        good = ["~/project/notes/**", "/fake/abs/**", "src/*.py", "fake dir/**", "naïve/**", "**", "*", "~/**", "/**",
+                "**/*"]
+        bad = ["!docs/**", "../x/**", "./docs/**", "docs/../x", "~other/x", "//x/y",
+               "docs/", "C:\\fake\\x", "docs/[a]*", "docs/*.{py,md}", "a**b/x"]
         result = self.gen(workspaces=["~/project", "/fake/root"], deny={"paths": good + bad})
         deny = permissions(result.out)["deny"]
+        rooted = [f"{a}/{p}" for p in ("src/*.py", "fake dir/**", "naïve/**", "**", "*", "**/*")
+                  for a in ("~/project", "//fake/root")]
         self.assertEqual(
             sorted(f"{tool}({p})" for tool in ("Read", "Edit") for p in (
-                "~/project/notes/**", "//fake/abs/**", "~/project/src/*.py", "//fake/root/src/*.py")), deny)
+                "~/project/notes/**", "//fake/abs/**", "~/**", "//**", *rooted)), deny)
         report = section(result.out, "COVERAGE REPORT")
         for index in range(len(good), len(good) + len(bad)):
             self.assertRegex(report, rf"always_deny\.paths\[{index}\]")
         self.assertEqual([], [e for e in deny if e.startswith("Write(") or "(*)" in e or "(**)" in e])
 
     def test_unsupported_roots_do_not_anchor_relative_selectors(self):
+        # Spaced home and relative roots now anchor (R0 rework item 1); the Windows root still does not.
         result = self.gen(workspaces=["C:\\fake\\root", "~/fake dir", "rel dir"], deny={"paths": ["docs/**", "~/fixed/**"]})
-        self.assertEqual(["Edit(~/fixed/**)", "Read(~/fixed/**)"], permissions(result.out)["deny"])
+        rel = "//" + str(self.aux / "rel dir").lstrip("/")
+        self.assertEqual(sorted(f"{tool}({p})" for tool in ("Read", "Edit") for p in (
+            "~/fixed/**", "~/fake dir/docs/**", f"{rel}/docs/**")), permissions(result.out)["deny"])
         report = section(result.out, "COVERAGE REPORT")
-        for text in (r"workspaces\[0\]", r"workspaces\[1\]", r"workspaces\[2\]", r"always_deny\.paths\[0\]"):
-            self.assertRegex(report, text)
-        self.assertNotIn("fake dir", result.out)
-        self.assertNotIn("rel dir", result.out)
+        self.assertRegex(report, r"workspaces\[0\]: root form cannot be anchored")
+        self.assertNotRegex(report, r"workspaces\[[12]\]: root form cannot be anchored")
+        self.assertNotRegex(report, r"always_deny\.paths\[0\]")
 
     def test_report_gaps_and_advisory_categories(self):
         cats = {"fake_site": {"paths": ["site/**"], "tools": ["FakeTool"]}}
@@ -257,8 +267,13 @@ class GeneratorTest(Base):
         self.assertRegex(report, r"dangerous_categories\[custom entry \d+\]\.matchers\.tools\[0\]")
         for cid in ("external_message", "payment"):
             self.assertRegex(report, rf"category {cid}: .*not enforced")
-        for raw in ("fake_site", "FakeTool", "FakeAllow"):
-            self.assertNotIn(raw, result.out + result.err, "custom IDs and raw values are never echoed")
+        # Valid exact custom tool names are emitted as written; the report and stderr still never echo them.
+        perms = permissions(result.out)
+        self.assertEqual((["FakeAllow"], ["FakeTool"]), ([e for e in perms["allow"] if e.startswith("Fake")],
+                                                         [e for e in perms["ask"] if e.startswith("Fake")]))
+        self.assertNotIn("fake_site", result.out + result.err, "custom IDs are never echoed")
+        for raw in ("FakeTool", "FakeAllow"):
+            self.assertNotIn(raw, report + result.err, "raw values are never echoed in the report")
         lowered = report.lower()
         for topic in ("double confirmation", "temp_file_patterns", "learning", "approval_timeout_seconds", "sandbox",
                       "dontask", "read(*)", "pending", "report-only", "precedence"):
@@ -360,6 +375,112 @@ class GeneratorTest(Base):
         result = self.gen()
         self.assertNotIn(MARKER, result.out + result.err)
         self.assertEqual({".claude/settings.json", ".claude.json"} <= set(tree(self.home)), True)
+
+
+class R0ReworkTest(Base):
+    """R0 rework items 1 and 2: legal paths, deny wildcards, Bash tokens and tool names are not silently dropped."""
+
+    @staticmethod
+    def entries(*patterns):
+        return sorted(f"{tool}({p})" for tool in ("Read", "Edit") for p in patterns)
+
+    def test_relative_roots_anchor_under_config_parents_with_spaces_and_unicode(self):
+        base = self.tmp / "cfg dir ünï 目录"
+        base.mkdir()
+        path = base / "agent-permission.toml"
+        path.write_text(config(workspaces=["proj", "sub dir/naïve"], deny={"paths": ["docs/**"]}), encoding="utf-8")
+        result = self.run_tool(GENERATE, "--config", path)
+        self.assertEqual(0, result.rc, result)
+        anchors = ["//" + str(base / rel).lstrip("/") for rel in ("proj", "sub dir/naïve")]
+        self.assertEqual(self.entries(*(f"{a}/docs/**" for a in anchors)), permissions(result.out)["deny"])
+        report = section(result.out, "COVERAGE REPORT")
+        self.assertNotRegex(report, r"workspaces\[\d\]: root form cannot be anchored")
+        self.assertNotRegex(report, r"always_deny\.paths\[0\]")
+
+    def test_absolute_home_roots_and_paths_accept_spaces_and_unicode(self):
+        result = self.gen(workspaces=["~/fake dir", "/fake/Ünïcode 目录"],
+                          deny={"paths": ["notes/**", "~/My Notes/*.md", "/fake/abs dir/文件.txt"]})
+        self.assertEqual(self.entries("~/fake dir/notes/**", "//fake/Ünïcode 目录/notes/**", "~/My Notes/*.md",
+                                      "//fake/abs dir/文件.txt"), permissions(result.out)["deny"])
+        # Only gap lines count; advisory prose may say "not translated" about other features.
+        report = section(result.out, "COVERAGE REPORT")
+        self.assertEqual([], [l for l in report.splitlines() if l.startswith("not translated")], report)
+
+    def test_rule_breaking_glob_and_control_characters_stay_rejected(self):
+        roots = ["~/project", "/fake/[x]", "/fake/a*b", "~/fake(x)", "/fake/a)b", "/fake/a\u202eb", "/fake/a?b",
+                 "/fake/{a}", "/fake/ xlead"]
+        paths = ["docs/a(b)/**", "docs/a)b", "docs/x\u202e/**", "docs/a\x01b/**", "docs/a\x85b", "docs/a?b",
+                 "docs/{a}", "docs/a:b", "docs/ xlead/**", "~/a\"b", "docs/\u2028x"]
+        result = self.gen(workspaces=roots, deny={"paths": paths + ["ok/**"]})
+        self.assertEqual(self.entries("~/project/ok/**"), permissions(result.out)["deny"])
+        report = section(result.out, "COVERAGE REPORT")
+        for i in range(1, len(roots)):
+            self.assertRegex(report, rf"workspaces\[{i}\]: root form cannot be anchored")
+        for i in range(len(paths)):
+            self.assertRegex(report, rf"always_deny\.paths\[{i}\]: ")
+        for raw in ("fake(x)", "a)b", "\u202e", "\x01", "\x85", "\u2028", "xlead"):
+            self.assertNotIn(raw, result.out + result.err)
+
+    def test_deny_wildcards_are_anchored_to_each_workspace(self):
+        result = self.gen(workspaces=["~/project", "/fake/root"], deny={"paths": ["**", "*.pem", "**/*.key"]})
+        self.assertEqual(self.entries(*(f"{a}/{p}" for a in ("~/project", "//fake/root")
+                                        for p in ("**", "*.pem", "**/*.key"))), permissions(result.out)["deny"])
+        self.assertNotRegex(section(result.out, "COVERAGE REPORT"), r"always_deny\.paths")
+
+    def test_explicitly_anchored_whole_trees_are_honored_and_allow_carries_a_reminder(self):
+        result = self.gen(deny={"paths": ["~/**", "/**"]}, allow={"paths": ["**", "~/**"]})
+        perms = permissions(result.out)
+        self.assertEqual(self.entries("~/**", "//**"), perms["deny"])
+        self.assertEqual(self.entries("~/project/**"), perms["allow"], "~/** resolves to deny, which wins")
+        report = section(result.out, "COVERAGE REPORT")
+        for i in (0, 1):
+            self.assertRegex(report, rf"always_allow\.paths\[{i}\]: whole-tree")
+        self.assertNotRegex(report, r"always_deny\.paths\[\d\]: whole-tree")
+
+    def test_wildcards_never_fall_back_to_unanchored_entries(self):
+        result = self.gen(workspaces=["C:\\fake\\root"], deny={"paths": ["**", "*.pem", "**/*.key"]})
+        perms = permissions(result.out)
+        self.assertEqual([], perms["deny"])
+        report = section(result.out, "COVERAGE REPORT")
+        for i in range(3):
+            self.assertRegex(report, rf"always_deny\.paths\[{i}\]: no supported workspace root")
+
+    def test_bash_tokens_with_colon_at_and_plus_are_emitted(self):
+        perms = self.perms(allow={"command_prefixes": [["npm", "run", "test:unit"], ["fakepkg", "add", "pkg@1.0"]]},
+                           deny={"command_prefixes": [["g++", "-O2"], ["fakessh", "user@host:path"],
+                                                      ["fakeecho", "a(b"], ["fakeecho", "a)b"], ["fakeecho", "a:*"]]})
+        self.assertEqual(["Bash(fakepkg add pkg@1.0 *)", "Bash(npm run test:unit *)"], perms["allow"])
+        self.assertEqual(["Bash(fakessh user@host:path *)", "Bash(g++ -O2 *)"], perms["deny"])
+
+    def test_more_builtin_tool_names_are_emitted_and_typos_get_a_suggestion(self):
+        result = self.gen(allow={"tools": ["Glob", "Grep"]}, deny={"tools": ["NotebookEdit", "Agent", "Grepp"]})
+        perms = permissions(result.out)
+        self.assertEqual(["Glob", "Grep"], perms["allow"])
+        self.assertEqual(["Agent", "Grepp", "NotebookEdit"], perms["deny"], "a valid exact custom name is emitted")
+        report = section(result.out, "COVERAGE REPORT")
+        lines = [l for l in report.splitlines() if "always_deny.tools[2]" in l]
+        self.assertEqual(1, len(lines))
+        self.assertIn("did you mean Grep", lines[0])
+        self.assertEqual(1, sum(l.startswith("WARNING: tool spelling:") for l in report.splitlines()))
+        self.assertNotRegex(report, r"always_deny\.tools\[[01]\]|always_allow\.tools")
+
+    def test_custom_tool_names_share_one_reminder_and_invalid_names_stay_omitted(self):
+        result = self.gen(allow={"tools": ["FakeAllow"]}, deny={"tools": ["Grepp", "Fake Tool", "Fake(x)", "Fake*"]},
+                          cats={"fake_tools": {"tools": ["FakeTool"]}})
+        perms = permissions(result.out)
+        # The default fixture keeps the built-in delete and push categories, so their asks are expected too.
+        builtin_asks = [G.bash_entry(a) for prefixes in G.GC.BUILTIN_PREFIXES.values() for a in prefixes]
+        self.assertEqual((["FakeAllow"], ["Grepp"], sorted([*builtin_asks, "FakeTool"])),
+                         (perms["allow"], perms["deny"], perms["ask"]))
+        report = section(result.out, "COVERAGE REPORT")
+        lines = [l for l in report.splitlines() if l.startswith("WARNING: tool spelling:")]
+        self.assertEqual(1, len(lines), report)
+        for where in ("always_allow.tools[0]", "always_deny.tools[0] (did you mean Grep?)",
+                      "dangerous_categories[custom entry 4].matchers.tools[0]"):
+            self.assertIn(where, lines[0])
+        for i in (1, 2, 3):
+            self.assertRegex(report, rf"always_deny\.tools\[{i}\]: not a valid exact tool name")
+            self.assertNotIn(f"always_deny.tools[{i}]", lines[0])
 
 
 class SandboxScopeReportTest(Base):

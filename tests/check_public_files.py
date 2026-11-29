@@ -45,6 +45,7 @@ FILES = (
     "tests/check_public_files_test.py",
     "tests/generate_codex_test.py",
     "tests/generate_claude_code_test.py",
+    "tests/autonomy_revision_test.py",
 )
 
 # ASCII-only scanning: \s, \w, \d and \b match ASCII characters only, and

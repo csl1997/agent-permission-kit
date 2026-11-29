@@ -19,10 +19,12 @@ sys.dont_write_bytecode = True
 
 import argparse
 import datetime as dt
+import difflib
 import json
 import os
 import re
 import tomllib
+import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,11 +37,13 @@ block = GC.block
 SETTINGS_NAME = "agent-permission-kit.settings.json"
 LISTS = ("allow", "ask", "deny")
 RANK = {"allow": 0, "ask": 1, "deny": 2}
-BUILTIN_TOOLS = ("Bash", "Read", "Edit", "Write", "WebFetch", "WebSearch")
-# Narrow ASCII sets: no whitespace, quotes, shell punctuation, globs or parameter characters.
-BASH_TOKEN = re.compile(r"[A-Za-z0-9_./=-]+", re.ASCII)
-PATH_PART = re.compile(r"[A-Za-z0-9_.*-]+", re.ASCII)
-ROOT_PART = re.compile(r"[A-Za-z0-9_.-]+", re.ASCII)
+BUILTIN_TOOLS = ("Agent", "Bash", "Edit", "Glob", "Grep", "NotebookEdit", "Read", "Skill", "TodoWrite", "WebFetch",
+                 "WebSearch", "Write")
+# Letters, digits and _ . / = : @ + -: no whitespace, quotes, shell punctuation, globs or parentheses.
+BASH_TOKEN = re.compile(r"[\w./=:@+-]+")
+# Rule delimiters, escapes, glob classes and braces, ? and ADS-style colons; "*" is handled per use.
+RESERVED = frozenset('\\()[]{}?:"')
+TOOL_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*", re.ASCII)
 TOOL_PART = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?", re.ASCII)
 WINDOWS = re.compile(r"[A-Za-z]:")
 # Settings and account names that no config or target path may contain.
@@ -88,13 +92,20 @@ FIXED_GAPS = (
     "denial, not an approval and not a timeout, so ask entries act as denials there; whether an ask entry "
     "prompts at all depends on the permission mode.",
     "path entries are Read and Edit entries only, never Write(path); the version-dependent forms Read(*) "
-    "and Edit(*) are never emitted. Paths are not resolved on disk (no symlink or existence check).",
+    "and Edit(*) are never emitted. Paths are not resolved on disk (no symlink or existence check). Spaces "
+    "and Unicode letters inside a component are kept as written; components with edge whitespace, control or "
+    "format characters, or the reserved characters \\ ( ) [ ] { } ? : \" are omitted. Wildcard-only "
+    "selectors are anchored to each workspace root (or kept when explicitly ~/ or / anchored); in "
+    "always_allow they carry a whole-tree warning.",
     "MCP: only exact canonical mcp__server__tool names are emitted, never parenthesized MCP rules; per the "
-    "official permissions docs, parenthesized MCP rules are skipped in settings.",
+    "official permissions docs, parenthesized MCP rules are skipped in settings. A server-level mcp__server "
+    "name is not emitted, because it would cover every tool on that server.",
     "Bash entries are argument patterns ending in ' *'; wrappers, aliases, options placed before a "
-    "subcommand and compound or generated commands are not guaranteed to match. Tokens outside the safe "
-    "ASCII set are omitted and reported, never widened.",
-    "other tool integrations are covered only by exact tool names in always_allow, always_deny and matchers.",
+    "subcommand and compound or generated commands are not guaranteed to match. Tokens with whitespace, "
+    "quotes, shell punctuation, globs or parentheses are omitted and reported, never widened.",
+    "other tool integrations are covered only by exact tool names in always_allow, always_deny and matchers. "
+    "A syntactically valid name outside the documented built-in list is emitted exactly as written, with "
+    "one grouped spelling reminder; a misspelled name matches nothing.",
     "compatibility is provisional: no Claude Code CLI run has accepted this fragment here; runtime "
     "precedence and acceptance are pending.",
 )
@@ -147,9 +158,22 @@ def anchor(root):
     else:
         return None
     parts = rest.removesuffix("/").split("/")
-    if not all(ROOT_PART.fullmatch(p) and p not in (".", "..") for p in parts):
+    if not all(p not in (".", "..") and "*" not in p and plain_part(p) for p in parts):
         return None
     return head + "/".join(parts)
+
+
+def plain_part(part):
+    """True for a nonempty component without edge whitespace, reserved, control or format characters."""
+    return bool(part) and part == part.strip() and not any(
+        c in RESERVED or unicodedata.category(c) in ("Zl", "Zp") or unicodedata.category(c).startswith("C")
+        for c in part)
+
+
+def whole_tree(value):
+    """True when every component after an explicit ~/ or / anchor is a bare wildcard."""
+    rest = value[2:] if value.startswith("~/") else value.lstrip("/")
+    return all(p in ("*", "**") for p in rest.split("/"))
 
 
 def path_patterns(value, anchors):
@@ -170,10 +194,9 @@ def path_patterns(value, anchors):
     parts = rest.split("/")
     if any(p in (".", "..") for p in parts):
         return [], "traversal or current-directory component"
-    if not all(p == "**" or ("**" not in p and PATH_PART.fullmatch(p)) for p in parts):
-        return [], "empty component or characters outside the safe ASCII glob set"
-    if all("*" in p for p in parts):
-        return [], "bare wildcard would grant a whole tree"
+    if not all(p == "**" or ("**" not in p and plain_part(p)) for p in parts):
+        return [], ("empty component, edge whitespace, control or format character, reserved character "
+                    "(\\ ( ) [ ] { } ? : \") or ** inside a component")
     if head:
         return [head + rest], None
     if not anchors:
@@ -207,10 +230,26 @@ def entries_for(key, value, anchors):
         host = GC.hosts([value], "domain", [])
         return ([f"WebFetch(domain:{host[0]})"], None) if host else ([], "not an exact valid DNS domain")
     if key == "tools":
-        if value in BUILTIN_TOOLS or mcp_tool(value):
+        if value.lower().startswith("mcp__"):
+            if mcp_tool(value):
+                return [value], None
+            if value.startswith("mcp__") and "__" not in value[5:] and TOOL_PART.fullmatch(value[5:]):
+                return [], ("server-level MCP name: it would cover every tool on that server, which this "
+                            "adapter does not widen to; list exact mcp__server__tool names")
+            return [], "not a canonical mcp__server__tool name (parenthesized, wildcard or malformed MCP names are never emitted)"
+        if TOOL_NAME.fullmatch(value):
             return [value], None
-        return [], "not a documented built-in tool or a canonical mcp__server__tool name"
+        return [], "not a valid exact tool name (ASCII letters, digits, _ or -; no parentheses, wildcards or spaces)"
     return [], "semantic category: no native matcher"
+
+
+def spelling_hint(name):
+    """Documented built-in tool name that a custom name probably meant, or None."""
+    lowered = {t.lower(): t for t in BUILTIN_TOOLS}
+    if name.lower() in lowered:
+        return lowered[name.lower()]
+    close = difflib.get_close_matches(name, BUILTIN_TOOLS, n=1, cutoff=0.75)
+    return close[0] if close else None
 
 
 def learned_state(entry, now):
@@ -227,7 +266,7 @@ def plural(n, one, many):
 
 
 def translate(cfg, now):
-    wanted, gaps, catn, skipped, covered, prompts = {}, [], {}, {}, [], {}
+    wanted, gaps, catn, skipped, covered, prompts, custom, trees = {}, [], {}, {}, [], {}, [], []
     allows = cfg.allow["command_prefixes"]
     labels = {cid: cid if cid in GC.BUILTIN else f"custom entry {i}" for i, cid in enumerate(cfg.cats)}
 
@@ -236,7 +275,7 @@ def translate(cfg, now):
 
     # Effective roots (relative ones already resolved by GC.parse), reported by original index.
     anchors, seen = [], set()
-    for i, root, _ in cfg.root_info:
+    for i, root, kind in cfg.root_info:
         if root in seen:
             continue
         seen.add(root)
@@ -244,16 +283,24 @@ def translate(cfg, now):
         if prefix:
             anchors.append(prefix)
         else:
-            gaps.append(f"workspaces[{i}]: root form cannot be anchored; root-relative selectors skip it; not enforced")
+            label = " (drive root)" if kind == "broad" else ""
+            gaps.append(f"workspaces[{i}]: root form cannot be anchored{label}; root-relative selectors skip it; "
+                        "not enforced")
     anchors = list(dict.fromkeys(anchors))
 
     def emit(name, key, i, value, decision, source):
         entries, reason = entries_for(key, value, anchors)
         if reason:
             gaps.append(f"{name}.{key}[{i}]: {reason}; omitted; not enforced")
+        elif key == "tools" and value not in BUILTIN_TOOLS and not mcp_tool(value):
+            hint = spelling_hint(value)
+            custom.append(f"{name}.{key}[{i}]" + (f" (did you mean {hint}?)" if hint else ""))
+        elif key == "paths" and name == "always_allow" and whole_tree(value):
+            trees.append(f"WARNING: {name}.{key}[{i}]: whole-tree selector: allows Read and Edit of everything "
+                         "beneath its anchor (each workspace root when relative); review before merging.")
         for entry in entries:
             wanted.setdefault(entry, {})[source] = decision
-        return len(entries)
+        return entries
 
     for name, decision, selectors in (("always_deny", "deny", cfg.deny), ("always_allow", "allow", cfg.allow)):
         for key in GC.SELECTORS:
@@ -268,23 +315,27 @@ def translate(cfg, now):
                 if j is None:
                     wanted.setdefault(bash_entry(argv), {})[f"category {cid}"] = "ask"
                     prompts.setdefault(argv, shown)
-                    catn[cid] = catn.get(cid, 0) + 1
+                    catn.setdefault(cid, {})[bash_entry(argv)] = None
                 else:
                     covered.append(f"conflict: {shown} is covered by always_allow.command_prefixes[{j}]; ask not "
                                    "emitted (owner allow wins; an explicit deny is never skipped)")
                     skipped[cid] = skipped.get(cid, 0) + 1
             for key in GC.MATCHERS:
                 for i, value in enumerate(matchers[key]):
-                    n = emit(f"{where(cid)}.matchers", key, i, value, "ask", f"category {labels[cid]}")
-                    catn[cid] = catn.get(cid, 0) + n
-                    if key == "command_prefixes" and n:
+                    entries = emit(f"{where(cid)}.matchers", key, i, value, "ask", f"category {labels[cid]}")
+                    catn.setdefault(cid, {}).update(dict.fromkeys(entries))
+                    if key == "command_prefixes" and entries:
                         prompts.setdefault(value, f"{where(cid)}.matchers.command_prefixes[{i}]")
 
     final = {entry: max(by.values(), key=RANK.get) for entry, by in wanted.items()}
     overlap = GC.overlaps(allows, {p: l for p, l in prompts.items() if final[bash_entry(p)] == "ask"}, "ask", bash_ok)
+    stricter = [a for a in (*cfg.deny["command_prefixes"], *prompts)
+                if bash_ok(a) and final.get(bash_entry(a)) in ("ask", "deny")]
     code_exec = GC.code_exec_warning(
-        cfg, [(i, a) for i, a in enumerate(allows) if bash_ok(a) and final[bash_entry(a)] == "allow"], CODE_EXEC_NOTE)
-    root_warning, basis = GC.root_report(cfg, ROOT_EFFECT)
+        cfg, [(i, a) for i, a in enumerate(allows) if bash_ok(a) and final[bash_entry(a)] == "allow"], CODE_EXEC_NOTE,
+        stricter)
+    # A drive root cannot be anchored, so the anchoring warning would be false for it; it is reported as a gap.
+    root_warning, basis = GC.root_report(cfg, ROOT_EFFECT, anchor)
     conflicts = sorted({
         "conflict: identical entry requested as " + " vs ".join(sorted(f"{d} by {s}" for s, d in by.items()))
         + "; strictest kept"
@@ -295,7 +346,8 @@ def translate(cfg, now):
 
     categories = []
     for cid in cfg.cats:
-        n, k = catn.get(cid, 0), skipped.get(cid, 0)
+        # Distinct entries of this category that end up in the ask array after collapsing.
+        n, k = sum(1 for e in catn.get(cid, {}) if final[e] == "ask"), skipped.get(cid, 0)
         if cfg.mode == "full":
             state = "no mode ask in full: no entries emitted; not enforced"
         elif cid in GC.BUILTIN_PREFIXES:
@@ -335,6 +387,11 @@ def translate(cfg, now):
     if scope:
         report.append("WARNING: sandbox scope: with the sandbox enabled and these rules loaded, "
                       + "; ".join(scope) + ".")
+    report += trees
+    if custom:
+        report.append(f"WARNING: tool spelling: {', '.join(custom)}: not documented built-in tool names; emitted "
+                      "exactly as written. Names match exactly, so a misspelled entry matches nothing (a "
+                      "misspelled deny or ask blocks nothing); check spelling before merging.")
     report += basis
     report += conflicts + covered + overlap + categories
     report += ["not translated: " + g for g in gaps] + network + notes

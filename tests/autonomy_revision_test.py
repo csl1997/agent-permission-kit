@@ -221,6 +221,64 @@ class Shared:
             with self.subTest(value=value):
                 self.assert_clean_failure(self.run_text(self.r2_config(ack=value, **kw)), secret=MARKER)
 
+    def test_versioned_and_launcher_interpreters_raise_the_code_execution_warning(self):
+        prefixes = [["python3.12"], ["py"], ["py", "-3.12", "fake.py"], ["pyfake"], ["git", "status"]]
+        result = self.ok(self.r2_config(allow={"command_prefixes": prefixes}))
+        report = self.report(result)
+        self.assertEqual(1, sum(l.startswith(R2_HEAD) for l in report.splitlines()), report)
+        text = "\n".join(r2_lines(report))
+        for i in (0, 1, 2):
+            self.assertRegex(text, rf"always_allow\.command_prefixes\[{i}\]", prefixes[i])
+        for i in (3, 4):
+            self.assertNotRegex(text, rf"always_allow\.command_prefixes\[{i}\]", prefixes[i])
+
+    def test_denied_uv_run_removes_the_warning_for_a_broad_uv_allow(self):
+        plain = self.ok(self.r2_config(allow={"command_prefixes": [["uv"]]}))
+        self.assertRegex("\n".join(r2_lines(self.report(plain))), r"always_allow\.command_prefixes\[0\]")
+        quiet = self.ok(self.r2_config(allow={"command_prefixes": [["uv"]]}, deny={"command_prefixes": [["uv", "run"]]}))
+        self.assertEqual([], r2_lines(self.report(quiet)))
+        self.assertNotIn(R2, quiet.err)
+        mixed = self.ok(self.r2_config(allow={"command_prefixes": [["uv"], ["python"]]},
+                                       deny={"command_prefixes": [["uv", "run"]]}))
+        text = "\n".join(r2_lines(self.report(mixed)))
+        self.assertNotRegex(text, r"always_allow\.command_prefixes\[0\]")
+        self.assertRegex(text, r"always_allow\.command_prefixes\[1\]", "other interpreters still warn")
+        narrow = self.ok(self.r2_config(allow={"command_prefixes": [["uv"]]},
+                                        deny={"command_prefixes": [["uv", "run", "--example"]]}))
+        report = self.report(narrow)
+        self.assertEqual(1, sum(l.startswith(R2_HEAD) for l in report.splitlines()), report)
+        self.assertRegex("\n".join(r2_lines(report)), r"always_allow\.command_prefixes\[0\]",
+                         "a narrower deny leaves the rest of uv run allowed")
+
+    # --- category counts ---------------------------------------------------------
+
+    def test_category_counts_are_the_prompts_actually_emitted_after_collapse(self):
+        cats = {"fake_dup": {"command_prefixes": [["fakedup"], ["fakeask"], ["fakeask"]]}}
+        result = self.ok(allow={"command_prefixes": [["fakeask"]]}, deny={"command_prefixes": [["rm"], ["fakedup"]]},
+                         cats=cats)
+        prompts = self.decisions(result, "prompt")
+        self.assertEqual({self.key(a) for a in (["rmdir"], ["unlink"], ["git", "clean"], ["git", "rm"],
+                                                ["git", "push"], ["fakeask"])}, prompts)
+        report = self.report(result)
+        # fake_dup is the fifth table (index 4) after the four built-in ones.
+        for cid, index, expected in (("delete_non_temp", 0, 4), ("git_push", 1, 1), ("fake_dup", 4, 1)):
+            self.assertEqual(expected, self.category_count(report, cid, index), f"{cid}\n{report}")
+
+    # --- dot paths ---------------------------------------------------------------
+
+    def test_cli_config_with_a_dot_slash_prefix_is_read(self):
+        (self.work / "agent-permission.toml").write_text(config(deny={"command_prefixes": [["fakedot"]]}),
+                                                         encoding="utf-8")
+        result = self.run_tool(self.GEN, "--config", "./agent-permission.toml")
+        self.assertEqual(0, result.rc, result)
+        self.assertIn(self.key(["fakedot"]), self.decisions(result, "deny"))
+
+    def test_dot_workspace_resolves_to_the_config_directory(self):
+        result = self.ok(workspaces=["."], deny={"paths": ["docs/**"]})
+        self.assert_relative_output(result, [str(self.aux)])
+        self.assertNotIn(str(self.work), section(result.out, self.NATIVE), "cwd is never the basis")
+        self.assertTrue(any("workspaces[0]" in l and "relative" in l for l in self.report(result).splitlines()))
+
     # --- installer preview -------------------------------------------------------
 
     def test_installer_preview_carries_warnings_and_resolved_roots_without_writes(self):
@@ -257,6 +315,10 @@ class CodexAutonomyTest(Shared, CT.Base):
     def assert_relative_output(self, result, roots, extra_root=None):
         expected = {r: True for r in roots} | ({extra_root: True} if extra_root else {})
         self.assertEqual(expected, self.profile(result)["workspace_roots"])
+
+    def category_count(self, report, cid, index):
+        found = re.search(rf"^category {re.escape(cid)}: (\d+) command prefix rule", report, re.M)
+        return int(found.group(1)) if found else 0
 
     def test_narrower_allow_overlap_is_reported(self):
         report = self.report(self.ok(allow={"command_prefixes": [["rm", "-i"]]}))
@@ -296,6 +358,25 @@ class ClaudeAutonomyTest(Shared, CC.Base):
         self.assertEqual(sorted(f"{tool}({p})" for tool in ("Read", "Edit") for p in expected),
                          permissions(result.out)["deny"])
         self.assert_baseline_shape(result)
+
+    def category_count(self, report, cid, index):
+        label = cid if cid in CT.G.BUILTIN else f"custom entry {index}"
+        found = re.search(rf"^category {re.escape(label)}: (\d+) ask entr", report, re.M)
+        return int(found.group(1)) if found else 0
+
+    def test_unanchored_drive_root_is_reported_as_not_anchored(self):
+        for drive in ("C:\\", "C:/"):
+            with self.subTest(drive=drive):
+                result = self.ok(workspaces=["/", drive], deny={"paths": ["docs/**"]})
+                self.assertEqual(["Edit(//docs/**)", "Read(//docs/**)"], permissions(result.out)["deny"])
+                report = self.report(result)
+                drive_lines = [l for l in report.splitlines() if "workspaces[1]" in l]
+                self.assertTrue(any("drive root" in l and re.search(r"not anchored|cannot be anchored", l)
+                                    for l in drive_lines), report)
+                self.assertEqual([], [l for l in drive_lines if "anchored to it" in l],
+                                 "the drive root must not be described as anchored")
+                self.assertTrue(any("workspaces[0]" in l and "anchored to it" in l for l in root_warnings(report)),
+                                "the filesystem root is still described as anchored")
 
     def assert_baseline_shape(self, result):
         snippet = section(result.out, "JSON SNIPPET")

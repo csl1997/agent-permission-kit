@@ -51,8 +51,11 @@ def is_link(info):
 
 
 def clean_path(raw):
-    """Absolute, unambiguous path text; symlinks are checked later, never resolved."""
+    """Absolute, unambiguous path text; symlinks are checked later, never resolved. One leading
+    ./ (or .\\ on Windows) is accepted and dropped; any other '.' or '..' component is refused."""
     nt = os.name == "nt"
+    if raw and re.match(r"\.[\\/](?![\\/])" if nt else r"\./(?!/)", raw):
+        raw = raw[2:]
     if not raw or G.has_control(raw):
         raise Failure(["path: empty or contains control characters"])
     if any(p in (".", "..") for p in re.split(r"[\\/]" if nt else "/", raw)):
