@@ -51,6 +51,9 @@ DRIVE = re.compile(r"([A-Za-z]):[\\/]")
 # The documented literal form of the same anchor: //c or //c/... (a single-letter first component).
 LITERAL_DRIVE = re.compile(r"//([A-Za-z])(?:/|$)")
 _MCP_PART = r"[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?"
+# Deny and ask rules accept a glob in the tool-name position (official docs): "mcp__*", "*_suffix", ...
+# Allow rules accept one only after a literal mcp__<server>__ prefix, so this never applies to allow.
+TOOL_GLOB = re.compile(r"[A-Za-z0-9_*-]*\*[A-Za-z0-9_*-]*")
 MCP_EXACT = re.compile(rf"mcp__{_MCP_PART}__{_MCP_PART}")
 MCP_WILDCARD = re.compile(r"mcp__([A-Za-z0-9_-]+)__([A-Za-z0-9_-]*)\*")
 # Settings and account names that no config or target path may contain.
@@ -108,7 +111,9 @@ FIXED_GAPS = (
     "mcp__server__* and mcp__server__prefix* (literal server, one trailing *) are emitted, never "
     "parenthesized MCP rules; per the official permissions docs, parenthesized MCP rules are skipped in "
     "settings. A bare mcp__server name is not widened to the whole server (the config contract is an exact "
-    "tool name); write mcp__server__* to cover every tool of that server on purpose.",
+    "tool name); write mcp__server__* to cover every tool of that server on purpose. Deny and ask rules "
+    "also accept a glob anywhere in the tool name (for example mcp__*), as the official docs describe; "
+    "allow globs are accepted only in the forms above.",
     "Bash entries are argument patterns ending in ' *'; wrappers, aliases, options placed before a "
     "subcommand and compound or generated commands are not guaranteed to match. Tokens with whitespace, "
     "quotes, shell punctuation, globs or parentheses are omitted and reported, never widened.",
@@ -245,7 +250,7 @@ def bash_entry(argv):
     return f"Bash({' '.join(argv)} *)"
 
 
-def entries_for(key, value, anchors):
+def entries_for(key, value, anchors, decision="allow"):
     """(native entries, reason); the entries are empty exactly when a reason is given."""
     if key == "command_prefixes":
         if bash_ok(value):
@@ -258,6 +263,8 @@ def entries_for(key, value, anchors):
         host = GC.hosts([value], "domain", [])
         return ([f"WebFetch(domain:{host[0]})"], None) if host else ([], "not an exact valid DNS domain")
     if key == "tools":
+        if decision in ("deny", "ask") and TOOL_GLOB.fullmatch(value):
+            return [value], None
         if value.lower().startswith("mcp__"):
             if mcp_tool(value) or mcp_wildcard(value):
                 return [value], None
@@ -318,10 +325,10 @@ def translate(cfg, now):
     anchors = list(dict.fromkeys(anchors))
 
     def emit(name, key, i, value, decision, source):
-        entries, reason = entries_for(key, value, anchors)
+        entries, reason = entries_for(key, value, anchors, decision)
         if reason:
             gaps.append(f"{name}.{key}[{i}]: {reason}; omitted; not enforced")
-        elif key == "tools" and mcp_wildcard(value):
+        elif key == "tools" and "*" in value:
             if decision == "allow":
                 servers.append(((name, key, i), entries))
         elif key == "tools" and value not in BUILTIN_TOOLS and not mcp_tool(value):

@@ -198,7 +198,7 @@ class GeneratorTest(Base):
 
     def test_mcp_names_are_bare_exact_and_canonical_only(self):
         good = "mcp__fake_server__fake_tool"
-        bad = ["mcp__fake_server__tool(arg)", "mcp__*__x", "mcp__Fake Server__tool", "mcp__only"]
+        bad = ["mcp__fake_server__tool(arg)", "mcp__fake_server__a b", "mcp__Fake Server__tool", "mcp__only"]
         # A syntactically valid exact custom name is emitted as written, with a spelling reminder.
         result = self.gen(allow={"tools": [good]}, deny={"tools": bad + ["FakeTool"]},
                           cats={"fake_mcp": {"tools": ["mcp__other__send"]}})
@@ -501,13 +501,27 @@ class R0ReworkTest(Base):
         self.assertRegex(report, r"always_deny\.paths\[4\]: ")
 
     def test_mcp_wildcards_and_server_names_with_double_underscores(self):
-        result = self.gen(deny={"tools": ["mcp__reports__v2__*", "mcp__github__get_*", "mcp__reports__v2__run",
-                                          "mcp__*", "mcp__*__x", "mcp__a__b(arg)", "mcp__a__b*c", "mcp__a_*"]})
+        result = self.gen(
+            allow={"tools": ["mcp__reports__v2__*", "mcp__github__get_*", "mcp__reports__v2__run",
+                             "mcp__*", "mcp__*__x", "mcp__a__b(arg)", "mcp__a__b*c", "mcp__a_*", "*"]})
         self.assertEqual(["mcp__github__get_*", "mcp__reports__v2__*", "mcp__reports__v2__run"],
-                         permissions(result.out)["deny"])
+                         permissions(result.out)["allow"])
         report = section(result.out, "COVERAGE REPORT")
-        for i in range(3, 8):
+        for i in range(3, 9):
+            self.assertRegex(report, rf"always_allow\.tools\[{i}\]: ")
+
+    def test_deny_and_ask_accept_tool_name_globs_but_not_parentheses(self):
+        # Official docs: deny and ask rules take a glob in the tool-name position, e.g. "mcp__*" denies every MCP tool.
+        result = self.gen(deny={"tools": ["mcp__*", "mcp__*__x", "*_suffix", "mcp__a__b(arg)", "mcp__x(*)"]},
+                          cats={"fake_mcp": {"tools": ["mcp__other__*"]}})
+        perms = permissions(result.out)
+        self.assertEqual(["*_suffix", "mcp__*", "mcp__*__x"], perms["deny"])
+        self.assertIn("mcp__other__*", perms["ask"])
+        report = section(result.out, "COVERAGE REPORT")
+        for i in (3, 4):
             self.assertRegex(report, rf"always_deny\.tools\[{i}\]: ")
+        self.assertNotRegex(report, r"always_deny\.tools\[[012]\]: ")
+        self.assertEqual([], [l for l in report.splitlines() if "broad allow" in l], "a deny needs no allow reminder")
 
     def test_all_broad_allow_reminders_are_one_line(self):
         result = self.gen(allow={"paths": ["**"], "tools": ["mcp__fake_srv__*", "mcp__fake_srv__get_*"]})
@@ -544,7 +558,7 @@ class R0ReworkTest(Base):
         perms = permissions(result.out)
         # The default fixture keeps the built-in delete and push categories, so their asks are expected too.
         builtin_asks = [G.bash_entry(a) for prefixes in G.GC.BUILTIN_PREFIXES.values() for a in prefixes]
-        self.assertEqual((["FakeAllow"], ["Grepp"], sorted([*builtin_asks, "FakeTool"])),
+        self.assertEqual((["FakeAllow"], ["Fake*", "Grepp"], sorted([*builtin_asks, "FakeTool"])),
                          (perms["allow"], perms["deny"], perms["ask"]))
         report = section(result.out, "COVERAGE REPORT")
         lines = [l for l in report.splitlines() if l.startswith("WARNING: tool spelling:")]
@@ -552,9 +566,11 @@ class R0ReworkTest(Base):
         for where in ("always_allow.tools[0]", "always_deny.tools[0] (did you mean Grep?)",
                       "dangerous_categories[custom entry 4].matchers.tools[0]"):
             self.assertIn(where, lines[0])
-        for i in (1, 2, 3):
+        for i in (1, 2):
             self.assertRegex(report, rf"always_deny\.tools\[{i}\]: not a valid exact tool name")
             self.assertNotIn(f"always_deny.tools[{i}]", lines[0])
+        # A deny glob is emitted as written (official docs) and is not a spelling candidate.
+        self.assertNotIn("always_deny.tools[3]", lines[0])
 
 
 class SandboxScopeReportTest(Base):
