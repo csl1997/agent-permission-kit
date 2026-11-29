@@ -50,6 +50,9 @@ Defaults the owner can change:
   matchers. All matching categories apply. If unsure whether an
   effect is in a category, ask, even when an allow matches the known effect;
   a deny still wins.
+  A deleted built-in loses only its mode gate: if an operation matching its
+  definition is then allowed automatically, hard rule 3 above still requires
+  listing it at the end of the task.
 - Decide each effect in order: human-only settings barrier, then
   `always_deny`, then `always_allow`, then dangerous category (mode), then
   an active learned rule (command effect only), then baseline. Ask for

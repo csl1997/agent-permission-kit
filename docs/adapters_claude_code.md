@@ -332,7 +332,7 @@ source it is loaded from.
 | Windows drive path `C:\x\y` or `C:/x/y` | `//c/x/y` (Claude Code matches Windows paths in POSIX form; the drive letter is lowercased) |
 | Literal drive anchor `//c/x` | `//c/x` (kept) |
 | Relative root, such as `.` or `sub/dir` | resolved lexically against the config file's directory, then anchored as an absolute path |
-| Broad root `/`, `~/` or a drive root | `//...`, `~/...` or `//c/...`, with one `WARNING: broad workspace root:` line |
+| Broad root `/`, `~/` or a drive root written as `C:\` or `C:/` | `//...`, `~/...` or `//c/...`, with one `WARNING: broad workspace root:` line (a drive root in the literal `//c` form is anchored the same way but gets no such line, see Known limitations) |
 
 Relative roots are resolved lexically against the config file's directory: not
 the working directory, and symlinks are not resolved. The report states this
@@ -519,6 +519,11 @@ documented, not fixed:
 - **No `--quiet-acknowledged`.** Only the TOML field
   `acknowledge_code_exec = true` silences the interpreter warning; there is no
   command-line option for it.
+- **Broad drive root in the literal form.** A whole-drive root written as
+  `//c` or `//d/` is anchored exactly like `C:/` or `D:/`, but the one-line
+  broad-root warning is only produced for `/`, `~/` and drive roots written
+  with a drive letter and colon. Drive-letter roots are also reported on one
+  combined line, not one per root.
 - **Other anchored allow globs.** In `always_allow`, tool-name globs other
   than the explicit MCP forms, such as `*_suffix`, are not translated; they
   are omitted and reported. Native matching of such globs is untested here.

@@ -129,8 +129,11 @@ Default built-in categories, defined by these textual effects:
   matchers added to a built-in supplement its definition and never narrow
   it.
 - The owner MAY delete or omit any built-in category. Its effects are then
-  no longer dangerous and are decided by the remaining steps of section 7
-  (learned rules and the baseline). The kit's generators add default gates
+  no longer gated by the mode and are decided by the remaining steps of
+  section 7 (learned rules and the baseline). Deleting a built-in category
+  does not remove hard rule 3: an operation that matches the built-in
+  definition and is then allowed automatically is still listed for the
+  human at the end of the task. The kit's generators add default gates
   only for the categories listed in the configuration that they support;
   an omitted built-in gets none.
 - **Compatibility change:** earlier versions required the four built-in IDs
