@@ -67,13 +67,17 @@ FIXED_GAPS = (
     "rules in the allow array have no automatic expiry, so they are not suitable for learned expiry; ask and "
     "deny are not allow. A universal expiry (TTL) for an interactive human approval prompt is unverified; "
     "no timeout behavior is assumed.",
-    "scope: workspaces and network.allowed_domains are not enforced and no sandbox or network setting is "
-    "generated; network.allowed_domains is report-only. Roots only anchor root-relative path selectors. "
-    "WebFetch entries do not cover network commands run through Bash.",
-    "sandbox: Claude Code's sandbox, if you enable it, applies to shell commands such as Bash and their "
-    "subprocesses, excluding built-in file tools, MCP and hooks. Read and Edit entries do not constrain "
-    "arbitrary subprocesses. Optional sandbox setup is manual: see the official sandboxing and settings "
-    "docs; no sandbox keys are emitted.",
+    "scope: workspaces only anchor root-relative path selectors and are not enforced as a boundary; "
+    "network.allowed_domains is report-only and not enforced; no sandbox keys are generated.",
+    "sandbox: permission rules and Claude Code's sandbox are separate layers. The sandbox, if you enable it, "
+    "applies to shell commands such as Bash and their subprocesses, not to built-in file or web tools, MCP or "
+    "hooks. Permission rules govern tool calls, and Read and Edit deny rules also apply to recognizable Bash "
+    "file commands, but rules are not an OS boundary on their own. With the sandbox enabled, paths and domains from loaded permission rules are "
+    "merged into its configuration: WebFetch(domain:...) allow and deny rules feed its network domain list, "
+    "Read and Edit deny rules feed its file restrictions, and Edit allow rules contribute writable paths; "
+    "whether a given rule is merged can depend on its settings source and managed policy. A bare WebFetch "
+    "entry names no domain. Optional sandbox setup is manual: see the official sandboxing (permission rules) "
+    "and settings docs.",
     "dontAsk: in Claude Code's dontAsk permission mode, calls that would prompt are denied. This is a "
     "denial, not an approval and not a timeout, so ask entries act as denials there; whether an ask entry "
     "prompts at all depends on the permission mode.",
@@ -277,10 +281,19 @@ def translate(cfg, workspaces, now):
     if counts["allow"]:
         warnings.append(
             f"{plural(counts['allow'], 'allow entry', 'allow entries')}: an allow entry acts on the entire native "
-            "tool call, not per effect, so it can cover effects the matcher did not name; review each one."
+            "tool call, not per effect, so it can cover effects the matcher did not name."
         )
+    # Report-only: scoped allow entries that an enabled sandbox may merge into its configuration.
+    scope = [clause for prefix, clause in (
+        ("WebFetch(domain:", "WebFetch(domain:...) allow rules may expand network access"),
+        ("Edit(", "Edit(...) allow rules may expand file write access"),
+    ) if any(e.startswith(prefix) for e in perms["allow"])]
     report = [f"mode: {cfg.mode}", f"entries: {counts['deny']} deny, {counts['ask']} ask, {counts['allow']} allow"]
-    report += [f"WARNING: {w}" for w in warnings] + conflicts + categories
+    report += [f"WARNING: {w}" for w in warnings]
+    if scope:
+        report.append("WARNING: sandbox scope: with the sandbox enabled and these rules loaded, "
+                      + "; ".join(scope) + ".")
+    report += conflicts + categories
     report += ["not translated: " + g for g in gaps] + network + notes
     report += ["advisory: " + g for g in FIXED_GAPS]
     return SimpleNamespace(snippet=snippet, report="\n".join(report) + "\n", warnings=warnings)

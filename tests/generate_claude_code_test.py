@@ -360,6 +360,86 @@ class GeneratorTest(Base):
         self.assertEqual({".claude/settings.json", ".claude.json"} <= set(tree(self.home)), True)
 
 
+class SandboxScopeReportTest(Base):
+    """One consolidated report line flags final scoped allow entries that may widen sandbox access."""
+
+    PREFIX = "WARNING: sandbox scope:"
+    NETWORK = "may expand network access"
+    WRITE = "may expand file write access"
+    HOST = "fetch.example.com"
+    PATH = "~/project/notes/**"
+
+    def scope(self, **kw):
+        result = self.gen(**kw)
+        report = section(result.out, "COVERAGE REPORT")
+        return permissions(result.out), report, [l for l in report.splitlines() if l.startswith(self.PREFIX)]
+
+    def assert_scope_line(self, effects, **kw):
+        perms, report, lines = self.scope(**kw)
+        self.assertEqual(1, len(lines), report)
+        self.assertIn("with the sandbox enabled", lines[0])
+        for effect in (self.NETWORK, self.WRITE):
+            if effect in effects:
+                self.assertIn(effect, lines[0], effect)
+            else:
+                self.assertNotIn(effect, report, f"{effect} is said only when that type is present")
+        for raw in (self.HOST, "notes", "example.com"):
+            self.assertNotIn(raw, lines[0], "raw values are never echoed")
+        return perms
+
+    def test_webfetch_domain_allow_only_may_expand_network_access(self):
+        perms = self.assert_scope_line({self.NETWORK}, allow={"domains": [self.HOST]})
+        self.assertEqual([f"WebFetch(domain:{self.HOST})"], perms["allow"])
+
+    def test_edit_path_allow_only_may_expand_file_write_access(self):
+        perms = self.assert_scope_line({self.WRITE}, allow={"paths": [self.PATH]})
+        self.assertIn(f"Edit({self.PATH})", perms["allow"])
+        self.assertEqual([], [e for e in perms["allow"] if e.startswith("WebFetch")])
+
+    def test_both_types_and_multiple_entries_share_one_consolidated_line(self):
+        hosts, paths = [self.HOST, "other.example.com"], [self.PATH, "docs/**"]
+        cases = {
+            "multiple domains": ({self.NETWORK}, {"domains": hosts}),
+            "multiple paths": ({self.WRITE}, {"paths": paths}),
+            "both": ({self.NETWORK, self.WRITE}, {"domains": [self.HOST], "paths": [self.PATH]}),
+            "both, multiple": ({self.NETWORK, self.WRITE}, {"domains": hosts, "paths": paths}),
+        }
+        for label, (effects, allow) in cases.items():
+            with self.subTest(label):
+                self.assert_scope_line(effects, allow=allow)
+
+    def test_no_line_without_a_final_scoped_allow(self):
+        scoped = {"domains": [self.HOST], "paths": [self.PATH]}
+        # label: (config, exact final allow array, list that must hold the scoped entries)
+        cases = {
+            "default": ({}, [], None),
+            "deny only": ({"deny": scoped}, [], "deny"),
+            "ask only": ({"cats": {"fake_site": scoped}}, [], "ask"),
+            "bare WebFetch allow": ({"allow": {"tools": ["WebFetch"]}}, ["WebFetch"], None),
+            "identical allow resolved to deny": ({"allow": scoped, "deny": scoped}, [], "deny"),
+            "identical allow resolved to ask": ({"allow": scoped, "cats": {"fake_site": scoped}}, [], "ask"),
+        }
+        for label, (kw, allow, holder) in cases.items():
+            with self.subTest(label):
+                perms, report, lines = self.scope(**kw)
+                self.assertEqual([], lines, report)
+                for effect in (self.NETWORK, self.WRITE):
+                    self.assertNotIn(effect, report, effect)
+                self.assertEqual(allow, perms["allow"])
+                if holder:
+                    self.assertIn(f"WebFetch(domain:{self.HOST})", perms[holder])
+                    self.assertIn(f"Edit({self.PATH})", perms[holder])
+
+    def test_blanket_subprocess_wording_is_gone_and_runtime_stays_pending(self):
+        for kw in ({}, {"allow": {"domains": [self.HOST], "paths": [self.PATH]}}):
+            with self.subTest(allow=bool(kw)):
+                _, report, _ = self.scope(**kw)
+                self.assertNotIn("arbitrary subprocesses", report)
+                self.assertNotRegex(report, r"Read and Edit entries do not constrain")
+                self.assertNotIn("WebFetch entries do not cover network commands run through Bash", report)
+                self.assertIn("pending", report.lower())
+
+
 class InstallerTest(Base):
     def apply(self, target=None, **kw):
         self.cfg(**kw)

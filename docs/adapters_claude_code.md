@@ -17,9 +17,10 @@ Requirements: Python 3.11 or later, standard library only.
   - `claude --version` returned `2.1.311 (Claude Code)`.
   - `claude --help` lists `--settings <file-or-json>`, described as a path to a
     settings JSON file or a JSON string to load additional settings from.
-  - The full test suite is 144 tests (108 existing, 36 new) with zero skips,
-    under Python 3.15.2. They run the tools against fake configurations in
-    temporary directories and use no Claude Code CLI, model or network.
+  - Initial baseline: the full test suite was 144 tests (108 existing, 36 new)
+    with zero skips, under Python 3.15.2. The tests run the tools against fake
+    configurations in temporary directories and use no Claude Code CLI, model
+    or network; they are not Claude Code runtime validation.
   - The example configuration was previewed and applied in a temporary
     directory, including byte-for-byte readback of the installed file.
 - **Still unverified:** no runtime acceptance. No Claude Code run has accepted,
@@ -39,6 +40,7 @@ Requirements: Python 3.11 or later, standard library only.
 | Behavior under managed settings and project trust | pending | |
 | `dontAsk` mode denies calls that would prompt (a denial, not an approval or a timeout) | pending (documented upstream) | |
 | Parenthesized MCP rules are skipped in settings | pending (documented upstream) | |
+| Loaded permission rules feed an enabled sandbox as described in [Sandbox](#sandbox-dontask-and-expiry) | pending (documented upstream) | |
 | Universal expiry (TTL) of the interactive human approval prompt | not verified | |
 
 Official references (check these first; they, not this document, define Claude
@@ -91,8 +93,9 @@ python3 -B <kit>/tools/generate_claude_code.py --config agent-permission.toml
 ```
 
 Read the coverage report before going further. In particular look at
-`WARNING:` lines, `conflict:` lines and `not translated:` lines. Warnings are
-also written to standard error.
+`WARNING:` lines, `conflict:` lines and `not translated:` lines. The generic
+`allow` warning is also written to standard error; the `WARNING: sandbox scope:`
+line (see [Sandbox](#sandbox-dontask-and-expiry)) appears only in the report.
 
 ### 2. Preview the install
 
@@ -177,8 +180,8 @@ settings JSON file, or a JSON string, to load additional settings from.
 claude --settings <path-to>/agent-permission-kit.settings.json
 ```
 
-Acceptance and enforcement of the fragment this way are pending (see the
-table above). Check the [CLI reference](https://code.claude.com/docs/en/cli-reference)
+Per the [settings](https://code.claude.com/docs/en/settings) page, `--settings`
+loads the additional settings for that session. Check the [CLI reference](https://code.claude.com/docs/en/cli-reference)
 and [settings](https://code.claude.com/docs/en/settings) pages for how the
 additional settings combine with your other scopes in your version. A path
 anchored with a single `/` would be read relative to the file's parent
@@ -238,8 +241,8 @@ When you merge:
 | `domains` | `WebFetch(domain:<host>)` for an exact valid DNS domain |
 | `tools` | the bare tool name, for `Bash`, `Read`, `Edit`, `Write`, `WebFetch`, `WebSearch` or a canonical `mcp__<server>__<tool>` name |
 | `always_allow.categories`, `always_deny.categories`, `external_message`, `payment` (without matchers) | not translated; reported |
-| `workspaces` | only anchors root-relative path selectors; not enforced |
-| `network.allowed_domains` | report-only; no network or sandbox setting is generated |
+| `workspaces` | only anchors root-relative path selectors; not enforced as a boundary |
+| `network.allowed_domains` | report-only; not enforced |
 | `learned_rules` | never emitted; each entry is reported |
 
 Details:
@@ -254,8 +257,8 @@ Details:
   omitted and reported. A root-relative selector is anchored to each supported
   workspace root; if none can be anchored it is omitted.
 - Domains must be exact hosts: no wildcards, schemes, ports, paths or IP
-  addresses. A `WebFetch` entry does not cover network commands run through
-  `Bash`.
+  addresses. For how `WebFetch(domain:...)` entries interact with an enabled
+  sandbox, see [Sandbox](#sandbox-dontask-and-expiry).
 - MCP entries are exact, canonical tool names only: no wildcards, parameters
   or server-wide entries. Per the official permissions docs, parenthesized MCP
   rules are skipped in settings, so the generator never emits them.
@@ -312,8 +315,7 @@ This differs from the core policy:
   can still resolve differently. This is not parity with core.
 - An `allow` entry acts on the entire native tool call, not per effect, so it
   can cover effects the matcher did not name. The generator and installer print
-  a `WARNING` whenever `allow` entries exist. Keep `always_allow` as narrow as
-  possible.
+  a `WARNING` whenever `allow` entries exist.
 - Bash matching is on the leading command text only. `Bash(git push *)` is not
   guaranteed to match `git -C dir push`, an alias, a wrapper, or a compound or
   generated command.
@@ -322,21 +324,40 @@ This differs from the core policy:
 
 ### Sandbox, `dontAsk` and expiry
 
-- **Sandbox.** Claude Code's sandbox, if you enable it, applies to `Bash` shell
-  commands and their subprocesses. It excludes the built-in file tools (`Read`,
-  `Edit`), MCP tools and hooks, and `Read` and `Edit` entries do not constrain
-  arbitrary subprocesses. Current upstream documentation may cover other shell
-  tools too; check it for your version. The adapter generates no sandbox keys.
-  Enabling and configuring the sandbox is optional and manual: follow the
-  [sandboxing](https://code.claude.com/docs/en/sandboxing) and
-  [settings](https://code.claude.com/docs/en/settings) pages.
+- **Sandbox.** Permission rules and Claude Code's sandbox are separate layers
+  that interact (see
+  [sandboxing: permission rules](https://code.claude.com/docs/en/sandboxing#permission-rules)):
+  - The sandbox, if you enable it, applies to shell commands such as `Bash` and
+    their subprocesses. It does not cover the built-in file and web tools, MCP
+    tools or hooks. Current upstream documentation may cover other shell tools
+    too; check it for your version.
+  - Permission rules govern tool calls. Per the
+    [permissions](https://code.claude.com/docs/en/permissions#read-and-edit)
+    page, `Read` and `Edit` deny rules also apply to recognizable `Bash` file
+    commands, but tool rules alone are not an OS boundary.
+  - With the sandbox enabled, paths and domains from loaded permission rules
+    are merged with the sandbox settings into the final sandbox
+    configuration: `WebFetch(domain:...)` allow and deny rules feed its
+    network domain list, `Read` and `Edit` deny rules feed its file
+    restrictions, and `Edit` allow rules contribute writable paths. Some
+    allow rules can be ignored depending on their settings source and managed
+    policy. A bare `WebFetch` entry names no domain (see
+    [permissions](https://code.claude.com/docs/en/permissions#allow-or-deny-every-fetch)).
+  - When the final `allow` array holds `WebFetch(domain:...)` or `Edit(...)`
+    entries, the coverage report adds one `WARNING: sandbox scope:` line that
+    names the applicable entry types.
+  - The adapter generates no sandbox keys. Enabling and configuring the
+    sandbox is optional and manual: follow the
+    [sandboxing](https://code.claude.com/docs/en/sandboxing) and
+    [settings](https://code.claude.com/docs/en/settings) pages.
 - **`dontAsk`.** In the `dontAsk` permission mode, calls that would prompt are
   denied. This is a denial, not an approval and not a timeout. Whether an `ask`
   entry prompts at all depends on the permission mode; in `dontAsk` it acts as a
   denial. See [permission modes](https://code.claude.com/docs/en/permission-modes).
-- **Expiry.** Two different things must not be mixed up. An emitted entry is a
-  permanent standing allow rule with no expiry, so it is not suitable for a
-  learned rule's `expires`; that is why learned rules are never emitted. Whether
+- **Expiry.** Two different things must not be mixed up. An entry in the
+  `allow` array is a permanent standing allow rule with no expiry, so it is not
+  suitable for a learned rule's `expires`; that is why learned rules are never
+  emitted. `ask` and `deny` entries are not allow rules. Whether
   the interactive human approval prompt has a universal timeout (TTL) is
   unverified, and this adapter assumes none.
 
@@ -345,8 +366,8 @@ This differs from the core policy:
 `learned_rules` are **never emitted**. The report lists each entry as ignored
 (invalid or missing field, or unknown key; `expires` must be an unquoted offset
 date-time), expired (now >= `expires`), or valid but report-only. If you want a
-command allowed without a prompt, write it yourself as an `always_allow` prefix
-and accept the `allow` warning above.
+command allowed without a prompt, you can write it yourself as an
+`always_allow` prefix; the report then shows the `allow` warning above.
 
 ## Non-enforcement gaps
 
@@ -368,8 +389,9 @@ that is, a soft guardrail relying on the agent following rule text
   routes (editors, scripts, `mv`, `find -delete`) are not covered. A sandbox or
   permission that grants write access cannot distinguish a normal edit from a
   deletion.
-- Scope: `workspaces` and `network.allowed_domains` are not enforced, and no
-  sandbox or network setting is generated.
+- Scope: `workspaces` only anchor root-relative path selectors and are not
+  enforced as a boundary; `network.allowed_domains` is report-only and not
+  enforced.
 - Other tool integrations are covered only by exact tool names in
   `always_allow`, `always_deny` and matchers.
 - Compatibility is provisional: no Claude Code run has accepted this fragment

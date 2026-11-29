@@ -118,12 +118,14 @@ into a Claude Code permissions fragment: the `allow`, `ask` and `deny` arrays
 for the `permissions` key of a settings file. Full guide:
 [docs/adapters_claude_code.md](docs/adapters_claude_code.md). Target: Claude
 Code `2.1.311`; `claude --help` lists `--settings <file-or-json>` (a path to a
-settings JSON file or a JSON string to load additional settings from). The full
-suite is 144 tests (108 existing, 36 new) with zero skips under Python 3.15.2,
-and the example preview and apply ran in a temporary directory, including
-readback. **Pending:** no runtime acceptance; no Claude Code run has accepted,
-loaded or enforced a generated fragment, and the version-specific behavior of
-`Read(*)` and `Edit(*)` is untested. Official references:
+settings JSON file or a JSON string to load additional settings from). Initial
+baseline: the full suite was 144 tests (108 existing, 36 new) with zero skips
+under Python 3.15.2, and the example preview and apply ran in a temporary
+directory, including readback; none of this is Claude Code runtime validation.
+**Pending:** no runtime acceptance; no Claude Code run has accepted,
+loaded or enforced a generated fragment, the version-specific behavior of
+`Read(*)` and `Edit(*)` is untested, and how the rules interact with an
+enabled sandbox is unverified. Official references:
 [permissions](https://code.claude.com/docs/en/permissions),
 [settings](https://code.claude.com/docs/en/settings),
 [sandboxing](https://code.claude.com/docs/en/sandboxing),
@@ -167,10 +169,15 @@ python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml --a
 - Claude Code evaluates `deny` > `ask` > `allow` (upstream, not verified
   here); overlapping entries are never merged or widened, and an `allow`
   entry covers the whole native tool call.
-- The Claude Code sandbox, if enabled, applies to `Bash` shell commands and
-  their subprocesses; it excludes the built-in file tools, MCP tools and hooks
-  (the current upstream docs may cover other shell tools too). Optional sandbox
-  setup is manual, via the linked official docs; no sandbox keys are emitted.
+- No sandbox keys are generated; optional sandbox setup is manual, via the
+  linked official docs. The sandbox, if enabled, applies to shell commands such
+  as `Bash` and their subprocesses, not to the built-in file and web tools, MCP
+  tools or hooks. Loaded rules that apply may feed its configuration: scoped
+  `WebFetch` domains its network list, `Read` and `Edit` denies its file
+  restrictions, and `Edit` allows its writable paths; some rules can be
+  ignored depending on their settings source and managed policy. The report
+  flags possible widening by such `allow` entries once, in a
+  `WARNING: sandbox scope:` line.
 - Whether an `ask` entry prompts depends on the permission mode. In `dontAsk`,
   calls that would prompt are denied: a denial, not an approval and not a
   timeout.

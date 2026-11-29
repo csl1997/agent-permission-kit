@@ -64,7 +64,7 @@ python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --apply
 
 ## Claude Code 适配器
 
-两个仅使用标准库的 Python 3.11+ 工具，把你的 `agent-permission.toml` 转换为 Claude Code 权限片段，即用于设置文件 `permissions` 键的 `allow`、`ask` 和 `deny` 数组。完整指南：[docs/adapters_claude_code.md](docs/adapters_claude_code.md)（英文）。目标版本：Claude Code `2.1.311`；`claude --help` 列出 `--settings <file-or-json>`（设置 JSON 文件的路径，或用于加载额外设置的 JSON 字符串）。完整测试共 144 项（108 项既有、36 项新增），零跳过，运行于 Python 3.15.2；示例的预览和 apply 已在临时目录中运行，包括回读校验。**待验证：** 没有实际运行验收；尚未有 Claude Code 实际运行接受、加载或执行生成的片段，`Read(*)` 和 `Edit(*)` 随版本而异的行为也未测试。官方参考：[permissions](https://code.claude.com/docs/en/permissions)、[settings](https://code.claude.com/docs/en/settings)、[sandboxing](https://code.claude.com/docs/en/sandboxing)、[CLI reference](https://code.claude.com/docs/en/cli-reference) 和 [permission modes](https://code.claude.com/docs/en/permission-modes)。
+两个仅使用标准库的 Python 3.11+ 工具，把你的 `agent-permission.toml` 转换为 Claude Code 权限片段，即用于设置文件 `permissions` 键的 `allow`、`ask` 和 `deny` 数组。完整指南：[docs/adapters_claude_code.md](docs/adapters_claude_code.md)（英文）。目标版本：Claude Code `2.1.311`；`claude --help` 列出 `--settings <file-or-json>`（设置 JSON 文件的路径，或用于加载额外设置的 JSON 字符串）。初始基线：完整测试共 144 项（108 项既有、36 项新增），零跳过，运行于 Python 3.15.2；示例的预览和 apply 已在临时目录中运行，包括回读校验；这些都不是 Claude Code 实际运行验证。**待验证：** 没有实际运行验收；尚未有 Claude Code 实际运行接受、加载或执行生成的片段，`Read(*)` 和 `Edit(*)` 随版本而异的行为也未测试，规则与已启用沙箱的交互也未验证。官方参考：[permissions](https://code.claude.com/docs/en/permissions)、[settings](https://code.claude.com/docs/en/settings)、[sandboxing](https://code.claude.com/docs/en/sandboxing)、[CLI reference](https://code.claude.com/docs/en/cli-reference) 和 [permission modes](https://code.claude.com/docs/en/permission-modes)。
 
 在你想保护的仓库中运行，`<kit>` 为本工具包的路径。`--config` 默认为 `./agent-permission.toml`：
 
@@ -80,7 +80,7 @@ python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml --a
 - **不会自动加载。** 用 `claude --settings <file>` 显式加载该片段，或把它的三个数组手动合并进你自己 `settings.json` 中对应的 `permissions.allow`、`permissions.ask` 和 `permissions.deny` 数组：保留其他键，避免重复，并删除早先片段留下的过期条目。托管设置和项目信任仍可能覆盖或限制它。
 - 映射：命令前缀变为 `Bash(<prefix> *)`；路径变为 `Read` 和 `Edit` 条目（不生成 `Write(path)`，但对显式工具选择器可生成裸 `Write`）；域名变为 `WebFetch(domain:<host>)`；精确的工具名保持原样。路径不会在磁盘上解析。按官方权限文档，带括号的 MCP 规则在设置中会被跳过，因此只输出精确的 `mcp__<server>__<tool>` 名称。路径锚点：`//` 表示操作系统绝对路径，`~/` 表示用户主目录，单个 `/` 相对于设置来源；生成器绝不输出单斜杠形式，也不输出 `Read(*)` 或 `Edit(*)`（在 v2.1.317 之前，仅含星号的文件工具条目可能等同于裸工具名）。
 - Claude Code 按 `deny` > `ask` > `allow` 评估（上游文档所述，此处未验证）；重叠条目不会被合并或放宽，`allow` 条目覆盖整个原生工具调用。
-- Claude Code 沙箱（如已启用）适用于 `Bash` shell 命令及其子进程，不包括内置文件工具、MCP 工具和 hook（当前上游文档可能也涵盖其他 shell 工具）。可选的沙箱配置需手动完成，参见上面链接的官方文档；不会输出任何沙箱键。
+- 不会生成任何沙箱键；可选的沙箱配置需手动完成，参见上面链接的官方文档。沙箱（如已启用）适用于 `Bash` 等 shell 命令及其子进程，不适用于内置文件和网页工具、MCP 工具或 hook。已加载且适用的规则可能被纳入沙箱配置：带域名的 `WebFetch` 条目进入其网络列表，`Read` 和 `Edit` 的 deny 条目进入其文件限制，`Edit` 的 allow 条目为沙箱增加可写路径；部分规则可能因其设置来源和托管策略而被忽略。报告会在一行 `WARNING: sandbox scope:` 中一次性提示此类 `allow` 条目可能带来的放宽。
 - `ask` 条目是否弹出提示取决于权限模式。在 `dontAsk` 下，会触发提示的调用会被拒绝：这是拒绝，不是批准，也不是超时。
 - `allow` 数组中的规则没有自动过期，不适合用于学习规则的过期，因此不输出学习规则；`ask` 和 `deny` 条目不是允许规则。交互式人工审批提示是否有通用的过期时间未经验证。模式语义、类别、临时文件判定和学习仍然只是建议性的。
 
