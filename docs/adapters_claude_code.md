@@ -639,6 +639,13 @@ Three required items remain unverified; see the status table:
 2. `bypassPermissions` applied via `--settings`.
 3. `deny` enforcement under `bypassPermissions`.
 
+Besides the three pass/fail items, one thing is to be observed in the same
+real session (not a pass/fail item): with `--autonomy`, `normal` and `full`
+write `sandbox.allowUnsandboxedCommands=false`, and `full` also writes
+`sandbox.failIfUnavailable=true`. Watch whether this hard-refuses ordinary
+commands that need to run outside the sandbox, such as `git push`, instead of
+asking. If it hurts normal use, the defaults will be adjusted together.
+
 The real-session runtime check for R4 is pending, and no prompt count is
 claimed.
 
@@ -724,6 +731,16 @@ documented, not fixed:
   denies built from a root or cwd that itself contains `*`, `?` or a paired
   `[...]` are not
   escaped; they act as wildcards, which can only broaden the denial.
+- **Unusual directory names in control-plane paths (accepted limitation).**
+  Only a workspace root, current directory or install destination whose own
+  name contains `*`, `?` or `[` is affected; ordinary paths are not. On macOS
+  the control-plane denies built from such a literal can also match other
+  directories, which broadens the denial beyond the intended path. On
+  Linux or WSL2 an install destination with these characters is omitted from
+  the control-plane protection although a literal `denyWrite` could express it.
+  Review rated both as high, but they are left unfixed on purpose because
+  they only appear with unusual directory names; rename the directory to
+  avoid them.
 - **Installer destination coverage is per layer.** A destination with a `*`,
   a `?`, a paired `[...]` (other than the documented literal component such
   as `[user-id]`), a reserved character or a drive path loses the
