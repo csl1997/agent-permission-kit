@@ -635,7 +635,35 @@ class AutonomyTest(unittest.TestCase):
         with self.assertRaises(G.Failure):
             self.build(config(tail="[autonomy]\nauto_review = true\n"), autonomy=True)
 
+    def test_sandbox_mode_never_with_default_permissions(self):
+        texts = (config(mode="strict"), config(mode="normal"), config(mode="full"),
+                 'mode = "full"\nworkspaces = ["~/p"]\n')
+        for text in texts:
+            data = self.snippet(text)
+            self.assertFalse("sandbox_mode" in data and "default_permissions" in data, text)
+            self.assertNotIn("sandbox_mode", data)
+
+    def test_normal_explicit_domains_enable_network_proxy(self):
+        text = config(mode="normal", domains=("base.example.com",), allow={"domains": ["extra.example.com"]})
+        data = self.snippet(text)
+        self.assertTrue(data["features"]["network_proxy"])
+        hosts = data["permissions"]["agent_permission_kit"]["network"]["domains"]
+        self.assertEqual({"base.example.com": "allow", "extra.example.com": "allow"}, hosts)
+
     def test_presets_validated_and_never_allow(self):
+        expected = {"readonly_git": [("git", "status")],
+                    "common_build": [("pytest",), ("npm", "test"), ("make", "test")]}
+        for name, argvs in expected.items():
+            result = self.build(f'presets = ["{name}"]\n' + config(mode="normal"), autonomy=True)
+            rules = rules_in(result.rules)
+            for argv in argvs:
+                self.assertNotEqual("allow", rules.get(argv), argv)
+                self.assertNotIn(argv, rules)
+            self.assertNotIn("allow", rules.values())
+            self.assertIn(f"presets: {name}", result.report)
+            self.assertIn("covered by the sandbox under normal approval", result.report)
+            self.assertEqual("prompt", rules[("rm",)])
+            self.assertEqual("prompt", rules[("git", "push")])
         text = 'presets = ["readonly_git"]\n' + config(mode="normal")
         result = self.build(text, autonomy=True)
         self.assertNotIn(("git", "status"), rules_in(result.rules))
