@@ -222,26 +222,36 @@ python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml --a
   entry covers the whole native tool call.
 - **Optional autonomy mode.** The boolean `--autonomy` flag is an opt-in
   (default off), and a TOML `mode` still applies. With the flag, the
-  generator also prints one independent settings JSON beside the fragment;
-  only `--apply` writes it, and strict native mode is unchanged. Without the
+  generator prints one independent settings JSON with the `allow`, `ask` and
+  `deny` arrays plus optional keys, the same file as the fragment. Load it
+  with one `--settings`; the autonomy keys apply only to that generated file.
+  Do not add `bypassPermissions` by hand to project or local settings (the
+  docs say it is ignored there). Only `--apply` writes it. `strict` keeps the
+  original rules with no native mode override. Without the
   flag, output is unchanged (BASE), except that `presets` names from
   `tools/permission_presets.py` (`readonly_git`, `common_build`) add allow
   entries. Builds and tests may run project code. Details, official key
-  links and the three required R4 pending items:
+  links and the three required R4 pending items (the synthetic runtime check
+  is pending, with no prompt count):
   [adapter guide](docs/adapters_claude_code.md#autonomy-mode).
   - `normal`: `permissions.defaultMode` `acceptEdits`, `sandbox.enabled` and
     `sandbox.autoAllowBashIfSandboxed` true, `workspaces` as
     `additionalDirectories` and `sandbox.filesystem.allowWrite`, and
-    `network.allowed_domains` as `sandbox.network.allowedDomains`.
-  - `full`: `bypassPermissions` with no `allow` array, or mode `ask`;
+    `network.allowed_domains` as `sandbox.network.allowedDomains`; `ask`
+    entries that translate are preserved. Windows drive roots go only to
+    `additionalDirectories` (`allowWrite` syntax unverified).
+  - `full`: `bypassPermissions` with empty `allow` and `ask` arrays;
     `always_deny` and protections are preserved. The sandbox stays enabled
-    with protection; no fallback is generated, but platform or other
-    settings may exempt tools.
+    with protection, kept for the shell guard; it bounds `full`, but built-in
+    exceptions and merged settings can still exempt tools. No fallback is
+    generated.
   - Control plane: `Edit(path)` (never `Write(path)`) plus sandbox
     `denyWrite` under declared roots, the generation cwd and the actual TOML.
-    macOS gets wildcards; Linux/WSL2 only the literals `.claude/settings.json`
-    and `.claude/settings.local.json` and the `.codex/rules` directory. This
-    is not complete shell protection (unsupported platform, excluded
+    macOS gets wildcards; Linux/WSL2 has a glob limit and gets only the
+    literals `.claude/settings.json` and `.claude/settings.local.json` and
+    the `.codex/rules` directory. This native protection covers only part of
+    the human-only policy; it does not enforce the policy. It is not
+    complete shell protection (unsupported platform, excluded
     commands, MCP and hooks, arbitrary installation target). Opt out with
     `[autonomy] protect_control_plane = false`; a warning appears once.
   - `auto` is explicitly refused: its classifier is not a human.

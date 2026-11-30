@@ -16,8 +16,10 @@ cannot write as a native rule without changing their meaning are omitted and
 reported, and path forms that are ambiguous or unsafe as paths are refused.
 Not every omission is an inherent Claude Code limit; some are gaps of the
 current generator (see [Known limitations](#known-limitations)). A broad
-workspace root such as `~/` only anchors root-relative path selectors; it does
-not by itself grant anything or add an `allow` entry.
+workspace root such as `~/` only anchors root-relative path selectors without
+`--autonomy`; it does not by itself grant anything or add an `allow` entry.
+With `--autonomy` and `mode = "normal"`, workspaces are also written as
+sandbox and directory settings (see [`normal`](#autonomy-mode)).
 The three hard rules of [POLICY.md section 3](../policy/POLICY.md#3-hard-rules)
 stay rule text: in particular, the generators do not implement the
 end-of-task list of automatic allows (hard rule 3); the agent does.
@@ -75,7 +77,9 @@ Code behavior):
 blocks to standard output. It writes nothing.
 
 1. **JSON SNIPPET**: an object `{"permissions": {"allow": [...], "ask": [...], "deny": [...]}}`
-   with sorted entries, for you to merge by hand or load explicitly.
+   with sorted entries, for you to merge by hand or load explicitly. With
+   `--autonomy` the same JSON also carries the optional autonomy keys (see
+   [Autonomy mode](#autonomy-mode)).
 2. **COVERAGE REPORT**: the mode, entry counts, warnings, conflicts, every
    selector that was not translated, learned-rule status and the fixed list of
    advisory gaps.
@@ -197,6 +201,9 @@ settings JSON file, or a JSON string, to load additional settings from.
 claude --settings <path-to>/agent-permission-kit.settings.json
 ```
 
+With `--autonomy`, this is the recommended route: the single generated file
+holds the arrays and the autonomy keys, so one `--settings` loads both.
+
 Per the [settings](https://code.claude.com/docs/en/settings) page, `--settings`
 loads the additional settings for that session. Check the [CLI reference](https://code.claude.com/docs/en/cli-reference)
 and [settings](https://code.claude.com/docs/en/settings) pages for how the
@@ -205,6 +212,10 @@ anchored with a single `/` would be read relative to the file's parent
 directory; the generator never emits that form (see [Path anchors](#path-anchors)).
 
 ### Option B: merge by hand into your own settings
+
+This route is for the base fragment only. For autonomy, use one `--settings`
+(Option A) instead; do not manually add `bypassPermissions` to project or
+local settings, because the official docs say it is ignored there.
 
 Merge the three arrays into the matching `permissions.allow`,
 `permissions.ask` and `permissions.deny` arrays of your own settings file:
@@ -258,8 +269,8 @@ When you merge:
 | `domains` | `WebFetch(domain:<host>)` for an exact valid DNS domain |
 | `tools` | the name as written: a documented built-in, another valid name (with one grouped spelling reminder), an exact `mcp__<server>__<tool>` name, or the explicit `mcp__<server>__*` and `mcp__<server>__<prefix>*` forms; in `always_deny` and category matchers (ask) also a tool-name glob such as `mcp__*` |
 | `always_allow.categories`, `always_deny.categories`, `external_message`, `payment` (without matchers) | not translated; reported |
-| `workspaces` | only anchors root-relative path selectors (relative roots resolved against the config file's directory); not enforced as a boundary and never added as `additionalDirectories` |
-| `network.allowed_domains` | report-only; not enforced |
+| `workspaces` | without `--autonomy`: only anchors root-relative path selectors (relative roots resolved against the config file's directory); not enforced as a boundary and not added as `additionalDirectories`. With `--autonomy` in `normal`: also `additionalDirectories` and `sandbox.filesystem.allowWrite` (see [Autonomy mode](#autonomy-mode)) |
+| `network.allowed_domains` | without `--autonomy`: report-only; not enforced. With `--autonomy` in `normal`: `sandbox.network.allowedDomains` (see [Autonomy mode](#autonomy-mode)) |
 | `learned_rules` | never emitted; each entry is reported |
 
 Details:
@@ -308,9 +319,11 @@ Details:
   made, and selectors are translated as text only.
 - An emitted `Read` or `Edit` entry does not name `Write(path)`, but a bare
   `Write` is emitted when you list it as an explicit tool selector.
-- In `strict` and `normal` the emitted entries are identical. In `full` no mode
-  gate exists, so no `ask` entries are emitted; `always_deny` and
-  `always_allow` entries are still emitted.
+- Without `--autonomy`, in `strict` and `normal` the emitted entries are
+  identical (with `--autonomy`, `normal` adds native settings; see
+  [`normal`](#autonomy-mode)). In `full` no mode gate exists, so no `ask`
+  entries are emitted; `always_deny` and `always_allow` entries are still
+  emitted.
 
 ### Path anchors
 
@@ -472,9 +485,16 @@ Opt-in, off by default. The boolean `--autonomy` flag turns it on, and the
 TOML `mode` (`normal` or `full`) selects the profile. Without the flag the
 output is BASE and unchanged, except for presets.
 
-- **Output.** One independent settings JSON, separate from the permissions
-  fragment. The generator prints it and writes nothing. Only `--apply` writes
-  it; strict native mode is unchanged by this feature.
+- **Output.** One independent settings JSON that holds the `allow`, `ask` and
+  `deny` arrays together with the optional autonomy keys. It is the same file
+  as the generated fragment, not a second one, so you load it with one
+  `--settings`. The autonomy keys apply only to this generated file. The
+  generator prints it and writes nothing; only `--apply` writes it. In `full`
+  the `allow` and `ask` arrays are present and empty.
+- **Loading.** Recommended: one `--settings <file>` for autonomy. Do not add
+  `bypassPermissions` by hand to project or local settings: the official docs
+  say it is ignored there.
+- **`strict`.** Keeps the original rules and sets no native mode override.
 - **Presets.** `presets` in the TOML adds allow entries from the lists in
   `tools/permission_presets.py`: `readonly_git` (`git status`, `git diff`,
   `git log`, `git show`, `ls`, `cat`, `rg`) and `common_build` (`pytest`,
@@ -483,20 +503,28 @@ output is BASE and unchanged, except for presets.
 - **`normal`.** `permissions.defaultMode` `acceptEdits`; `sandbox.enabled`
   and `sandbox.autoAllowBashIfSandboxed` true; `workspaces` as
   `permissions.additionalDirectories` and `sandbox.filesystem.allowWrite`;
-  `network.allowed_domains` as `sandbox.network.allowedDomains`.
-- **`full`.** `bypassPermissions` with no `allow` array, or mode `ask`.
+  `network.allowed_domains` as `sandbox.network.allowedDomains`. `ask`
+  entries that translate are preserved.
+- **`full`.** `bypassPermissions` with empty `allow` and `ask` arrays.
   `always_deny` and protections are preserved. The sandbox stays enabled with
-  protection. No fallback is generated, but platform or other settings may
-  exempt tools.
+  protection, kept for the shell guard; built-in exceptions and merged
+  settings can still exempt tools, so `full` is bounded by the sandbox but
+  not absolute. No fallback is generated.
+- **Windows drive roots.** A drive root is written only to
+  `additionalDirectories`; the `allowWrite` syntax for it is unverified, so
+  it is not written there.
 - **Control plane.** `Edit(path)` deny entries (never `Write(path)`) plus
   sandbox `denyWrite`, under declared roots, the generation cwd and the
-  actual TOML. macOS uses wildcards; Linux/WSL2 uses only the literals
-  `.claude/settings.json` and `.claude/settings.local.json` and the
-  `.codex/rules` directory. There is no complete shell protection:
-  unsupported platform, excluded commands, MCP and hooks, and an arbitrary
-  installation target all fall outside it.
-- **Opt out.** `[autonomy] protect_control_plane = false`; the report warns
-  once.
+  actual TOML. macOS uses wildcards; Linux/WSL2 has a glob limit and uses
+  only the literals `.claude/settings.json` and `.claude/settings.local.json`
+  and the `.codex/rules` directory. This native protection covers only part
+  of the human-only policy; it does not enforce the policy. There is no
+  complete shell protection: unsupported platform, excluded commands, MCP and
+  hooks, and an arbitrary installation target all fall outside it. Native
+  `Edit` denies are described under
+  [permissions: Read and Edit](https://code.claude.com/docs/en/permissions#read-and-edit).
+- **Opt out.** `[autonomy] protect_control_plane = false`; the warning is
+  emitted once, to stderr.
 - **`auto` refused.** The `auto` permission mode is explicitly refused: its
   classifier is not a human.
 - **Scopes combine.** Sandbox scopes combine with `WebFetch` and `Edit` allow
@@ -505,21 +533,41 @@ output is BASE and unchanged, except for presets.
   express: `external_message` and `payment` without matchers, exact human
   confirmation, two-step strict confirmation, approval context and timeouts.
 
+### Example: install with autonomy
+
+Run from the target repository, with the existing relative
+`agent-permission.toml` (`<kit>` is where you cloned this kit). Preview first;
+it writes nothing:
+
+```sh
+cd <target-repo>
+python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml --autonomy
+```
+
+Then, as the owner, apply and load the single generated file with one
+`--settings`:
+
+```sh
+python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml --autonomy --apply
+claude --settings <target-repo>/.claude/agent-permission-kit.settings.json
+```
+
 ### Official keys
 
 Confirmed against the official pages (checked with `curl` on the `.md`
 forms):
 
-- [`defaultMode`](https://code.claude.com/docs/en/settings#permissions-defaultmode)
-- [`additionalDirectories`](https://code.claude.com/docs/en/settings#permissions-additionaldirectories)
-- [`sandbox.enabled`](https://code.claude.com/docs/en/settings#sandbox-enabled)
-- [`autoAllowBashIfSandboxed`](https://code.claude.com/docs/en/settings#sandbox-autoallowbashifsandboxed)
-- [`filesystem.allowWrite`](https://code.claude.com/docs/en/settings#sandbox-filesystem-allowwrite)
-- [`filesystem.denyWrite`](https://code.claude.com/docs/en/settings#sandbox-filesystem-denywrite)
-- [`network.allowedDomains`](https://code.claude.com/docs/en/settings#sandbox-network-alloweddomains)
-- [`allowUnsandboxedCommands`](https://code.claude.com/docs/en/settings#sandbox-allowunsandboxedcommands)
+- [`defaultMode`](https://code.claude.com/docs/en/settings-reference#permissions-defaultmode)
+- [`additionalDirectories`](https://code.claude.com/docs/en/settings-reference#permissions-additionaldirectories)
+- [`sandbox.enabled`](https://code.claude.com/docs/en/settings-reference#sandbox-enabled)
+- [`autoAllowBashIfSandboxed`](https://code.claude.com/docs/en/settings-reference#sandbox-autoallowbashifsandboxed)
+- [`filesystem.allowWrite`](https://code.claude.com/docs/en/settings-reference#sandbox-filesystem-allowwrite)
+- [`filesystem.denyWrite`](https://code.claude.com/docs/en/settings-reference#sandbox-filesystem-denywrite)
+- [`network.allowedDomains`](https://code.claude.com/docs/en/settings-reference#sandbox-network-alloweddomains)
+- [`allowUnsandboxedCommands`](https://code.claude.com/docs/en/settings-reference#sandbox-allowunsandboxedcommands)
 
-Also: [permissions: Read and Edit](https://code.claude.com/docs/en/permissions#read-and-edit),
+Also: [permissions: Bash allow patterns](https://code.claude.com/docs/en/permissions#bash),
+[permissions: Read and Edit (native denies)](https://code.claude.com/docs/en/permissions#read-and-edit),
 [sandboxing: modes and permission rules](https://code.claude.com/docs/en/sandboxing#permission-rules),
 [settings precedence](https://code.claude.com/docs/en/settings) and
 [permission modes](https://code.claude.com/docs/en/permission-modes).
@@ -539,6 +587,9 @@ Three required items remain unverified; see the status table:
 2. `bypassPermissions` applied via `--settings`.
 3. `deny` enforcement under `bypassPermissions`.
 
+The real-session runtime check for R4 is pending, and no prompt count is
+claimed.
+
 ## Non-enforcement gaps
 
 The generator lists these in every coverage report. Treat each as advisory,
@@ -547,7 +598,8 @@ that is, a soft guardrail relying on the agent following rule text
 
 - Mode semantics: `strict`'s two confirmations and `normal`'s single approval
   are not enforced. Claude Code only shows its own native prompt for `ask`
-  entries.
+  entries. Without `--autonomy`, `normal` sets no native settings; see
+  [`normal`](#autonomy-mode) for the opt-in.
 - Semantic categories: `external_message` and `payment` have no command or tool
   meaning; only explicit matchers added to them are translated (partially).
 - Approval context, counts, `approval_timeout_seconds` and
@@ -559,9 +611,10 @@ that is, a soft guardrail relying on the agent following rule text
   routes (editors, scripts, `mv`, `find -delete`) are not covered. A sandbox or
   permission that grants write access cannot distinguish a normal edit from a
   deletion.
-- Scope: `workspaces` only anchor root-relative path selectors and are not
-  enforced as a boundary; `network.allowed_domains` is report-only and not
-  enforced.
+- Scope: without `--autonomy`, `workspaces` only anchor root-relative path
+  selectors and are not enforced as a boundary, and `network.allowed_domains`
+  is report-only and not enforced. With `--autonomy` in `normal`, they feed the
+  sandbox and directory settings (see [Autonomy mode](#autonomy-mode)).
 - The end-of-task list of dangerous operations allowed automatically (hard
   rule 3) is rule text for the agent; the generator and installer do not
   produce it.
