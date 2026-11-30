@@ -357,3 +357,7 @@ entries are written as `[[learned_rules]]` tables after all root keys):
   human, and effect-level gates it cannot express (for example
   `external_message` and `payment` without matchers, exact human
   confirmation) remain rule text. See `docs/adapters_claude_code.md`.
+- Autonomy mode (Codex adapter, opt-in) is likewise a translation, not
+  policy: automatic approval review is refused, unsandboxed `full` cannot
+  protect the control plane, and runtime behavior is unverified. See
+  `docs/adapters_codex.md`.

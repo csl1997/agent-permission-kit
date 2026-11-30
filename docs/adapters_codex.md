@@ -66,8 +66,9 @@ anything is installed. Diagnostics name fields and indexes, never raw input
 values.
 
 `tools/install_codex.py` previews and installs only the rules file
-`agent_permission_kit.rules`. It never reads or writes `config.toml` or any
-other rules file.
+`agent_permission_kit.rules`, plus, with `--autonomy`, the independent file
+`agent-permission-kit.config.toml` (see [Autonomy mode](#autonomy-mode-opt-in)).
+It never reads or writes `config.toml` or any other rules file.
 
 ## Use from the target repository
 
@@ -334,6 +335,130 @@ see [Profile path and proxy domain limits](#profile-path-and-proxy-domain-limits
 - Network limits apply only to commands that run in the sandbox. Commands
   allowed by an `allow` rule run outside it. Domain matchers inside dangerous
   categories are not enforceable.
+
+## Autonomy mode (opt-in)
+
+`--autonomy` is accepted by both tools. Without it nothing below applies and
+the output is unchanged. Everything here is a generated translation for you to
+review and merge by hand; none of it has been shown to load or enforce under a
+running Codex (see [Pending runtime verification](#pending-runtime-verification-r4)).
+
+### What the installer writes
+
+```sh
+python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --autonomy          # preview
+python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --autonomy --apply  # owner only
+```
+
+- The default is still a preview and writes nothing. The preview shows two
+  diffs: `DIFF` (rules file) and `CONFIG DIFF` (config layer file).
+- `--autonomy --apply` writes a second, independent file with the fixed name
+  `agent-permission-kit.config.toml` in the same directory as
+  `agent_permission_kit.rules`. Its content is the TOML snippet. Each file gets
+  its own timestamped backup of a differing file, atomic replace and
+  byte-for-byte readback.
+- Both targets are checked (links, special files, hard links, encoding, size)
+  before either is written. The pair is not atomic: if the second file fails
+  after the first was written, the error says which file was already installed;
+  nothing is rolled back.
+- The `--config` input may not be the same file as either output; the run is
+  refused. Both actual output paths are passed to the generator and added to
+  the protected paths.
+- Codex does not read this file from the rules directory. The installer never
+  edits `config.toml` or activates a config layer.
+
+### Per mode
+
+| Mode | Generated keys |
+| --- | --- |
+| `strict` | Comment-only. No sandbox, approval, root or domain keys; nothing is claimed as active. |
+| `normal` | `approval_policy = "on-request"`, `approvals_reviewer = "user"`, the existing profile, plus read-only entries for the control plane. |
+| `full` with explicit network settings (`network.allowed_domains` present, or any allowed or denied domain) | Fallback: the existing workspace profile is kept with `approval_policy = "never"` and the control-plane entries, so network access is not silently widened. |
+| `full` otherwise | `default_permissions = ":danger-full-access"`, `approval_policy = "never"`, `approvals_reviewer = "user"`. Unrestricted filesystem writes and network access; workspace roots and network domains are not applied. |
+
+- The reviewer is forced to `user` in every non-strict mode. Automatic
+  approval review (`auto_review`, `guardian_subagent`,
+  `approvals_reviewer = "auto_review"`) is rejected in the input TOML. Do not
+  pass Codex's `--approve-for-me`, which overrides the human reviewer.
+- In `full`, `always_allow` command prefixes are ignored (counted in the
+  report) and only `forbidden` rules are emitted. `presets` are validated but
+  never become `allow` rules.
+- Control-plane protection adds read-only entries for `agent-permission.toml`,
+  `AGENTS.md`, `CLAUDE.md`, `.claude/settings.json`,
+  `.claude/settings.local.json`, `.codex/rules` and `.codex/config.toml`
+  under the workspace roots, plus the absolute paths of both output files, the
+  config file and `$CODEX_HOME/config.toml` and `rules`. Absolute paths
+  containing glob characters or control characters are reported as
+  unrepresentable and not emitted.
+- `[autonomy] protect_control_plane = false` removes these entries. The report
+  warns once and names the consequence: sandboxed commands can then modify
+  those files.
+
+### Limits
+
+- **No protection in true full.** `:danger-full-access` has no filesystem
+  rules, so the control plane cannot be protected; the report says so.
+- **Read-only entries cover sandboxed commands only.** Commands allowed by an
+  `allow` rule or approved to run outside the sandbox are not constrained by
+  them, and editors or other tools are not covered. Entries are exact paths.
+- **Settings wildcards.** Other Claude settings files (a wildcard such as
+  `.claude/settings*.json`) are not covered. The v0.172.0 profile compiler does
+  not support arbitrary write-protection globs with `read` access; `deny`
+  globs also deny reads. Only exact standard settings files are emitted.
+- **Fallback full.** Explicit network settings select the workspace profile
+  instead of `:danger-full-access`; the report says so.
+- A strict config emits no profile, so workspace roots and domains in it are
+  reported as not applied.
+
+### Activation (manual)
+
+- Copy or merge the generated file into a config layer yourself, for example
+  `$CODEX_HOME/<name>.config.toml`, which Codex layers on top of the base user
+  config when started with `--profile <name>` (`-p`), or merge it into your
+  `config.toml`.
+- Remove legacy sandbox keys (`sandbox_mode` and similar) across all layers;
+  they are mutually exclusive with a permission profile.
+- Rules trust is separate: the rules file is loaded only from a trusted
+  project or the user rules directory.
+- Related CLI flags: `-a` (`--ask-for-approval`) accepts `on-request` or
+  `never` as used here; `-s` (`--sandbox`) accepts `read-only`,
+  `workspace-write` or `danger-full-access`. `codex execpolicy check` only
+  matches rules against an argv; it does not run commands or show runtime
+  behavior.
+
+### Pending runtime verification (R4)
+
+Owner-run checks, not yet done. Until then every statement above about
+enforcement is unverified:
+
+1. A sandboxed `rm` of a fake file produces a prompt under the generated
+   `prompt` rules.
+2. Activation of exactly `:danger-full-access` as named in the full-mode
+   snippet, under the version in use.
+3. A `forbidden` rule still blocks in that full mode.
+
+### References for this section
+
+Syntax checked against `codex-cli 0.172.0` help and official pages fetched
+with `curl -sL`. `codex execpolicy --help` describes `check` as “Check
+execpolicy files against a command”; this is not a session test.
+
+- [Permissions](https://developers.openai.com/codex/permissions.md): “Define and
+  select a profile” and “Extend a profile” (`default_permissions`, `:workspace`,
+  `:danger-full-access`, `extends`, and incompatibility with `sandbox_mode`);
+  “Filesystem permissions” (`workspace_roots`, `filesystem`, `:workspace_roots`,
+  literal `read`); and “Network permissions” (`features.network_proxy`,
+  `network.enabled`, `network.domains`).
+- [Rules](https://developers.openai.com/codex/rules.md): "Understand rule
+  fields" (an `allow` decision runs out of the sandbox, universally).
+- [Agent approvals and security](https://developers.openai.com/codex/agent-approvals-security.md):
+  “Sandbox and approvals” (`approval_policy`), “Protected paths in writable
+  roots” (inherited workspace safeguards), and “Automatic approval reviews”
+  (`approvals_reviewer`: `user` and `auto_review`).
+- [Configuration reference](https://developers.openai.com/codex/config-reference.md).
+- [Configuration schema](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/core/config.schema.json)
+  and [permission-profile compiler](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/core/src/config/permissions.rs)
+  at tag `rust-v0.172.0`.
 
 ## Non-enforcement gaps
 

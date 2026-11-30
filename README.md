@@ -152,6 +152,14 @@ python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --apply
 - Conflicts resolve as `forbidden` > `prompt` > `allow`, which is not core
   per-effect precedence. Mode semantics, paths, tools, categories, temp
   classification, learning and non-command integrations stay advisory.
+- **Optional autonomy mode.** `--autonomy` on either tool adds approval and
+  filesystem keys for your mode. With `install_codex.py --autonomy --apply` the
+  installer also writes a separate `agent-permission-kit.config.toml` beside
+  the rules file (same backup, atomic write and readback; both targets are
+  checked first). Codex does not load that file from the rules directory: you
+  copy or merge it into a config layer yourself. Runtime behavior is
+  unverified; see the
+  [guide](docs/adapters_codex.md#autonomy-mode-opt-in).
 
 ## Claude Code adapter
 
