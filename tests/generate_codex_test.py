@@ -40,6 +40,7 @@ import generate_codex as G  # noqa: E402
 import install_codex as I  # noqa: E402
 
 RULES_NAME = "agent_permission_kit.rules"
+CONFIG_NAME = "agent-permission-kit.config.toml"
 FUTURE = "2999-12-31T23:59:59Z"
 AT = chr(64)
 
@@ -561,6 +562,186 @@ class CodexExecpolicyTest(Base):
     def apply_config(self, **kw):
         self.cfg(**kw)
         return self.run_tool(INSTALL, "--config", self.aux / "agent-permission.toml", "--target-dir", self.target, "--apply")
+
+
+class AutonomyTest(unittest.TestCase):
+    """--autonomy for the Codex generator, exercised through G.build (no files other than a temp config)."""
+
+    def build(self, text, **kw):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "agent-permission.toml")
+            Path(path).write_text(text, encoding="utf-8")
+            return G.build(path, **kw)
+
+    def snippet(self, text, **kw):
+        return tomllib.loads(self.build(text, autonomy=True, **kw).snippet)
+
+    def test_baseline_unchanged_without_autonomy(self):
+        text = config(mode="normal") + 'presets = ["readonly_git"]\n'
+        self.assertEqual(self.build(config()).snippet, self.build(config(), autonomy=False).snippet)
+        self.assertNotIn("approval_policy", self.build(text).snippet)
+
+    def test_strict_is_comment_only(self):
+        snip = self.build(config(mode="strict"), autonomy=True).snippet
+        self.assertEqual({}, tomllib.loads(snip))
+        self.assertTrue(snip.strip().startswith("#"))
+
+    def test_normal_policy_and_protection(self):
+        data = self.snippet(config(mode="normal"), destinations=("/fake/dest/agent_permission_kit.rules",))
+        self.assertEqual("on-request", data["approval_policy"])
+        self.assertEqual("user", data["approvals_reviewer"])
+        profile = data["permissions"]["agent_permission_kit"]
+        self.assertEqual(":workspace", profile["extends"])
+        fs = profile["filesystem"]
+        for rel in ("agent-permission.toml", "AGENTS.md", "CLAUDE.md", ".claude/settings.json",
+                    ".claude/settings.local.json", ".codex/rules", ".codex/config.toml"):
+            self.assertEqual("read", fs[":workspace_roots"][rel], rel)
+        self.assertEqual("read", fs["/fake/dest/agent_permission_kit.rules"])
+
+    def test_glob_like_absolute_path_reported_not_emitted(self):
+        result = self.build(config(mode="normal"), autonomy=True, destinations=("/fake/dest*/x.rules",))
+        self.assertNotIn("dest*", result.snippet)
+        self.assertIn("unrepresentable", result.report)
+
+    def test_opt_out_reported_once(self):
+        result = self.build(config(mode="normal", tail="[autonomy]\nprotect_control_plane = false\n"), autonomy=True)
+        self.assertNotIn("filesystem", result.snippet)
+        self.assertEqual(1, result.report.count("protect_control_plane = false"))
+
+    def test_full_danger_without_network_keys(self):
+        text = 'mode = "full"\nworkspaces = ["~/p"]\n'
+        data = self.snippet(text)
+        self.assertEqual(":danger-full-access", data["default_permissions"])
+        self.assertEqual("never", data["approval_policy"])
+        self.assertIn("cannot protect", self.build(text, autonomy=True).report)
+
+    def test_full_keeps_workspace_profile_with_network_keys(self):
+        for text in (config(mode="full"), config(mode="full", deny={"domains": ["x.example.com"]})):
+            result = self.build(text, autonomy=True)
+            data = tomllib.loads(result.snippet)
+            self.assertEqual("agent_permission_kit", data["default_permissions"])
+            self.assertEqual("never", data["approval_policy"])
+            self.assertIn("fallback", result.report)
+
+    def test_full_emits_only_forbidden_rules(self):
+        text = config(mode="full", allow={"command_prefixes": [["fakecli"]]}, deny={"command_prefixes": [["fakebad"]]})
+        rules = rules_in(self.build(text, autonomy=True).rules)
+        self.assertEqual({("fakebad",): "forbidden"}, rules)
+
+    def test_auto_review_rejected(self):
+        for tail in ('auto_review = true\n', 'guardian_subagent = true\n', 'approvals_reviewer = "auto_review"\n'):
+            with self.assertRaises(G.Failure):
+                self.build('mode = "normal"\nworkspaces = ["~/p"]\n' + tail, autonomy=True)
+        with self.assertRaises(G.Failure):
+            self.build(config(tail="[autonomy]\nauto_review = true\n"), autonomy=True)
+
+    def test_presets_validated_and_never_allow(self):
+        text = 'presets = ["readonly_git"]\n' + config(mode="normal")
+        result = self.build(text, autonomy=True)
+        self.assertNotIn(("git", "status"), rules_in(result.rules))
+        self.assertIn("presets: readonly_git", result.report)
+        with self.assertRaises(G.Failure):
+            self.build('presets = ["nope"]\n' + config(), autonomy=True)
+
+
+class AutonomyInstallerTest(Base):
+    """install_codex.py --autonomy: independent fixed config layer file beside the rules file."""
+
+    def test_default_and_preview_write_nothing_and_preview_shows_both_diffs(self):
+        self.cfg()
+        before = tree(self.tmp)
+        preview = self.install("--target-dir", self.target, "--autonomy")
+        self.assertEqual(0, preview.rc, preview)
+        self.assertIn("PREVIEW", preview.out)
+        self.assertIn(str(self.target / CONFIG_NAME), preview.out)
+        self.assertIn(str(self.target / RULES_NAME), preview.out)
+        self.assertIn('+approval_policy = "on-request"', section(preview.out, "CONFIG DIFF"))
+        self.assertIn("+prefix_rule(", section(preview.out, "DIFF"))
+        self.assertEqual(before, tree(self.tmp))
+        plain = self.install("--target-dir", self.target, "--apply")
+        self.assertEqual(0, plain.rc, plain)
+        self.assertIsNone(section(plain.out, "CONFIG DIFF"))
+        self.assertFalse((self.target / CONFIG_NAME).exists(), "no --autonomy: no config file")
+
+    def test_apply_writes_both_files_with_backup_and_readback(self):
+        self.cfg()
+        rules_file, config_file = self.target / RULES_NAME, self.target / CONFIG_NAME
+        config_file.write_text("# old fake layer\n")
+        other = (self.target / "other.rules").read_bytes()
+        applied = self.install("--target-dir", self.target, "--autonomy", "--apply")
+        self.assertEqual(0, applied.rc, applied)
+        data = tomllib.loads(config_file.read_text())
+        self.assertEqual("on-request", data["approval_policy"])
+        fs = data["permissions"]["agent_permission_kit"]["filesystem"]
+        self.assertEqual("read", fs[str(rules_file)])
+        self.assertEqual("read", fs[str(config_file)])
+        self.assertIn("verified", applied.out)
+        backups = list(self.target.glob(CONFIG_NAME + ".*.bak"))
+        self.assertEqual(["# old fake layer\n"], [b.read_text() for b in backups])
+        self.assertEqual(0o600, stat.S_IMODE(backups[0].stat().st_mode))
+        self.assertEqual([], list(self.target.glob(RULES_NAME + ".*.bak")))
+        self.assertEqual(other, (self.target / "other.rules").read_bytes())
+        again = self.install("--target-dir", self.target, "--autonomy", "--apply")
+        self.assertEqual(0, again.rc, again)
+        self.assertIn("no-op", again.out)
+        self.assertEqual(1, len(list(self.target.glob(CONFIG_NAME + ".*.bak"))))
+
+    def test_preflight_covers_both_files_and_input_may_not_collide_with_output(self):
+        cfg_path = self.cfg()
+        decoy = self.aux / "decoy.toml"
+        decoy.write_text("# decoy\n")
+        (self.target / CONFIG_NAME).symlink_to(decoy)
+        before = tree(self.tmp)
+        self.assert_clean_failure(self.install("--target-dir", self.target, "--autonomy", "--apply"))
+        self.assertEqual(before, tree(self.tmp), "rules file must not be written when the config target fails preflight")
+        (self.target / CONFIG_NAME).unlink()
+        for output in (CONFIG_NAME, RULES_NAME):
+            (self.target / output).write_text(cfg_path.read_text())
+            before = tree(self.tmp)
+            flags = ("--autonomy", "--apply") if output == CONFIG_NAME else ("--apply",)
+            result = self.run_tool(INSTALL, "--config", self.target / output, "--target-dir", self.target, *flags)
+            self.assert_clean_failure(result)
+            self.assertEqual(before, tree(self.tmp))
+
+
+class AutonomyReportTest(unittest.TestCase):
+    """Honest reporting of what --autonomy does and does not apply."""
+
+    def build(self, text, **kw):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "agent-permission.toml")
+            Path(path).write_text(text, encoding="utf-8")
+            return G.build(path, autonomy=True, **kw)
+
+    def test_strict_claims_no_profile_roots_or_hosts(self):
+        result = self.build(config(mode="strict", workspaces=("/",), domains=("fake.example.com",),
+                                   allow={"domains": ["fake2.example.com"]}))
+        self.assertEqual({}, tomllib.loads(result.snippet))
+        self.assertNotIn("added to the profile network allowlist", result.report)
+        self.assertNotIn("broad workspace root", result.report)
+        self.assertIn("not applied", result.report)
+
+    def test_unsandboxed_full_reports_unrestricted_and_ignored_allows(self):
+        text = 'mode = "full"\nworkspaces = ["/"]\n[always_allow]\ncommand_prefixes = [["fakecli"]]\n'
+        result = self.build(text)
+        data = tomllib.loads(result.snippet)
+        self.assertEqual("user", data["approvals_reviewer"])
+        self.assertIn("unrestricted filesystem writes and network", result.report)
+        self.assertIn("always_allow command prefix(es) ignored", result.report)
+        self.assertNotIn("broad workspace root", result.report)
+
+    def test_nonstrict_modes_force_user_reviewer(self):
+        for mode in ("normal", "full"):
+            self.assertEqual("user", tomllib.loads(self.build(config(mode=mode)).snippet)["approvals_reviewer"], mode)
+
+    def test_opt_out_warns_once_with_consequences_and_wildcard_gap_is_noted(self):
+        result = self.build(config(mode="normal", tail="[autonomy]\nprotect_control_plane = false\n"))
+        lines = [l for l in result.report.splitlines() if "protect_control_plane = false" in l]
+        self.assertEqual(1, len(lines))
+        self.assertIn("agent-permission.toml", lines[0])
+        self.assertIn("modify", lines[0])
+        protected = self.build(config(mode="normal")).report
+        self.assertIn("settings wildcard", protected)
 
 
 if __name__ == "__main__":

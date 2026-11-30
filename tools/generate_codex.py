@@ -24,6 +24,9 @@ import tomllib
 import unicodedata
 from types import SimpleNamespace
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import permission_presets as PP  # noqa: E402
+
 PROFILE = "agent_permission_kit"
 RULES_NAME = PROFILE + ".rules"
 MODES = ("strict", "normal", "full")
@@ -241,6 +244,7 @@ def parse(data, base):
     return SimpleNamespace(
         mode=mode, roots=list(dict.fromkeys(roots)), root_info=root_info, domains=domains,
         allow=allow, deny=deny, cats=cats, learned=learned, ack=ack,
+        net_explicit=isinstance(network, dict) and "allowed_domains" in network,
     )
 
 
@@ -361,9 +365,94 @@ ROOT_EFFECT = (
 )
 
 
-def translate(cfg, now):
+CONTROL_PLANE = (
+    "agent-permission.toml", "AGENTS.md", "CLAUDE.md", ".claude/settings.json", ".claude/settings.local.json",
+    ".codex/rules", ".codex/config.toml",
+)
+AUTO_KEYS = ("auto_review", "guardian_subagent")
+GLOB_CHARS = re.compile(r"[*?\[\]{}]")
+OPT_OUT = ("autonomy: control-plane protection disabled by [autonomy] protect_control_plane = false; sandboxed "
+           "commands can then modify agent-permission.toml, AGENTS.md, CLAUDE.md, Claude settings and Codex rules and config")
+
+
+def autonomy_table(data):
+    """protect_control_plane flag; rejects auto_review/guardian_subagent and malformed [autonomy] tables."""
+    table = data.get("autonomy")
+    errs = []
+    for where, scope in (("", data), ("autonomy.", table if isinstance(table, dict) else {})):
+        for key in AUTO_KEYS:
+            if key in scope:
+                errs.append(f"{where}{key}: automatic approval review is not supported; approvals stay with the user")
+        reviewer = scope.get("approvals_reviewer")
+        if isinstance(reviewer, str) and reviewer.strip().lower() in AUTO_KEYS:
+            errs.append(f"{where}approvals_reviewer: automatic approval review is not supported")
+    if table is not None and not isinstance(table, dict):
+        errs.append("autonomy: must be a table")
+    elif isinstance(table, dict):
+        if set(table) - {"protect_control_plane", *AUTO_KEYS, "approvals_reviewer"}:
+            errs.append("autonomy: unknown field(s)")
+        if not isinstance(table.get("protect_control_plane", True), bool):
+            errs.append("autonomy.protect_control_plane: must be true or false")
+    if errs:
+        raise Failure(errs)
+    return table.get("protect_control_plane", True) if isinstance(table, dict) else True
+
+
+def autonomy_translate(cfg, auto):
+    """(top-level snippet lines, report lines, filesystem table lines, danger). auto: presets, protect, paths."""
+    mode, report = cfg.mode, []
+    keep = cfg.net_explicit or bool(cfg.allow["domains"] or cfg.deny["domains"])
+    danger = mode == "full" and not keep
+    report.append(f"autonomy: enabled for mode {mode}; generated keys are for manual merge and unverified at runtime")
+    if mode == "full" and cfg.allow["command_prefixes"]:
+        report.append(f"autonomy: {len(cfg.allow['command_prefixes'])} always_allow command prefix(es) ignored in full; "
+                      "only forbidden rules are emitted")
+    if auto.presets:
+        report.append(f"presets: {', '.join(auto.presets)}: validated; expected to be covered by the sandbox under "
+                      "normal approval (pending verification); never translated to allow rules")
+    if mode == "strict":
+        report.append("autonomy: strict adds no profile keys and no sandbox or approval settings; the snippet is "
+                      "comment-only and nothing is claimed as active; workspace roots and network domains are not applied")
+        return ["# --autonomy strict: no profile keys are added; see the coverage report."], report, [], None
+    if danger:
+        report.append("autonomy: full uses :danger-full-access with approval_policy never and only forbidden command "
+                      "rules; unrestricted filesystem writes and network access; native unsandboxed full cannot "
+                      "protect the control plane; workspace roots and network domains are not applied")
+        if not auto.protect:
+            report.append(OPT_OUT)
+        return ['default_permissions = ":danger-full-access"', 'approval_policy = "never"',
+                'approvals_reviewer = "user"'], report, [], True
+    head = [f'approval_policy = "{"on-request" if mode == "normal" else "never"}"', 'approvals_reviewer = "user"']
+    if mode == "full":
+        report.append("autonomy: fallback: explicit network settings keep the existing workspace network profile "
+                      "instead of :danger-full-access to avoid silently widening network access")
+    if not auto.protect:
+        report.append(OPT_OUT)
+        return head, report, [], False
+    absolute, skipped = [], 0
+    for p in dict.fromkeys(auto.paths):
+        if os.path.isabs(p) and not GLOB_CHARS.search(p) and not has_control(p):
+            absolute.append(p)
+        else:
+            skipped += 1
+    tables = [f"[permissions.{PROFILE}.filesystem.\":workspace_roots\"]"]
+    tables += [f'{literal(rel)} = "read"' for rel in CONTROL_PLANE]
+    if absolute:
+        tables += ["", f"[permissions.{PROFILE}.filesystem]"] + [f'{literal(p)} = "read"' for p in absolute]
+    report.append(f"autonomy: control-plane protection adds {len(CONTROL_PLANE)} workspace-relative and "
+                  f"{len(absolute)} absolute read-only filesystem entries (sandboxed commands only)")
+    report.append("autonomy: a Claude settings wildcard (e.g. .claude/settings*.json) is not covered: filesystem globs "
+                  "are unsupported by the v0.172.0 profile compiler and deny-read is too broad")
+    if skipped:
+        report.append(f"autonomy: {skipped} absolute path(s) unrepresentable (relative, glob-like or control "
+                      "characters); not protected")
+    return head, report, tables, False
+
+
+def translate(cfg, now, autonomy=None):
     want, conflicts, covered, prompts, emitted, skipped = {}, set(), [], {}, {}, {}
-    allows = cfg.allow["command_prefixes"]
+    full_auto = autonomy is not None and cfg.mode == "full"
+    allows = [] if full_auto else cfg.allow["command_prefixes"]
 
     def add(argv, decision, source):
         old = want.get(argv)
@@ -398,6 +487,10 @@ def translate(cfg, now):
     code_exec = code_exec_warning(cfg, [(i, a) for i, a in enumerate(allows) if want[a][0] == "allow"],
                                   CODE_EXEC_NOTE, [a for a, (d, _) in want.items() if d != "allow"])
     root_warning, basis = root_report(cfg, ROOT_EFFECT)
+    applied = autonomy is None or not (cfg.mode == "strict" or (cfg.mode == "full" and not (
+        cfg.net_explicit or cfg.allow["domains"] or cfg.deny["domains"])))
+    if not applied:
+        root_warning, basis = [], []
     ordered = sorted(want.items(), key=lambda item: (-RANK[item[1][0]], item[0]))
     counts = {d: sum(1 for _, (x, _) in ordered if x == d) for d in RANK}
     rules = [
@@ -426,11 +519,20 @@ def translate(cfg, now):
     if table:
         snippet += [f"[permissions.{PROFILE}.network.domains]"]
         snippet += [f'"{h}" = "{d}"' for h, d in table.items()]
+    auto_report = []
+    if autonomy is not None:
+        head, auto_report, fs_tables, danger = autonomy_translate(cfg, autonomy)
+        if cfg.mode == "strict" or danger:
+            snippet = head
+        else:
+            snippet[1:1] = head
+            snippet += ["", *fs_tables]
 
-    hosts_added = [f"always_allow.domains[{i}]: also denied; deny wins" if table[h] == "deny" else
+    hosts_added = [] if not applied else [f"always_allow.domains[{i}]: also denied; deny wins" if table[h] == "deny" else
                    f"always_allow.domains[{i}]: exact host added to the profile network allowlist (sandboxed commands only)"
                    for i, h in enumerate(cfg.allow["domains"])]
-    gaps = [f"network.allowed_domains[{i}]: also denied; deny wins" for i, h in enumerate(cfg.domains) if table[h] == "deny"]
+    gaps = [f"network.allowed_domains[{i}]: also denied; deny wins" for i, h in enumerate(cfg.domains)
+            if applied and table[h] == "deny"]
     for name, section in (("always_allow", cfg.allow), ("always_deny", cfg.deny)):
         for key in ("paths", "tools", "categories"):
             gaps += [f"{name}.{key}[{i}] = {safe(v)}: {GAP_REASONS[key]}" for i, v in enumerate(section[key])]
@@ -472,6 +574,7 @@ def translate(cfg, now):
     report += basis
     report += ["conflict: " + c for c in sorted(conflicts)] + covered + overlap
     report += ["category " + c for c in categories]
+    report += auto_report
     report += hosts_added
     report += ["not translated: " + g for g in gaps]
     report += notes
@@ -482,9 +585,24 @@ def translate(cfg, now):
     )
 
 
-def build(path, now=None):
+def build(path, now=None, autonomy=False, destinations=()):
+    """destinations: absolute files the installer will write; the standalone generator cannot know them."""
     now = now or dt.datetime.now(dt.timezone.utc)
-    return translate(parse(read_config(path), os.path.dirname(os.path.abspath(path))), now)
+    data = read_config(path)
+    auto = None
+    if autonomy:
+        protect = autonomy_table(data)
+        try:
+            presets = PP.validate_presets(data.get("presets"))
+        except ValueError as exc:
+            raise Failure([str(exc)]) from None
+        home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+        paths = [os.path.abspath(path), *destinations, os.path.join(home, "config.toml"), os.path.join(home, "rules")]
+        auto = SimpleNamespace(presets=presets, protect=protect, paths=paths)
+    else:
+        autonomy_table(data)
+    cfg = parse(data, os.path.dirname(os.path.abspath(path)))
+    return translate(cfg, now, auto)
 
 
 def block(title, body):
@@ -500,9 +618,10 @@ def render(result):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Print Codex rules, profile snippet and coverage report.")
     parser.add_argument("--config", default=DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
+    parser.add_argument("--autonomy", action="store_true", help="opt in to autonomy approval and filesystem keys for the TOML mode")
     args = parser.parse_args(argv)
     try:
-        result = build(args.config)
+        result = build(args.config, autonomy=args.autonomy)
     except Failure as exc:
         for error in exc.errors:
             print(f"error: {error}", file=sys.stderr)
