@@ -107,8 +107,10 @@ def main(argv=None):
     parser.add_argument("--apply", action="store_true", help="write the fragment (default: preview)")
     args = parser.parse_args(argv)
     try:
-        result = G.build(args.config, autonomy=args.autonomy)
-        text = execute(result, resolve_dir(args), args.apply)
+        directory = resolve_dir(args)
+        # The fragment protects its own exact destination (with --autonomy and control-plane protection).
+        result = G.build(args.config, autonomy=args.autonomy, destination=os.path.join(directory, SETTINGS_NAME))
+        text = execute(result, directory, args.apply)
     except Failure as exc:
         for error in exc.errors:
             print(f"error: {error}", file=sys.stderr)

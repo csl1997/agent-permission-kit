@@ -61,6 +61,9 @@ Requirements: Python 3.11 or later, standard library only.
 | R4: scoped `git push` and `rm` still ask under sandbox auto-allow | pending | |
 | R4: `bypassPermissions` applied via `--settings` | pending | |
 | R4: `deny` enforcement under `bypassPermissions` | pending | |
+| `sandbox.failIfUnavailable` refuses to start without a working sandbox (`full` with protection) | pending (documented upstream since `2.1.83`) | |
+| `autoAllowBashIfSandboxed: false` keeps a whole-tool `Bash` ask prompting under the sandbox | pending (documented upstream) | |
+| Installer destination `Edit` deny and `denyWrite` block edits of the installed file | pending | |
 
 Official references (check these first; they, not this document, define Claude
 Code behavior):
@@ -505,14 +508,40 @@ output is BASE and unchanged, except for presets.
   `permissions.additionalDirectories` and `sandbox.filesystem.allowWrite`;
   `network.allowed_domains` as `sandbox.network.allowedDomains`. `ask`
   entries that translate are preserved.
+- **Whole-tool `Bash` ask.** When a category matcher records the exact tool
+  `Bash` and no `deny` overrides it, `sandbox.autoAllowBashIfSandboxed` is
+  written as `false` wherever the generated sandbox would otherwise
+  auto-allow: in `normal` (with or without protection) and in `full` with
+  protection, where the key is otherwise omitted and Claude Code before
+  `2.1.324` defaults it to `true`. One report line says so. In `normal` the
+  `Bash` ask entry keeps prompting. In `full` nothing else changes: no ask
+  entry is added and `defaultMode` stays `bypassPermissions`, so `full` still
+  does not prompt; the key only stops the sandbox from adding its own
+  auto-allow. Scoped `Bash(<prefix> *)` asks leave the key unchanged
+  ([auto-allow mode](https://code.claude.com/docs/en/sandboxing#auto-allow-mode)).
 - **`full`.** `bypassPermissions` with empty `allow` and `ask` arrays.
   `always_deny` and protections are preserved. The sandbox stays enabled with
   protection, kept for the shell guard; built-in exceptions and merged
   settings can still exempt tools, so `full` is bounded by the sandbox but
-  not absolute. No fallback is generated.
+  not absolute. With protection, `sandbox.failIfUnavailable` is `true`
+  (documented since Claude Code `2.1.83`; strict sandbox mode): when honored,
+  Claude Code refuses to start instead of running commands unsandboxed. This
+  is a native fail-closed when honored, not a guarantee: the documented
+  exceptions, such as hosted environments, and managed settings can override
+  it, and its runtime behavior is pending. It is not written for `normal` or
+  without protection.
 - **Windows drive roots.** A drive root is written only to
   `additionalDirectories`; the `allowWrite` syntax for it is unverified, so
   it is not written there.
+- **Wildcard roots.** On macOS `*`, `?`, `**` and a paired `[...]` character
+  class (such as `[slug]`) are wildcards in sandbox paths, and no literal
+  encoding is documented; see
+  [directory names with brackets, braces or parentheses](https://code.claude.com/docs/en/settings-reference#directory-names-with-brackets-braces-or-parentheses)
+  and the [changelog](https://code.claude.com/docs/en/changelog). A root
+  containing one is omitted from `sandbox.filesystem.allowWrite` only
+  (reported once per root); it stays in `additionalDirectories`, and other
+  roots are unaffected. Braces are literal in sandbox paths, so a root with
+  `{...}` is kept there, subject to the general path checks.
 - **Control plane.** `Edit(path)` deny entries (never `Write(path)`) plus
   sandbox `denyWrite`, under declared roots, the generation cwd and the
   actual TOML. macOS uses wildcards; Linux/WSL2 has a glob limit and uses
@@ -520,7 +549,15 @@ output is BASE and unchanged, except for presets.
   and the `.codex/rules` directory. This native protection covers only part
   of the human-only policy; it does not enforce the policy. There is no
   complete shell protection: unsupported platform, excluded commands, MCP and
-  hooks, and an arbitrary installation target all fall outside it. Native
+  hooks fall outside it. The installer passes its exact destination file to
+  the generator, so the installed fragment (and its preview) also carries an
+  anchored `Edit` deny and a `denyWrite` literal for that file. If the path
+  cannot be written safely for a layer (a `*` or a reserved character for
+  `Edit`; `*`, `?`, a paired `[...]` or a drive path for the sandbox), that
+  layer is omitted and
+  reported, never broadened. The standalone generator cannot know the
+  destination, so its output covers only `./` and `.claude/` under the
+  roots and cwd. Native
   `Edit` denies are described under
   [permissions: Read and Edit](https://code.claude.com/docs/en/permissions#read-and-edit).
 - **Opt out.** `[autonomy] protect_control_plane = false`; the warning is
@@ -565,6 +602,9 @@ forms):
 - [`filesystem.denyWrite`](https://code.claude.com/docs/en/settings-reference#sandbox-filesystem-denywrite)
 - [`network.allowedDomains`](https://code.claude.com/docs/en/settings-reference#sandbox-network-alloweddomains)
 - [`allowUnsandboxedCommands`](https://code.claude.com/docs/en/settings-reference#sandbox-allowunsandboxedcommands)
+- [`failIfUnavailable`](https://code.claude.com/docs/en/settings-reference#sandbox-failifunavailable)
+  (added in `2.1.83` per the official changelog; local `2.1.311 --help` does
+  not list settings keys)
 
 Also: [permissions: Bash allow patterns](https://code.claude.com/docs/en/permissions#bash),
 [permissions: Read and Edit (native denies)](https://code.claude.com/docs/en/permissions#read-and-edit),
@@ -614,7 +654,9 @@ that is, a soft guardrail relying on the agent following rule text
 - Scope: without `--autonomy`, `workspaces` only anchor root-relative path
   selectors and are not enforced as a boundary, and `network.allowed_domains`
   is report-only and not enforced. With `--autonomy` in `normal`, they feed the
-  sandbox and directory settings (see [Autonomy mode](#autonomy-mode)).
+  sandbox and directory settings (see [Autonomy mode](#autonomy-mode));
+  drive-anchored roots and roots containing a sandbox wildcard go to
+  `additionalDirectories` only.
 - The end-of-task list of dangerous operations allowed automatically (hard
   rule 3) is rule text for the agent; the generator and installer do not
   produce it.
@@ -653,10 +695,27 @@ documented, not fixed:
   `//c` or `//d/` is anchored exactly like `C:/` or `D:/`, but the one-line
   broad-root warning is only produced for `/`, `~/` and drive roots written
   with a drive letter and colon. Drive-letter roots are also reported on one
-  combined line, not one per root.
+  combined line, not one per root. This limit predates `--autonomy` and is
+  unchanged by it.
+- **Repeated disclosures.** Some limits are stated more than once: in a
+  coverage report line, in the fixed advisory lines and in this document.
+  The repetition is deliberate, so each place stands on its own.
 - **Other anchored allow globs.** In `always_allow`, tool-name globs other
   than the explicit MCP forms, such as `*_suffix`, are not translated; they
   are omitted and reported. Native matching of such globs is untested here.
+- **Whole-tool `Bash` detection is exact.** Only the exact tool name `Bash` in
+  a category matcher counts. `Bash(*)` is not a form the matcher emits (it is
+  omitted and reported), and an ask tool-name glob such as `*` or `Ba*` that
+  would also match `Bash` is not detected, so it leaves
+  `autoAllowBashIfSandboxed` unchanged.
+- **Wildcards in control-plane bases.** The `denyWrite` literals and `Edit`
+  denies built from a root or cwd that itself contains `*`, `?` or a paired
+  `[...]` are not
+  escaped; they act as wildcards, which can only broaden the denial.
+- **Installer destination coverage is per layer.** A destination with a `*`,
+  a `?`, a paired `[...]`, a reserved character or a drive path loses the
+  affected layer (reported in
+  the coverage report); the file is then not protected by that layer.
 - **Unverified runtime behavior.** Native Windows path matching, whether
   Claude Code actually loads and enforces a generated fragment, and how many
   prompts a normal session shows with it are unverified. The runtime check

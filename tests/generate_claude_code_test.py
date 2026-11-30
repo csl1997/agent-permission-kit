@@ -997,6 +997,72 @@ class AutonomyCliTest(Base):
         warnings = [l for l in result.err.splitlines() if l.startswith("WARNING:") and "control plane" in l]
         self.assertEqual(1, len(warnings), result.err)
 
+    def test_sandbox_allow_write_omits_only_roots_with_sandbox_wildcards(self):
+        # R1a item 1: *, ?, ** and a paired [...] class are sandbox wildcards on macOS with no documented literal
+        # form; braces are literal there, so such roots stay.
+        roots = ["/fake/a*b", "/fake/q?x", "/fake/x**", "/fake/[br]", "/fake/{c}", "~/project"]
+        data, result = self.snippet("--autonomy", mode="normal", workspaces=roots)
+        self.assertEqual(["/fake/{c}", "~/project"], data["sandbox"]["filesystem"]["allowWrite"])
+        self.assertEqual(roots, data["permissions"]["additionalDirectories"], "directories keep every root")
+        report = section(result.out, "COVERAGE REPORT")
+        for i in range(4):
+            lines = [l for l in report.splitlines()
+                     if l.startswith(f"not translated: workspaces[{i}]:") and "allowWrite" in l]
+            self.assertEqual(1, len(lines), report)
+            self.assertIn("sandbox wildcard", lines[0])
+            self.assertIn("additionalDirectories", lines[0])
+        self.assertNotRegex(report, r"workspaces\[[45]\]:.*allowWrite")
+        for raw in ("a*b", "q?x"):
+            self.assertNotIn(raw, report, "raw root values are never echoed")
+
+    def test_fail_if_unavailable_only_for_full_with_protection(self):
+        full, result = self.snippet("--autonomy", mode="full")
+        self.assertIs(True, full["sandbox"].get("failIfUnavailable"))
+        lines = [l for l in section(result.out, "COVERAGE REPORT").splitlines() if "failIfUnavailable" in l]
+        self.assertEqual(1, len(lines), result.out)
+        self.assertIn("not a guarantee", lines[0])
+        normal, _ = self.snippet("--autonomy", mode="normal")
+        self.assertNotIn("failIfUnavailable", normal["sandbox"])
+        text = config(mode="full") + "[autonomy]\nprotect_control_plane = false\n"
+        run = self.run_tool(GENERATE, "--config", self.cfg(text), "--autonomy")
+        self.assertEqual(0, run.rc, run)
+        self.assertNotIn("failIfUnavailable", section(run.out, "JSON SNIPPET"))
+        base, _ = self.snippet(mode="full")
+        self.assertNotIn("sandbox", base)
+
+    def test_whole_tool_bash_ask_disables_sandbox_auto_allow(self):
+        # R1a item 4: an effective whole-tool Bash ask must not be auto-allowed by the generated sandbox.
+        cats = {"fake_shell": {"tools": ["Bash"]}}
+        unprotected = config(mode="normal", cats=cats) + "[autonomy]\nprotect_control_plane = false\n"
+        cases = {
+            "normal": dict(mode="normal", cats=cats),
+            "normal, allow loses to ask": dict(mode="normal", cats=cats, allow={"tools": ["Bash"]}),
+            "full protected": dict(mode="full", cats=cats),
+            "normal unprotected": unprotected,
+        }
+        for label, kw in cases.items():
+            with self.subTest(label):
+                if isinstance(kw, str):
+                    run = self.run_tool(GENERATE, "--config", self.cfg(kw), "--autonomy")
+                    self.assertEqual(0, run.rc, run)
+                    data, result = json.loads(section(run.out, "JSON SNIPPET")), run
+                else:
+                    data, result = self.snippet("--autonomy", **kw)
+                self.assertIs(False, data["sandbox"].get("autoAllowBashIfSandboxed"))
+                report = section(result.out, "COVERAGE REPORT")
+                lines = [l for l in report.splitlines() if "autoAllowBashIfSandboxed" in l and "Bash ask" in l]
+                self.assertEqual(1, len(lines), report)
+                if label == "full protected":
+                    self.assertEqual("bypassPermissions", data["permissions"]["defaultMode"], "mode unchanged")
+                    self.assertEqual([], data["permissions"]["ask"], "no category ask added in full")
+                else:
+                    self.assertIn("Bash", data["permissions"]["ask"])
+        # Scoped Bash asks keep the existing auto-allow and add no line.
+        data, result = self.snippet("--autonomy", mode="normal")
+        self.assertIn("Bash(git push *)", data["permissions"]["ask"])
+        self.assertIs(True, data["sandbox"]["autoAllowBashIfSandboxed"])
+        self.assertNotIn("Bash ask", section(result.out, "COVERAGE REPORT"))
+
     def test_toml_default_mode_auto_is_rejected_with_human_approval_explanation(self):
         path = self.aux / "agent-permission.toml"
         path.write_text('defaultMode = "auto"\n' + config(), encoding="utf-8")
@@ -1019,10 +1085,65 @@ class AutonomyInstallerTest(Base):
         self.assertEqual(0, result.rc, result)
         after = tree(self.tmp)
         self.assertEqual({f"claude_dir/{SETTINGS_NAME}"}, set(after) - set(before))
-        self.assertEqual(generated.encode("utf-8"), after[f"claude_dir/{SETTINGS_NAME}"],
-                         "the written file equals the generator's JSON SNIPPET section byte for byte")
+        # The installer adds exactly the protection for its own destination (R1a item 2); everything else is the
+        # generator's JSON SNIPPET, so the written file equals that plus the two destination entries, byte for byte.
+        expected = json.loads(generated)
+        dest = str(self.target / SETTINGS_NAME)
+        expected["permissions"]["deny"] = sorted([*expected["permissions"]["deny"], "Edit(/" + dest + ")"])
+        expected["sandbox"]["filesystem"]["denyWrite"] = sorted([*expected["sandbox"]["filesystem"]["denyWrite"], dest])
+        self.assertEqual((json.dumps(expected, indent=2, ensure_ascii=True) + "\n").encode("utf-8"),
+                         after[f"claude_dir/{SETTINGS_NAME}"])
+        self.assertEqual(section(result.out, "JSON SNIPPET").encode("utf-8"), after[f"claude_dir/{SETTINGS_NAME}"])
         self.assertEqual(before, {k: after[k] for k in before}, "settings.json and account state stay identical")
         self.assertEqual('{"fakekeep": true}\n', (self.target / "settings.json").read_text())
+
+    def test_installer_destination_is_protected_and_preview_matches_the_artifact(self):
+        for mode in ("normal", "full"):
+            with self.subTest(mode):
+                self.cfg(mode=mode, workspaces=["~/project"])
+                dest = str(self.target / SETTINGS_NAME)
+                before = tree(self.tmp)
+                preview = self.install("--target-dir", self.target, "--autonomy")
+                self.assertEqual(0, preview.rc, preview)
+                self.assertEqual(before, tree(self.tmp), "preview writes nothing")
+                data = json.loads(section(preview.out, "JSON SNIPPET"))
+                self.assertIn("Edit(/" + dest + ")", data["permissions"]["deny"])
+                self.assertIn(dest, data["sandbox"]["filesystem"]["denyWrite"])
+                self.assertNotIn("not guaranteed to be covered", section(preview.out, "COVERAGE REPORT"))
+                applied = self.install("--target-dir", self.target, "--autonomy", "--apply")
+                self.assertEqual(0, applied.rc, applied)
+                self.assertEqual(section(preview.out, "JSON SNIPPET").encode("utf-8"),
+                                 (self.target / SETTINGS_NAME).read_bytes(), "preview shows the installed artifact")
+        # Protection off: no destination entries; the standalone generator says it cannot know the destination.
+        self.cfg(config(mode="normal") + "[autonomy]\nprotect_control_plane = false\n")
+        off = self.install("--target-dir", self.target, "--autonomy")
+        self.assertEqual(0, off.rc, off)
+        self.assertNotIn(SETTINGS_NAME, section(off.out, "JSON SNIPPET"))
+        self.cfg(mode="normal")
+        alone = self.run_tool(GENERATE, "--config", self.aux / "agent-permission.toml", "--autonomy")
+        self.assertIn("cannot know", section(alone.out, "COVERAGE REPORT"))
+
+    def test_unusual_destination_characters_report_per_layer_gaps_without_broadening(self):
+        self.cfg(mode="normal")
+        cases = {"odd[x]": ("Edit deny", "sandbox denyWrite"), "odd{x}": ("Edit deny",),
+                 "st*r": ("Edit deny", "sandbox denyWrite")}
+        for name, gaps in cases.items():
+            with self.subTest(name):
+                target = self.tmp / name / ".claude"
+                result = self.install("--target-dir", target, "--autonomy")
+                self.assertEqual(0, result.rc, result)
+                data = json.loads(section(result.out, "JSON SNIPPET"))
+                every = data["permissions"]["deny"] + data["sandbox"]["filesystem"]["denyWrite"]
+                emitted = [e for e in every if name in e]
+                report = section(result.out, "COVERAGE REPORT")
+                lines = [l for l in report.splitlines() if "installer destination" in l and "omitted" in l]
+                self.assertEqual(len(gaps), len(lines), report)
+                for layer in gaps:
+                    self.assertTrue(any(layer in l for l in lines), layer)
+                if name == "odd{x}":
+                    self.assertEqual([str(target / SETTINGS_NAME)], emitted, "braces stay literal in the sandbox")
+                else:
+                    self.assertEqual([], emitted, "a wildcard destination is never emitted as a broadened rule")
 
     def test_autonomy_is_opt_in_for_the_installer_and_next_steps_prefer_one_settings_file(self):
         self.cfg(mode="normal", workspaces=["~/project"])

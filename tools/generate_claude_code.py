@@ -132,6 +132,10 @@ PROTECTED_FILES = ("agent-permission.toml", "AGENTS.md", "CLAUDE.md", ".claude/s
 # Anchored literal sandbox denyWrite names per base directory (settings files are handled per platform).
 SANDBOX_LITERALS = ("agent-permission.toml", "AGENTS.md", "CLAUDE.md", SETTINGS_NAME, f".claude/{SETTINGS_NAME}",
                     ".codex/rules")
+# Sandbox path wildcards on macOS (official settings reference); no literal encoding is documented for them.
+# A paired [...] is a character class there as well (see sandbox_glob); braces stay literal.
+SANDBOX_GLOB = frozenset("*?")
+SANDBOX_CLASS = re.compile(r"\[[^\]]*\]")
 AUTONOMY_MODE = {"strict": None, "normal": "acceptEdits", "full": "bypassPermissions"}
 AUTO_REFUSAL = ("defaultMode auto is not generated: auto mode needs a classifier-backed decision, and this kit "
                 "keeps a human in the approval loop; choose normal or full through the mode field instead")
@@ -156,7 +160,8 @@ AUTONOMY_MODE_TEXT = {
 }
 AUTONOMY_WORKSPACES = {
     "normal": "under --autonomy normal they are also written to permissions.additionalDirectories and "
-              "sandbox.filesystem.allowWrite (drive-anchored roots only to the former), which grants access "
+              "sandbox.filesystem.allowWrite (drive-anchored roots and roots containing a sandbox wildcard only to "
+              "the former), which grants access "
               "beneath them. ",
     "full": "under --autonomy full they are not written to additionalDirectories or sandbox paths. ",
 }
@@ -363,17 +368,29 @@ def join_path(base, name):
     return base.rstrip("/\\") + "/" + name
 
 
+def sandbox_glob(path):
+    """True if a sandbox path would act as a macOS wildcard: *, ?, or a paired [...] class. No literal form is
+    documented for these, so such a path is omitted rather than escaped; braces are literal and do not count."""
+    return bool(SANDBOX_GLOB & set(path)) or SANDBOX_CLASS.search(path) is not None
+
+
 def autonomy_roots(cfg, gaps):
     """(directories, sandbox paths) from the safely parsed roots. Directory lists are not Edit rule anchors, so
     every valid root is kept, including / and ~/ (broad roots are warned about by the baseline root reporter);
     drive-anchored roots stay out of the sandbox because Windows sandbox path syntax is not verified."""
-    roots, writable = [], []
+    roots, writable, globbed = [], [], set()
     for i, root, kind in cfg.root_info:
         drive = bool(DRIVE.match(root) or LITERAL_DRIVE.match(root))
         roots.append(root if drive or root in ("/", "~/") else os.path.normpath(root))
         if drive:
             gaps.append(f"workspaces[{i}]: Windows sandbox path syntax is not verified; kept in additionalDirectories "
                         "only, not in sandbox filesystem.allowWrite")
+        elif sandbox_glob(roots[-1]):
+            # A sandbox wildcard would widen the writable path; it is omitted there, never escaped or widened.
+            if roots[-1] not in globbed:
+                globbed.add(roots[-1])
+                gaps.append(f"workspaces[{i}]: contains a sandbox wildcard (*, ?, ** or [...]) with no documented "
+                            "literal form; omitted from sandbox filesystem.allowWrite only, kept in additionalDirectories")
         else:
             writable.append(roots[-1])
     return list(dict.fromkeys(roots)), list(dict.fromkeys(writable))
@@ -452,6 +469,10 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
                     if key == "command_prefixes" and entries:
                         prompts.setdefault(value, f"{where(cid)}.matchers.command_prefixes[{i}]")
 
+    # A recorded whole-tool Bash ask (exact "Bash"; the matcher never emits Bash(*)) that no deny overrides.
+    # Scoped Bash(<prefix> *) asks are not whole-tool asks and keep the sandbox auto-allow.
+    bash_ask = (any("Bash" in m.get("tools", ()) for m in cfg.cats.values())
+                and max(wanted.get("Bash", {}).values(), key=RANK.get, default="ask") != "deny")
     if autonomy:
         auto_report.append(f"autonomy: enabled for mode {cfg.mode}; runtime behavior of the generated keys is "
                            "pending verification")
@@ -462,7 +483,11 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
             roots, writable = autonomy_roots(cfg, gaps)
             if roots:
                 extra["additionalDirectories"] = roots
-            sandbox = {"enabled": True, "autoAllowBashIfSandboxed": True}
+            sandbox = {"enabled": True, "autoAllowBashIfSandboxed": not bash_ask}
+            if bash_ask:
+                auto_report.append("autonomy: a recorded whole-tool Bash ask is effective, so "
+                                   "sandbox.autoAllowBashIfSandboxed is false: sandboxed commands are not auto-allowed "
+                                   "and Bash keeps the ask entry; scoped Bash asks are unchanged; runtime pending")
             if writable:
                 sandbox["filesystem"] = {"allowWrite": writable}
             if cfg.domains:
@@ -487,12 +512,22 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
                 if reason:
                     gaps.append(f"control-plane protection for the input config path: {reason}; omitted")
                 denied.update(f"Edit({p})" for p in patterns)
+            destination = getattr(context, "destination", None)
+            if destination:
+                # The exact installed file; a * would turn the anchored entry into a wildcard, so it is never emitted.
+                patterns, reason = ([], "wildcard character") if "*" in destination else path_patterns(destination, [])
+                if reason:
+                    gaps.append(f"control-plane protection for the installer destination: Edit deny omitted ({reason}); "
+                                "not covered by Edit rules")
+                denied.update(f"Edit({p})" for p in patterns)
             for entry in denied:
                 wanted.setdefault(entry, {})["control plane"] = "deny"
             auto_report.append(f"autonomy: control-plane protection adds {len(denied)} Edit deny entries (config, "
                                "AGENTS.md, CLAUDE.md, .claude/settings*.json, .codex/rules/*, and the generated "
-                               f"file at ./{SETTINGS_NAME} and .claude/{SETTINGS_NAME}; an installer --target-dir "
-                               "elsewhere is not guaranteed to be covered)")
+                               f"file at ./{SETTINGS_NAME} and .claude/{SETTINGS_NAME}"
+                               + ("; plus the exact installer destination where representable)" if destination else
+                                  "; the standalone generator cannot know an installer --target-dir destination, so "
+                                  "one elsewhere is covered only when the installer generates the file)"))
             auto_report.append("autonomy: write protection is partial: Edit deny entries cover the built-in file "
                                "tools and recognizable Bash file commands only; the sandbox denyWrite does not apply "
                                "when the sandbox is unavailable or a command is excluded from it, and MCP tools and "
@@ -501,6 +536,13 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
                 literals = {join_path(b, n) for b in bases for n in SANDBOX_LITERALS}
                 if context.config:
                     literals.add(context.config)
+                if destination:
+                    if sandbox_glob(destination) or DRIVE.match(destination) or LITERAL_DRIVE.match(destination):
+                        gaps.append("control-plane protection for the installer destination: sandbox denyWrite omitted "
+                                    "(sandbox wildcard with no documented literal form, or unverified Windows path); "
+                                    "not covered by the sandbox")
+                    else:
+                        literals.add(destination)
                 if sys.platform == "darwin":
                     literals.update(join_path(b, ".claude/settings*.json") for b in bases)
                 else:
@@ -521,7 +563,18 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
             auto_report.append("autonomy: control-plane protection is off")
         if cfg.mode == "full":
             if protect:
-                sandbox = {"enabled": True, **sandbox}
+                sandbox = {"enabled": True, "failIfUnavailable": True, **sandbox}
+                auto_report.append("autonomy: sandbox.failIfUnavailable is true (full with protection; Claude Code "
+                                   "2.1.83 or newer): when honored, Claude Code refuses to run instead of continuing "
+                                   "unsandboxed, a native fail-closed but not a guarantee; documented exceptions such "
+                                   "as hosted environments and managed settings can override it; runtime pending")
+                if bash_ask:
+                    sandbox["autoAllowBashIfSandboxed"] = False
+                    auto_report.append("autonomy: a recorded whole-tool Bash ask exists; full still emits no ask entry "
+                                       "and keeps defaultMode bypassPermissions, so it does not prompt there; "
+                                       "sandbox.autoAllowBashIfSandboxed is set to false explicitly (it defaults to "
+                                       "true before Claude Code 2.1.324) so the sandbox adds no auto-allow; runtime "
+                                       "pending")
             wanted = {e: by for e, by in wanted.items() if "deny" in by.values()}
             wanted = {e: {s: d for s, d in by.items() if d == "deny"} for e, by in wanted.items()}
 
@@ -642,7 +695,8 @@ def autonomy_table(data):
     return table.get("protect_control_plane", True) if isinstance(table, dict) else True
 
 
-def build(path, now=None, autonomy=False):
+def build(path, now=None, autonomy=False, destination=None):
+    """destination: the exact file the installer writes; the standalone generator cannot know it."""
     now = now or dt.datetime.now(dt.timezone.utc)
     data = read_source(path)
     try:
@@ -651,7 +705,7 @@ def build(path, now=None, autonomy=False):
         raise Failure([str(exc)]) from None
     protect = autonomy_table(data)
     context = SimpleNamespace(config=os.path.abspath(path).replace("\\", "/"), cwd=os.getcwd().replace("\\", "/"),
-                              protect=protect)
+                              protect=protect, destination=destination.replace("\\", "/") if destination else None)
     return translate(GC.parse(data, os.path.dirname(os.path.abspath(path))), now, presets, autonomy=autonomy,
                      context=context)
 
