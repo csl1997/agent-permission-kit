@@ -999,19 +999,22 @@ class AutonomyCliTest(Base):
 
     def test_sandbox_allow_write_omits_only_roots_with_sandbox_wildcards(self):
         # R1a item 1: *, ?, ** and a paired [...] class are sandbox wildcards on macOS with no documented literal
-        # form; braces are literal there, so such roots stay.
-        roots = ["/fake/a*b", "/fake/q?x", "/fake/x**", "/fake/[br]", "/fake/{c}", "~/project"]
+        # form; braces are literal there, so such roots stay. The documented exception, a whole component with a
+        # descending range such as [user-id], is literal and stays; an ascending [a-z] is still omitted.
+        roots = ["/fake/a*b", "/fake/q?x", "/fake/x**", "/fake/[br]", "/fake/[a-z]", "/fake/{c}", "~/project",
+                 "/fake/[user-id]"]
         data, result = self.snippet("--autonomy", mode="normal", workspaces=roots)
-        self.assertEqual(["/fake/{c}", "~/project"], data["sandbox"]["filesystem"]["allowWrite"])
+        self.assertEqual(["/fake/{c}", "~/project", "/fake/[user-id]"],
+                         data["sandbox"]["filesystem"]["allowWrite"])
         self.assertEqual(roots, data["permissions"]["additionalDirectories"], "directories keep every root")
         report = section(result.out, "COVERAGE REPORT")
-        for i in range(4):
+        for i in range(5):
             lines = [l for l in report.splitlines()
                      if l.startswith(f"not translated: workspaces[{i}]:") and "allowWrite" in l]
             self.assertEqual(1, len(lines), report)
             self.assertIn("sandbox wildcard", lines[0])
             self.assertIn("additionalDirectories", lines[0])
-        self.assertNotRegex(report, r"workspaces\[[45]\]:.*allowWrite")
+        self.assertNotRegex(report, r"workspaces\[[567]\]:.*allowWrite")
         for raw in ("a*b", "q?x"):
             self.assertNotIn(raw, report, "raw root values are never echoed")
 

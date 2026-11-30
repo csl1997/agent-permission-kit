@@ -541,7 +541,18 @@ output is BASE and unchanged, except for presets.
   containing one is omitted from `sandbox.filesystem.allowWrite` only
   (reported once per root); it stays in `additionalDirectories`, and other
   roots are unaffected. Braces are literal in sandbox paths, so a root with
-  `{...}` is kept there, subject to the general path checks.
+  `{...}` is kept there, subject to the general path checks. One bracket
+  shape is documented as literal in every sandbox list: a whole path
+  component such as `[user-id]` or `[post-id]`, where the letter left of the
+  hyphen sorts after the letter right of it. The generator keeps only that
+  clearly documented shape: an otherwise ASCII lowercase whole component with
+  one bracket pair, one hyphen, letters on both sides and a descending range
+  (for example `/fake/[user-id]`). Every other bracket form stays omitted
+  because its meaning is ambiguous: an ascending range such as `[a-z]` or
+  `[a-id]`, a class without a hyphen such as `[slug]`, digits, uppercase,
+  several hyphens or bracket pairs, brackets inside a longer component such
+  as `x[user-id]`, and any path that also has another bracket. `*` and `?`
+  are always omitted.
 - **Control plane.** `Edit(path)` deny entries (never `Write(path)`) plus
   sandbox `denyWrite`, under declared roots, the generation cwd and the
   actual TOML. macOS uses wildcards; Linux/WSL2 has a glob limit and uses
@@ -553,7 +564,8 @@ output is BASE and unchanged, except for presets.
   the generator, so the installed fragment (and its preview) also carries an
   anchored `Edit` deny and a `denyWrite` literal for that file. If the path
   cannot be written safely for a layer (a `*` or a reserved character for
-  `Edit`; `*`, `?`, a paired `[...]` or a drive path for the sandbox), that
+  `Edit`; `*`, `?`, a paired `[...]` other than the documented literal
+  component shown under Wildcard roots, or a drive path for the sandbox), that
   layer is omitted and
   reported, never broadened. The standalone generator cannot know the
   destination, so its output covers only `./` and `.claude/` under the
@@ -713,9 +725,25 @@ documented, not fixed:
   `[...]` are not
   escaped; they act as wildcards, which can only broaden the denial.
 - **Installer destination coverage is per layer.** A destination with a `*`,
-  a `?`, a paired `[...]`, a reserved character or a drive path loses the
+  a `?`, a paired `[...]` (other than the documented literal component such
+  as `[user-id]`), a reserved character or a drive path loses the
   affected layer (reported in
   the coverage report); the file is then not protected by that layer.
+- **Bracket components in sandbox paths.** Only the documented literal shape
+  (a whole lowercase component like `[user-id]` with a descending range) is
+  kept in sandbox lists. Other bracket forms that Claude Code may also treat
+  literally, such as `[a-z]` or `[slug]`, are still omitted because the
+  documentation leaves them ambiguous; the report line for them still names
+  `[...]` generally.
+- **`strict` keeps the native default.** With `--autonomy` and `mode =
+  "strict"`, no `defaultMode` is written, so Claude Code's own default mode,
+  or a `defaultMode` from other loaded settings, applies; strict's two
+  confirmations are not enforced natively.
+- **"Manual merge" wording.** The coverage report says the autonomy sandbox
+  keys are generated for manual merge, while the installer writes one
+  standalone file and the recommended path is to load it with one
+  `--settings`. Both describe the same keys; merging by hand is optional and
+  the report wording is not adjusted for the installer.
 - **Unverified runtime behavior.** Native Windows path matching, whether
   Claude Code actually loads and enforces a generated fragment, and how many
   prompts a normal session shows with it are unverified. The runtime check

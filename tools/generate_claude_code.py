@@ -133,9 +133,11 @@ PROTECTED_FILES = ("agent-permission.toml", "AGENTS.md", "CLAUDE.md", ".claude/s
 SANDBOX_LITERALS = ("agent-permission.toml", "AGENTS.md", "CLAUDE.md", SETTINGS_NAME, f".claude/{SETTINGS_NAME}",
                     ".codex/rules")
 # Sandbox path wildcards on macOS (official settings reference); no literal encoding is documented for them.
-# A paired [...] is a character class there as well (see sandbox_glob); braces stay literal.
+# A paired [...] is a character class there as well (see sandbox_glob); braces stay literal. The one documented
+# exception: a whole component such as [user-id], whose hyphen range is descending, is literal in sandbox lists.
 SANDBOX_GLOB = frozenset("*?")
 SANDBOX_CLASS = re.compile(r"\[[^\]]*\]")
+SANDBOX_LITERAL_CLASS = re.compile(r"\[([a-z]+)-([a-z]+)\]", re.ASCII)
 AUTONOMY_MODE = {"strict": None, "normal": "acceptEdits", "full": "bypassPermissions"}
 AUTO_REFUSAL = ("defaultMode auto is not generated: auto mode needs a classifier-backed decision, and this kit "
                 "keeps a human in the approval loop; choose normal or full through the mode field instead")
@@ -370,8 +372,15 @@ def join_path(base, name):
 
 def sandbox_glob(path):
     """True if a sandbox path would act as a macOS wildcard: *, ?, or a paired [...] class. No literal form is
-    documented for these, so such a path is omitted rather than escaped; braces are literal and do not count."""
-    return bool(SANDBOX_GLOB & set(path)) or SANDBOX_CLASS.search(path) is not None
+    documented for these, so such a path is omitted rather than escaped; braces are literal and do not count.
+    The documented exception is a whole lowercase component like [user-id] whose range is descending (the letter
+    left of the hyphen sorts after the one right of it): it is literal. It is exempt only when no other bracket
+    remains in the path."""
+    parts = path.split("/")
+    kept = [p for p in parts if not ((m := SANDBOX_LITERAL_CLASS.fullmatch(p)) and m[1][-1] > m[2][0])]
+    if len(kept) < len(parts) and set("[]") & set("".join(kept)):
+        return True
+    return bool(SANDBOX_GLOB & set(path)) or SANDBOX_CLASS.search("/".join(kept)) is not None
 
 
 def autonomy_roots(cfg, gaps):
