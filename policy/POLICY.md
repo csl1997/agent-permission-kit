@@ -352,3 +352,8 @@ entries are written as `[[learned_rules]]` tables after all root keys):
 - No mode guarantees zero confirmations: native and OS policies may still
   block an operation or require an ask.
 - Path, host and effect resolution is best effort; when unsure, ask.
+- Autonomy mode (Claude Code adapter, opt-in) is a translation, not policy:
+  strict stays native, `auto` is refused because a classifier is not a
+  human, and effect-level gates it cannot express (for example
+  `external_message` and `payment` without matchers, exact human
+  confirmation) remain rule text. See `docs/adapters_claude_code.md`.

@@ -2,7 +2,7 @@
 """Preview or install the generated Claude Code settings fragment.
 
 Usage: python3 -B tools/install_claude_code.py [--config agent-permission.toml]
-           [--scope project|user] [--target-dir DIR] [--apply]
+           [--scope project|user] [--target-dir DIR] [--autonomy] [--apply]
 (--config defaults to ./agent-permission.toml.)
 
 Default is a preview: target, state (new file, unchanged or differs, by byte
@@ -35,11 +35,11 @@ Failure = G.Failure
 SETTINGS_NAME = G.SETTINGS_NAME
 NEXT_STEPS = (
     "Next steps (manual, by you): only you run --apply; an agent must not install or change its own "
-    "permissions. Review the fragment (new files are owner-only), then either merge its three arrays "
-    "by hand into the matching permissions.allow, permissions.ask and permissions.deny arrays of your own "
-    "settings.json (this tool never reads or writes it; keep your other keys, avoid duplicates and remove "
-    "stale entries from earlier fragments), or load the fragment explicitly with the Claude Code "
-    "--settings option. The fragment is not loaded automatically from this file name."
+    "permissions. Review the fragment (new files are owner-only), then prefer loading the whole JSON file "
+    "explicitly with one Claude Code --settings option (the fragment is not loaded automatically from this "
+    "file name). Or merge it by hand: its permissions.allow, permissions.ask and permissions.deny arrays "
+    "(and any sandbox or other keys) into your own settings.json (this tool never reads or writes it; keep "
+    "your other keys, avoid duplicates and remove stale entries from earlier fragments)."
 )
 
 
@@ -103,10 +103,11 @@ def main(argv=None):
     parser.add_argument("--config", default=G.GC.DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
     parser.add_argument("--scope", choices=("project", "user"), default="project")
     parser.add_argument("--target-dir", help="exact target directory (overrides --scope)")
+    parser.add_argument("--autonomy", action="store_true", help="generate the opt-in autonomy settings for the TOML mode")
     parser.add_argument("--apply", action="store_true", help="write the fragment (default: preview)")
     args = parser.parse_args(argv)
     try:
-        result = G.build(args.config)
+        result = G.build(args.config, autonomy=args.autonomy)
         text = execute(result, resolve_dir(args), args.apply)
     except Failure as exc:
         for error in exc.errors:

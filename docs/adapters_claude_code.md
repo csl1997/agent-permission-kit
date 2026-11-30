@@ -56,6 +56,9 @@ Requirements: Python 3.11 or later, standard library only.
 | Parenthesized MCP rules are skipped in settings | pending (documented upstream) | |
 | Loaded permission rules feed an enabled sandbox as described in [Sandbox](#sandbox-dontask-and-expiry) | pending (documented upstream) | |
 | Universal expiry (TTL) of the interactive human approval prompt | not verified | |
+| R4: scoped `git push` and `rm` still ask under sandbox auto-allow | pending | |
+| R4: `bypassPermissions` applied via `--settings` | pending | |
+| R4: `deny` enforcement under `bypassPermissions` | pending | |
 
 Official references (check these first; they, not this document, define Claude
 Code behavior):
@@ -439,7 +442,8 @@ workspace roots get their own single line (see [Path anchors](#path-anchors)).
   - When the final `allow` array holds `WebFetch(domain:...)` or `Edit(...)`
     entries, the coverage report adds one `WARNING: sandbox scope:` line that
     names the applicable entry types.
-  - The adapter generates no sandbox keys. Enabling and configuring the
+  - Without `--autonomy` the adapter generates no sandbox keys (see
+    [Autonomy mode](#autonomy-mode) for the opt-in). Enabling and configuring the
     sandbox is optional and manual: follow the
     [sandboxing](https://code.claude.com/docs/en/sandboxing) and
     [settings](https://code.claude.com/docs/en/settings) pages.
@@ -461,6 +465,79 @@ workspace roots get their own single line (see [Path anchors](#path-anchors)).
 date-time), expired (now >= `expires`), or valid but report-only. If you want a
 command allowed without a prompt, you can write it yourself as an
 `always_allow` prefix; the report then shows the `allow` warning above.
+
+## Autonomy mode
+
+Opt-in, off by default. The boolean `--autonomy` flag turns it on, and the
+TOML `mode` (`normal` or `full`) selects the profile. Without the flag the
+output is BASE and unchanged, except for presets.
+
+- **Output.** One independent settings JSON, separate from the permissions
+  fragment. The generator prints it and writes nothing. Only `--apply` writes
+  it; strict native mode is unchanged by this feature.
+- **Presets.** `presets` in the TOML adds allow entries from the lists in
+  `tools/permission_presets.py`: `readonly_git` (`git status`, `git diff`,
+  `git log`, `git show`, `ls`, `cat`, `rg`) and `common_build` (`pytest`,
+  `python3 -m unittest`, `npm test`, `make test`). Builds and tests may run
+  project code. An identical `always_deny` still wins.
+- **`normal`.** `permissions.defaultMode` `acceptEdits`; `sandbox.enabled`
+  and `sandbox.autoAllowBashIfSandboxed` true; `workspaces` as
+  `permissions.additionalDirectories` and `sandbox.filesystem.allowWrite`;
+  `network.allowed_domains` as `sandbox.network.allowedDomains`.
+- **`full`.** `bypassPermissions` with no `allow` array, or mode `ask`.
+  `always_deny` and protections are preserved. The sandbox stays enabled with
+  protection. No fallback is generated, but platform or other settings may
+  exempt tools.
+- **Control plane.** `Edit(path)` deny entries (never `Write(path)`) plus
+  sandbox `denyWrite`, under declared roots, the generation cwd and the
+  actual TOML. macOS uses wildcards; Linux/WSL2 uses only the literals
+  `.claude/settings.json` and `.claude/settings.local.json` and the
+  `.codex/rules` directory. There is no complete shell protection:
+  unsupported platform, excluded commands, MCP and hooks, and an arbitrary
+  installation target all fall outside it.
+- **Opt out.** `[autonomy] protect_control_plane = false`; the report warns
+  once.
+- **`auto` refused.** The `auto` permission mode is explicitly refused: its
+  classifier is not a human.
+- **Scopes combine.** Sandbox scopes combine with `WebFetch` and `Edit` allow
+  rules (see [Sandbox](#sandbox-dontask-and-expiry)).
+- **Unsupported gates, all reported.** Effect-level gates the output cannot
+  express: `external_message` and `payment` without matchers, exact human
+  confirmation, two-step strict confirmation, approval context and timeouts.
+
+### Official keys
+
+Confirmed against the official pages (checked with `curl` on the `.md`
+forms):
+
+- [`defaultMode`](https://code.claude.com/docs/en/settings#permissions-defaultmode)
+- [`additionalDirectories`](https://code.claude.com/docs/en/settings#permissions-additionaldirectories)
+- [`sandbox.enabled`](https://code.claude.com/docs/en/settings#sandbox-enabled)
+- [`autoAllowBashIfSandboxed`](https://code.claude.com/docs/en/settings#sandbox-autoallowbashifsandboxed)
+- [`filesystem.allowWrite`](https://code.claude.com/docs/en/settings#sandbox-filesystem-allowwrite)
+- [`filesystem.denyWrite`](https://code.claude.com/docs/en/settings#sandbox-filesystem-denywrite)
+- [`network.allowedDomains`](https://code.claude.com/docs/en/settings#sandbox-network-alloweddomains)
+- [`allowUnsandboxedCommands`](https://code.claude.com/docs/en/settings#sandbox-allowunsandboxedcommands)
+
+Also: [permissions: Read and Edit](https://code.claude.com/docs/en/permissions#read-and-edit),
+[sandboxing: modes and permission rules](https://code.claude.com/docs/en/sandboxing#permission-rules),
+[settings precedence](https://code.claude.com/docs/en/settings) and
+[permission modes](https://code.claude.com/docs/en/permission-modes).
+
+Local `claude` `2.1.311 --help` lists `--permission-mode` choices
+`acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk` and `plan`,
+and `--settings <file-or-json>` with the text "Path to a settings JSON file or
+a JSON string to load additional settings from". The documented schema values
+also include `default` and the alias `manual`. There is no native runtime
+validation of the generated JSON.
+
+### Pending (R4)
+
+Three required items remain unverified; see the status table:
+
+1. Scoped `git push` and `rm` still ask under sandbox auto-allow.
+2. `bypassPermissions` applied via `--settings`.
+3. `deny` enforcement under `bypassPermissions`.
 
 ## Non-enforcement gaps
 

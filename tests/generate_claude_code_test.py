@@ -875,14 +875,180 @@ class InstallerTest(Base):
         self.assertEqual(before, tree(self.tmp))
 
 
+class PresetsTest(Base):
+    """Top-level presets: validation and Bash allow translation (autonomy R1, stage 1)."""
+
+    def with_presets(self, value, **kw):
+        path = self.aux / "agent-permission.toml"
+        path.write_text(f"presets = {value}\n" + config(**kw), encoding="utf-8")
+        return self.run_tool(GENERATE, "--config", path)
+
+    def test_unknown_and_wrong_type_presets_fail_cleanly(self):
+        for label, value in {"unknown": '["secret_marker_preset"]', "not array": '"readonly_git"', "int": "3",
+                             "entry type": "[1]", "mixed": '["readonly_git", 2]'}.items():
+            with self.subTest(label):
+                self.assert_clean_failure(self.with_presets(value), secret="secret_marker_preset")
+
+    def test_readonly_git_and_common_build_become_bash_allow_entries(self):
+        result = self.with_presets('["readonly_git", "common_build"]')
+        self.assertEqual(0, result.rc, result)
+        allow = permissions(result.out)["allow"]
+        wanted = ["git status", "git diff", "git log", "git show", "ls", "cat", "rg",
+                  "pytest", "python3 -m unittest", "npm test", "make test"]
+        for command in wanted:
+            self.assertIn(f"Bash({command} *)", allow, command)
+        self.assertEqual(len(allow), len(set(allow)))
+
+    def test_presets_never_remove_ask_and_never_duplicate(self):
+        owner = {"command_prefixes": [["git", "status"]]}
+        deny = {"command_prefixes": [["git", "diff"]]}
+        plain = permissions(self.gen(allow=owner, deny=deny).out)
+        result = self.with_presets('["readonly_git", "readonly_git"]', allow=owner, deny=deny)
+        self.assertEqual(0, result.rc, result)
+        perms = permissions(result.out)
+        self.assertEqual(plain["ask"], perms["ask"], "presets must not remove any ask entry")
+        self.assertIn("Bash(git push *)", perms["ask"])
+        self.assertEqual(1, perms["allow"].count("Bash(git status *)"), "owner and preset entry dedup")
+        self.assertIn("Bash(git log *)", perms["allow"], "an entry solely from presets is emitted")
+        self.assertNotIn("Bash(git log *)", plain["allow"])
+        self.assertIn("Bash(git diff *)", perms["deny"], "an exact owner deny wins over a preset")
+        self.assertNotIn("Bash(git diff *)", perms["allow"] + perms["ask"])
+        for key in LISTS:
+            self.assertEqual(len(perms[key]), len(set(perms[key])), key)
+
+    def test_preset_helpers_are_pure_immutable_and_raise_value_error(self):
+        import permission_presets as P
+
+        self.assertEqual(("readonly_git", "common_build"), P.validate_presets(["readonly_git", "common_build", "readonly_git"]))
+        self.assertEqual((), P.validate_presets(None))
+        self.assertEqual(P.preset_argvs(["readonly_git"]), P.preset_argvs(["readonly_git", "readonly_git"]))
+        with self.assertRaises(TypeError):
+            P.PRESETS["extra"] = ()
+        self.assertTrue(all(isinstance(argvs, tuple) and all(isinstance(a, tuple) for a in argvs)
+                            for argvs in P.PRESETS.values()))
+        for bad in ("readonly_git", 3, [1], ["secret_marker_preset"], ["readonly_git", 2]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError) as caught:
+                P.validate_presets(bad)
+            self.assertNotIn("secret_marker", str(caught.exception))
+
+
+class AutonomyCliTest(Base):
+    """CLI --autonomy opt-in (autonomy R1, RED); every run is a fake-config subprocess.
+
+    --autonomy is a boolean flag: the TOML mode alone selects strict, normal or full.
+    """
+
+    # The control-plane paths, relative to each workspace root; only Edit entries, never Write(path).
+    CONTROL_PLANE = ("agent-permission.toml", "AGENTS.md", "CLAUDE.md", ".claude/settings*.json", ".codex/rules/*")
+
+    def snippet(self, *flags, **kw):
+        result = self.run_tool(GENERATE, "--config", self.cfg(**kw), *flags)
+        self.assertEqual(0, result.rc, result)
+        return json.loads(section(result.out, "JSON SNIPPET")), result
+
+    @classmethod
+    def control_denies(cls, data):
+        return [e for e in data["permissions"]["deny"]
+                if e.startswith("Edit(") and any(e.endswith(f"/{p})") for p in cls.CONTROL_PLANE)]
+
+    def test_default_output_has_no_sandbox_or_mode(self):
+        base, _ = self.snippet(mode="strict")
+        self.assertEqual({"permissions"}, set(base))
+        self.assertNotIn("defaultMode", base["permissions"])
+        explicit, _ = self.snippet("--autonomy", mode="strict")
+        self.assertEqual(base, explicit, "strict autonomy is the unchanged base output")
+
+    def test_normal_autonomy_enables_sandbox_and_accept_edits(self):
+        data, result = self.snippet("--autonomy", mode="normal", workspaces=["~/project", "/fake/root"],
+                                    domains=["api.example.com"], deny={"command_prefixes": [["fakecli", "wipe"]]})
+        self.assertEqual("acceptEdits", data["permissions"]["defaultMode"])
+        sandbox = data["sandbox"]
+        self.assertIs(True, sandbox["enabled"])
+        self.assertIs(True, sandbox["autoAllowBashIfSandboxed"])
+        for root in ("~/project", "/fake/root"):
+            self.assertIn(root, data["permissions"]["additionalDirectories"], root)
+            self.assertIn(root, sandbox["filesystem"]["allowWrite"], root)
+        self.assertEqual(["api.example.com"], sandbox["network"]["allowedDomains"])
+        deny = data["permissions"]["deny"]
+        for anchor in ("~/project", "//fake/root"):
+            for path in self.CONTROL_PLANE:
+                self.assertIn(f"Edit({anchor}/{path})", deny, f"{anchor}/{path}")
+        every = [e for key in LISTS for e in data["permissions"][key]]
+        self.assertEqual([], [e for e in every if e.startswith("Write(")], "Write(path) is never generated")
+        self.assertIn("Bash(fakecli wipe *)", deny)
+
+    def test_full_autonomy_bypasses_with_owner_deny_and_no_category_ask(self):
+        data, _ = self.snippet("--autonomy", mode="full", deny={"command_prefixes": [["fakecli", "wipe"]]})
+        self.assertEqual("bypassPermissions", data["permissions"]["defaultMode"])
+        self.assertIn("Bash(fakecli wipe *)", data["permissions"]["deny"])
+        self.assertEqual([], data["permissions"]["ask"])
+        self.assertTrue(self.control_denies(data))
+        self.assertTrue([p for p in data["sandbox"]["filesystem"]["denyWrite"] if ".claude" in p],
+                        "sandbox write protection for the control plane")
+
+    def test_explicit_protect_control_plane_false_emits_no_denials_and_one_warning(self):
+        text = config(mode="normal") + "[autonomy]\nprotect_control_plane = false\n"
+        result = self.run_tool(GENERATE, "--config", self.cfg(text), "--autonomy")
+        self.assertEqual(0, result.rc, result)
+        data = json.loads(section(result.out, "JSON SNIPPET"))
+        self.assertEqual([], self.control_denies(data))
+        self.assertEqual([], [p for p in data.get("sandbox", {}).get("filesystem", {}).get("denyWrite", [])
+                              if ".claude" in p])
+        warnings = [l for l in result.err.splitlines() if l.startswith("WARNING:") and "control plane" in l]
+        self.assertEqual(1, len(warnings), result.err)
+
+    def test_toml_default_mode_auto_is_rejected_with_human_approval_explanation(self):
+        path = self.aux / "agent-permission.toml"
+        path.write_text('defaultMode = "auto"\n' + config(), encoding="utf-8")
+        for flags in ((), ("--autonomy",)):
+            result = self.run_tool(GENERATE, "--config", path, *flags)
+            self.assert_clean_failure(result)
+            self.assertIn("auto", result.err)
+            self.assertRegex(result.err.lower(), r"human|approval")
+
+
+class AutonomyInstallerTest(Base):
+    def test_installer_writes_same_json_as_generator_and_leaves_settings_alone(self):
+        path = self.cfg(mode="normal", workspaces=["~/project"], domains=["api.example.com"])
+        run = self.run_tool(GENERATE, "--config", path, "--autonomy")
+        self.assertEqual(0, run.rc, run)
+        generated = section(run.out, "JSON SNIPPET")
+        self.assertIn("sandbox", generated)
+        before = tree(self.tmp)
+        result = self.install("--target-dir", self.target, "--autonomy", "--apply")
+        self.assertEqual(0, result.rc, result)
+        after = tree(self.tmp)
+        self.assertEqual({f"claude_dir/{SETTINGS_NAME}"}, set(after) - set(before))
+        self.assertEqual(generated.encode("utf-8"), after[f"claude_dir/{SETTINGS_NAME}"],
+                         "the written file equals the generator's JSON SNIPPET section byte for byte")
+        self.assertEqual(before, {k: after[k] for k in before}, "settings.json and account state stay identical")
+        self.assertEqual('{"fakekeep": true}\n', (self.target / "settings.json").read_text())
+
+    def test_autonomy_is_opt_in_for_the_installer_and_next_steps_prefer_one_settings_file(self):
+        self.cfg(mode="normal", workspaces=["~/project"])
+        plain = self.install("--target-dir", self.target)
+        autonomous = self.install("--target-dir", self.target, "--autonomy")
+        self.assertEqual(0, plain.rc, plain)
+        self.assertEqual(0, autonomous.rc, autonomous)
+        self.assertNotIn("sandbox", section(plain.out, "JSON SNIPPET"))
+        self.assertIn("sandbox", section(autonomous.out, "JSON SNIPPET"))
+        for text in (plain.out, autonomous.out):
+            self.assertIn("--settings", text)
+            for phrase in ("only you run --apply", "settings.json", "permissions.allow", "permissions.ask",
+                           "permissions.deny"):
+                self.assertIn(phrase, text)
+
+
 class SourcePolicyTest(unittest.TestCase):
     """Static checks: standard library only, no network, no model or Claude CLI."""
 
     NETWORK = {"socket", "ssl", "http", "urllib", "ftplib", "smtplib", "telnetlib", "xmlrpc", "asyncio", "requests", "anthropic"}
-    LOCAL = {"generate_codex", "install_codex", "generate_claude_code", "install_claude_code"}
+    LOCAL = {"generate_codex", "install_codex", "generate_claude_code", "install_claude_code",
+             "permission_presets"}
+    PRESETS = ROOT / "tools" / "permission_presets.py"
 
     def test_tools_use_only_stdlib_shared_helpers_and_no_network(self):
-        for path in (GENERATE, INSTALL):
+        for path in (GENERATE, INSTALL, self.PRESETS):
             tree_ = ast.parse(path.read_text(encoding="utf-8"))
             self.assertIsNotNone(ast.get_docstring(tree_), f"{path.name} needs a public English docstring")
             names = set()

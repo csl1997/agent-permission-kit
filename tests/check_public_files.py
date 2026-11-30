@@ -41,6 +41,7 @@ FILES = (
     "tools/install_codex.py",
     "tools/generate_claude_code.py",
     "tools/install_claude_code.py",
+    "tools/permission_presets.py",
     "tests/check_public_files.py",
     "tests/check_public_files_test.py",
     "tests/generate_codex_test.py",

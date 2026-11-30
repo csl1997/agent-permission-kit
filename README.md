@@ -220,8 +220,35 @@ python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml --a
 - Claude Code evaluates `deny` > `ask` > `allow` (upstream, not verified
   here); overlapping entries are never merged or widened, and an `allow`
   entry covers the whole native tool call.
-- No sandbox keys are generated; optional sandbox setup is manual, via the
-  linked official docs. The sandbox, if enabled, applies to shell commands such
+- **Optional autonomy mode.** The boolean `--autonomy` flag is an opt-in
+  (default off), and a TOML `mode` still applies. With the flag, the
+  generator also prints one independent settings JSON beside the fragment;
+  only `--apply` writes it, and strict native mode is unchanged. Without the
+  flag, output is unchanged (BASE), except that `presets` names from
+  `tools/permission_presets.py` (`readonly_git`, `common_build`) add allow
+  entries. Builds and tests may run project code. Details, official key
+  links and the three required R4 pending items:
+  [adapter guide](docs/adapters_claude_code.md#autonomy-mode).
+  - `normal`: `permissions.defaultMode` `acceptEdits`, `sandbox.enabled` and
+    `sandbox.autoAllowBashIfSandboxed` true, `workspaces` as
+    `additionalDirectories` and `sandbox.filesystem.allowWrite`, and
+    `network.allowed_domains` as `sandbox.network.allowedDomains`.
+  - `full`: `bypassPermissions` with no `allow` array, or mode `ask`;
+    `always_deny` and protections are preserved. The sandbox stays enabled
+    with protection; no fallback is generated, but platform or other
+    settings may exempt tools.
+  - Control plane: `Edit(path)` (never `Write(path)`) plus sandbox
+    `denyWrite` under declared roots, the generation cwd and the actual TOML.
+    macOS gets wildcards; Linux/WSL2 only the literals `.claude/settings.json`
+    and `.claude/settings.local.json` and the `.codex/rules` directory. This
+    is not complete shell protection (unsupported platform, excluded
+    commands, MCP and hooks, arbitrary installation target). Opt out with
+    `[autonomy] protect_control_plane = false`; a warning appears once.
+  - `auto` is explicitly refused: its classifier is not a human.
+  - Unsupported effect-level gates are reported, including `external_message`
+    and `payment` without matchers and exact human confirmation.
+- Without `--autonomy`, no sandbox keys are generated; optional sandbox setup
+  is manual, via the linked official docs. The sandbox, if enabled, applies to shell commands such
   as `Bash` and their subprocesses, not to the built-in file and web tools, MCP
   tools or hooks. Loaded rules that apply may feed its configuration: scoped
   `WebFetch` domains its network list, `Read` and `Edit` denies its file

@@ -38,6 +38,14 @@ workspaces = [
   # "<repo>",
 ]
 
+# Optional named command presets: each name adds a fixed set of command
+# prefixes as allow entries, merged with always_allow without duplicates.
+# Known names: readonly_git, common_build. An unknown name is an error.
+# Presets never remove a dangerous-category ask, and an identical
+# always_deny entry still wins. Honored by the Claude Code generator only.
+# Inactive example:
+#   presets = ["readonly_git", "common_build"]
+
 # Owner temp globs, anchored to and relative to each workspace root.
 # Add a pattern only if everything it can ever match is disposable.
 # Matching never covers symlink targets outside the root. Inactive example:

@@ -31,6 +31,7 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import generate_codex as GC  # noqa: E402
 import install_codex as IC  # noqa: E402  (safe file primitives only)
+import permission_presets as PP  # noqa: E402
 
 Failure = GC.Failure
 block = GC.block
@@ -65,6 +66,19 @@ LEARNED_TEXT = {
     "expired": "expired (now >= expires): treated as absent; not emitted",
     "active": "valid but report-only: standing allow rules are permanent, not suited to learned expiry; never emitted",
 }
+SCOPE_LEAD = "scope: workspaces only anchor root-relative path selectors and are not enforced as a boundary; "
+SCOPE_MID = "Relative roots are resolved lexically against the config file's directory. "
+SANDBOX_HEAD = (
+    "sandbox: permission rules and Claude Code's sandbox are separate layers. The sandbox, if you enable it, "
+    "applies to shell commands such as Bash and their subprocesses, not to built-in file or web tools, MCP or "
+    "hooks. Permission rules govern tool calls, and Read and Edit deny rules also apply to recognizable Bash "
+    "file commands, but rules are not an OS boundary on their own. With the sandbox enabled, paths and domains from loaded permission rules are "
+    "merged into its configuration: WebFetch(domain:...) allow and deny rules feed its network domain list, "
+    "Read and Edit deny rules feed its file restrictions, and Edit allow rules contribute writable paths; "
+    "whether a given rule is merged can depend on its settings source and managed policy. A bare WebFetch "
+    "entry names no domain. "
+)
+COMPAT_LEAD = "compatibility is provisional: no Claude Code CLI run has accepted this fragment here; "
 FIXED_GAPS = (
     "native precedence (documented by Claude Code, not verified here): deny is evaluated first, then ask, "
     "then allow, and the first match decides. Overlapping patterns are kept as independent entries, never "
@@ -85,18 +99,9 @@ FIXED_GAPS = (
     "rules in the allow array have no automatic expiry, so they are not suitable for learned expiry; ask and "
     "deny are not allow. A universal expiry (TTL) for an interactive human approval prompt is unverified; "
     "no timeout behavior is assumed.",
-    "scope: workspaces only anchor root-relative path selectors and are not enforced as a boundary; they "
-    "never become additionalDirectories and grant nothing by themselves. Relative roots are resolved "
-    "lexically against the config file's directory. network.allowed_domains is report-only and not enforced; "
-    "no sandbox keys are generated.",
-    "sandbox: permission rules and Claude Code's sandbox are separate layers. The sandbox, if you enable it, "
-    "applies to shell commands such as Bash and their subprocesses, not to built-in file or web tools, MCP or "
-    "hooks. Permission rules govern tool calls, and Read and Edit deny rules also apply to recognizable Bash "
-    "file commands, but rules are not an OS boundary on their own. With the sandbox enabled, paths and domains from loaded permission rules are "
-    "merged into its configuration: WebFetch(domain:...) allow and deny rules feed its network domain list, "
-    "Read and Edit deny rules feed its file restrictions, and Edit allow rules contribute writable paths; "
-    "whether a given rule is merged can depend on its settings source and managed policy. A bare WebFetch "
-    "entry names no domain. Optional sandbox setup is manual: see the official sandboxing (permission rules) "
+    SCOPE_LEAD + "they never become additionalDirectories and grant nothing by themselves. " + SCOPE_MID
+    + "network.allowed_domains is report-only and not enforced; no sandbox keys are generated.",
+    SANDBOX_HEAD + "Optional sandbox setup is manual: see the official sandboxing (permission rules) "
     "and settings docs.",
     "dontAsk: in Claude Code's dontAsk permission mode, calls that would prompt are denied. This is a "
     "denial, not an approval and not a timeout, so ask entries act as denials there; whether an ask entry "
@@ -120,9 +125,62 @@ FIXED_GAPS = (
     "other tool integrations are covered only by exact tool names in always_allow, always_deny and matchers. "
     "A syntactically valid name outside the documented built-in list is emitted exactly as written, with "
     "one grouped spelling reminder; a misspelled name matches nothing.",
-    "compatibility is provisional: no Claude Code CLI run has accepted this fragment here; runtime "
-    "precedence and acceptance are pending.",
+    COMPAT_LEAD + "runtime precedence and acceptance are pending.",
 )
+PROTECTED_FILES = ("agent-permission.toml", "AGENTS.md", "CLAUDE.md", ".claude/settings*.json", ".codex/rules/*",
+                   SETTINGS_NAME, f".claude/{SETTINGS_NAME}")
+# Anchored literal sandbox denyWrite names per base directory (settings files are handled per platform).
+SANDBOX_LITERALS = ("agent-permission.toml", "AGENTS.md", "CLAUDE.md", SETTINGS_NAME, f".claude/{SETTINGS_NAME}",
+                    ".codex/rules")
+AUTONOMY_MODE = {"strict": None, "normal": "acceptEdits", "full": "bypassPermissions"}
+AUTO_REFUSAL = ("defaultMode auto is not generated: auto mode needs a classifier-backed decision, and this kit "
+                "keeps a human in the approval loop; choose normal or full through the mode field instead")
+AUTONOMY_SANDBOX_TAIL = (
+    "Under --autonomy the sandbox keys in the fragment are generated for manual merge; their runtime behavior "
+    "is pending verification. Write protection is partial: it does not cover shell commands when the sandbox "
+    "is unavailable or when commands are excluded from it, and non-file tools such as MCP tools and hooks are "
+    "not checked by Edit rules or denyWrite. Windows sandbox path syntax is not verified, so drive-anchored "
+    "roots are never written to sandbox paths. See the official sandboxing docs."
+)
+AUTONOMY_MODE_TEXT = {
+    "normal": (
+        "mode semantics (--autonomy normal): adds the ask entries, defaultMode acceptEdits and sandbox keys, and "
+        "keeps always_allow and presets. Strict's two confirmations and normal's single approval are not "
+        "enforced; ask entries only prompt in modes that prompt."
+    ),
+    "full": (
+        "mode semantics (--autonomy full): adds no allow or ask entries (always_allow, presets and category asks "
+        "are dropped), preserves deny, and sets defaultMode bypassPermissions. Nothing prompts in that mode "
+        "except what the deny entries and sandbox block."
+    ),
+}
+AUTONOMY_WORKSPACES = {
+    "normal": "under --autonomy normal they are also written to permissions.additionalDirectories and "
+              "sandbox.filesystem.allowWrite (drive-anchored roots only to the former), which grants access "
+              "beneath them. ",
+    "full": "under --autonomy full they are not written to additionalDirectories or sandbox paths. ",
+}
+AUTONOMY_NETWORK = {
+    "normal": "network.allowed_domains is emitted to sandbox.network.allowedDomains; runtime acceptance pending.",
+    "full": "network.allowed_domains is report-only and not enforced; no network rule is generated.",
+}
+
+
+def fixed_gaps(mode, autonomy):
+    """Advisory lines; strict (with or without --autonomy) and plain output keep the base text."""
+    if not autonomy or mode not in AUTONOMY_MODE_TEXT:
+        return FIXED_GAPS
+    swaps = {
+        "mode semantics:": AUTONOMY_MODE_TEXT[mode],
+        "scope:": SCOPE_LEAD + AUTONOMY_WORKSPACES[mode] + SCOPE_MID + AUTONOMY_NETWORK[mode],
+        "sandbox:": SANDBOX_HEAD + AUTONOMY_SANDBOX_TAIL,
+        "compatibility is provisional:": COMPAT_LEAD + "runtime precedence and acceptance are pending, "
+        "including defaultMode, sandbox and denyWrite behavior under --autonomy.",
+    }
+    return tuple(next((text for prefix, text in swaps.items() if gap.startswith(prefix)), gap)
+                 for gap in FIXED_GAPS)
+
+
 CODE_EXEC_NOTE = (
     "Claude Code still applies a matching deny or ask entry (deny, then ask, then allow), but the commands and "
     "file changes that program makes are not checked against these rules."
@@ -301,7 +359,32 @@ def plural(n, one, many):
 # --- translation ----------------------------------------------------------------
 
 
-def translate(cfg, now):
+def join_path(base, name):
+    return base.rstrip("/\\") + "/" + name
+
+
+def autonomy_roots(cfg, gaps):
+    """(directories, sandbox paths) from the safely parsed roots. Directory lists are not Edit rule anchors, so
+    every valid root is kept, including / and ~/ (broad roots are warned about by the baseline root reporter);
+    drive-anchored roots stay out of the sandbox because Windows sandbox path syntax is not verified."""
+    roots, writable = [], []
+    for i, root, kind in cfg.root_info:
+        drive = bool(DRIVE.match(root) or LITERAL_DRIVE.match(root))
+        roots.append(root if drive or root in ("/", "~/") else os.path.normpath(root))
+        if drive:
+            gaps.append(f"workspaces[{i}]: Windows sandbox path syntax is not verified; kept in additionalDirectories "
+                        "only, not in sandbox filesystem.allowWrite")
+        else:
+            writable.append(roots[-1])
+    return list(dict.fromkeys(roots)), list(dict.fromkeys(writable))
+
+
+def translate(cfg, now, presets=(), autonomy=False, context=None):
+    context = context or SimpleNamespace(config=None, cwd=None, protect=True)
+    # Protection and its opt-out exist only where autonomy changes behavior: normal and full.
+    active = autonomy and cfg.mode in ("normal", "full")
+    protect = active and context.protect
+    extra, sandbox, warn_out, auto_report = {}, {}, [], []
     wanted, gaps, catn, skipped, covered, prompts, custom, trees, servers = {}, [], {}, {}, [], {}, [], [], []
     allows = cfg.allow["command_prefixes"]
     labels = {cid: cid if cid in GC.BUILTIN else f"custom entry {i}" for i, cid in enumerate(cfg.cats)}
@@ -344,6 +427,10 @@ def translate(cfg, now):
         for key in GC.SELECTORS:
             for i, value in enumerate(selectors[key]):
                 emit(name, key, i, value, decision, name)
+    # Presets are plain Bash allow requests: they dedup and lose to an identical deny or ask, and they are
+    # not owner allows, so they never cover (suppress) a built-in category ask.
+    for argv in PP.preset_argvs(presets):
+        wanted.setdefault(bash_entry(argv), {})["presets"] = "allow"
     if cfg.mode != "full":
         # Built-in defaults only for configured categories; a translatable owner allow that covers one wins.
         for cid, matchers in cfg.cats.items():
@@ -365,13 +452,86 @@ def translate(cfg, now):
                     if key == "command_prefixes" and entries:
                         prompts.setdefault(value, f"{where(cid)}.matchers.command_prefixes[{i}]")
 
+    if autonomy:
+        auto_report.append(f"autonomy: enabled for mode {cfg.mode}; runtime behavior of the generated keys is "
+                           "pending verification")
+        mode_key = AUTONOMY_MODE[cfg.mode]
+        if mode_key:
+            extra["defaultMode"] = mode_key
+        if cfg.mode == "normal":
+            roots, writable = autonomy_roots(cfg, gaps)
+            if roots:
+                extra["additionalDirectories"] = roots
+            sandbox = {"enabled": True, "autoAllowBashIfSandboxed": True}
+            if writable:
+                sandbox["filesystem"] = {"allowWrite": writable}
+            if cfg.domains:
+                sandbox["network"] = {"allowedDomains": list(cfg.domains)}
+        elif cfg.mode == "strict":
+            auto_report.append("autonomy: strict adds no settings keys beyond the permission arrays")
+        else:
+            auto_report.append("autonomy: full emits no allow or ask entries (including presets and always_allow); "
+                               "deny entries are preserved")
+        if protect:
+            bases = list(dict.fromkeys([*(r for _, r, _ in cfg.root_info),
+                                        *([context.cwd] if context.cwd else [])]))
+            denied = set()
+            for base in bases:
+                for name in PROTECTED_FILES:
+                    patterns, reason = path_patterns(join_path(base, name), [])
+                    if reason:
+                        gaps.append(f"control-plane protection for workspace root {name}: {reason}; omitted")
+                    denied.update(f"Edit({p})" for p in patterns)
+            if context.config:
+                patterns, reason = path_patterns(context.config, [])
+                if reason:
+                    gaps.append(f"control-plane protection for the input config path: {reason}; omitted")
+                denied.update(f"Edit({p})" for p in patterns)
+            for entry in denied:
+                wanted.setdefault(entry, {})["control plane"] = "deny"
+            auto_report.append(f"autonomy: control-plane protection adds {len(denied)} Edit deny entries (config, "
+                               "AGENTS.md, CLAUDE.md, .claude/settings*.json, .codex/rules/*, and the generated "
+                               f"file at ./{SETTINGS_NAME} and .claude/{SETTINGS_NAME}; an installer --target-dir "
+                               "elsewhere is not guaranteed to be covered)")
+            auto_report.append("autonomy: write protection is partial: Edit deny entries cover the built-in file "
+                               "tools and recognizable Bash file commands only; the sandbox denyWrite does not apply "
+                               "when the sandbox is unavailable or a command is excluded from it, and MCP tools and "
+                               "hooks are not checked by either")
+            if True:
+                literals = {join_path(b, n) for b in bases for n in SANDBOX_LITERALS}
+                if context.config:
+                    literals.add(context.config)
+                if sys.platform == "darwin":
+                    literals.update(join_path(b, ".claude/settings*.json") for b in bases)
+                else:
+                    literals.update(join_path(b, f".claude/{n}") for b in bases
+                                    for n in ("settings.json", "settings.local.json"))
+                    auto_report.append("autonomy: sandbox denyWrite glob is not used on this platform; only "
+                                       ".claude/settings.json and settings.local.json are literal-denied, so other "
+                                       ".claude/settings*.json names are not covered by the sandbox (Edit deny still "
+                                       "applies to the built-in tool)")
+                sandbox = {"enabled": True, **sandbox, "allowUnsandboxedCommands": False}
+                sandbox.setdefault("filesystem", {})["denyWrite"] = sorted(literals)
+                auto_report.append("autonomy: sandbox denyWrite covers the same control-plane literals plus the "
+                                   ".codex/rules directory; allowUnsandboxedCommands is false; sandbox applies to "
+                                   "shell commands only, so other tools rely on the Edit deny entries")
+        else:
+            warn_out.append("autonomy: control plane protection disabled by [autonomy] protect_control_plane = "
+                            "false; the agent may edit its own permission files")
+            auto_report.append("autonomy: control-plane protection is off")
+        if cfg.mode == "full":
+            if protect:
+                sandbox = {"enabled": True, **sandbox}
+            wanted = {e: by for e, by in wanted.items() if "deny" in by.values()}
+            wanted = {e: {s: d for s, d in by.items() if d == "deny"} for e, by in wanted.items()}
+
     final = {entry: max(by.values(), key=RANK.get) for entry, by in wanted.items()}
     overlap = GC.overlaps(allows, {p: l for p, l in prompts.items() if final[bash_entry(p)] == "ask"}, "ask",
                           lambda a: bash_ok(a) and final.get(bash_entry(a)) == "allow")
     stricter = [a for a in (*cfg.deny["command_prefixes"], *prompts)
                 if bash_ok(a) and final.get(bash_entry(a)) in ("ask", "deny")]
     code_exec = GC.code_exec_warning(
-        cfg, [(i, a) for i, a in enumerate(allows) if bash_ok(a) and final[bash_entry(a)] == "allow"], CODE_EXEC_NOTE,
+        cfg, [(i, a) for i, a in enumerate(allows) if bash_ok(a) and final.get(bash_entry(a)) == "allow"], CODE_EXEC_NOTE,
         stricter)
     # A drive root cannot be anchored, so the anchoring warning would be false for it; it is reported as a gap.
     root_warning, basis = GC.root_report(cfg, ROOT_EFFECT, anchor)
@@ -381,7 +541,10 @@ def translate(cfg, now):
         for by in wanted.values() if len(set(by.values())) > 1
     })
     perms = {key: sorted(e for e, d in final.items() if d == key) for key in LISTS}
-    snippet = json.dumps({"permissions": perms}, indent=2, ensure_ascii=True) + "\n"
+    doc = {"permissions": {**extra, **perms}}
+    if sandbox:
+        doc["sandbox"] = sandbox
+    snippet = json.dumps(doc, indent=2, ensure_ascii=True) + "\n"
 
     categories = []
     for cid in cfg.cats:
@@ -402,8 +565,12 @@ def translate(cfg, now):
             state += f"; {plural(k, 'built-in prefix', 'built-in prefixes')} covered by owner allow, not emitted"
         categories.append(f"category {labels[cid]}: {state}")
 
-    network = [f"network.allowed_domains[{i}]: report-only; no sandbox or network rule generated; not enforced"
-               for i in range(len(cfg.domains))]
+    if autonomy and cfg.mode == "normal":
+        network = [f"network.allowed_domains[{i}]: emitted to sandbox.network.allowedDomains; runtime pending"
+                   for i in range(len(cfg.domains))]
+    else:
+        network = [f"network.allowed_domains[{i}]: report-only; no sandbox or network rule generated; not enforced"
+                   for i in range(len(cfg.domains))]
     if isinstance(cfg.learned, list):
         notes = [f"learned_rules[{i}]: {LEARNED_TEXT[learned_state(e, now)]}" for i, e in enumerate(cfg.learned)]
     else:
@@ -421,6 +588,10 @@ def translate(cfg, now):
         ("Edit(", "Edit(...) allow rules may expand file write access"),
     ) if any(e.startswith(prefix) for e in perms["allow"])]
     report = [f"mode: {cfg.mode}", f"entries: {counts['deny']} deny, {counts['ask']} ask, {counts['allow']} allow"]
+    report += auto_report
+    if presets:
+        report.append(f"presets: {', '.join(presets)}: Bash allow entries; they run project code that these rules "
+                      "do not check, and an identical deny or ask entry wins")
     report += code_exec + root_warning
     report += [f"WARNING: {w}" for w in warnings]
     if scope:
@@ -445,13 +616,44 @@ def translate(cfg, now):
     report += basis
     report += conflicts + covered + overlap + categories
     report += ["not translated: " + g for g in gaps] + network + notes
-    report += ["advisory: " + g for g in FIXED_GAPS]
-    return SimpleNamespace(snippet=snippet, report="\n".join(report) + "\n", warnings=warnings)
+    report += ["advisory: " + g for g in fixed_gaps(cfg.mode, autonomy)]
+    return SimpleNamespace(snippet=snippet, report="\n".join(report) + "\n", warnings=warnings + warn_out)
 
 
-def build(path, now=None):
+def autonomy_table(data):
+    """protect_control_plane flag; rejects auto requests and malformed [autonomy] tables."""
+    table = data.get("autonomy")
+    perms = data.get("permissions")
+    errs = []
+    for where, value in (("defaultMode", data.get("defaultMode")),
+                         ("permissions.defaultMode", perms.get("defaultMode") if isinstance(perms, dict) else None),
+                         ("autonomy.defaultMode", table.get("defaultMode") if isinstance(table, dict) else None)):
+        if isinstance(value, str) and value.strip().lower() == "auto":
+            errs.append(f"{where}: {AUTO_REFUSAL}")
+    if table is not None and not isinstance(table, dict):
+        errs.append("autonomy: must be a table")
+    elif isinstance(table, dict):
+        if set(table) - {"protect_control_plane", "defaultMode"}:
+            errs.append("autonomy: unknown field(s)")
+        if not isinstance(table.get("protect_control_plane", True), bool):
+            errs.append("autonomy.protect_control_plane: must be true or false")
+    if errs:
+        raise Failure(errs)
+    return table.get("protect_control_plane", True) if isinstance(table, dict) else True
+
+
+def build(path, now=None, autonomy=False):
     now = now or dt.datetime.now(dt.timezone.utc)
-    return translate(GC.parse(read_source(path), os.path.dirname(os.path.abspath(path))), now)
+    data = read_source(path)
+    try:
+        presets = PP.validate_presets(data.get("presets"))
+    except ValueError as exc:
+        raise Failure([str(exc)]) from None
+    protect = autonomy_table(data)
+    context = SimpleNamespace(config=os.path.abspath(path).replace("\\", "/"), cwd=os.getcwd().replace("\\", "/"),
+                              protect=protect)
+    return translate(GC.parse(data, os.path.dirname(os.path.abspath(path))), now, presets, autonomy=autonomy,
+                     context=context)
 
 
 def render(result):
@@ -461,9 +663,11 @@ def render(result):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Print a Claude Code permissions fragment and coverage report.")
     parser.add_argument("--config", default=GC.DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
+    parser.add_argument("--autonomy", action="store_true",
+                        help="also emit defaultMode and sandbox keys for the config mode (opt-in)")
     args = parser.parse_args(argv)
     try:
-        result = build(args.config)
+        result = build(args.config, autonomy=args.autonomy)
     except Failure as exc:
         for error in exc.errors:
             print(f"error: {error}", file=sys.stderr)
