@@ -270,6 +270,22 @@ class ClaudeCodeReportTest(Shared, CC.Base):
                     report = section(run.out, "COVERAGE REPORT")
                     self.assertRegex(report, r"workspaces\[0\]: not used by any generated entry or key")
                     self.assertNotIn("fakews", section(run.out, "JSON SNIPPET"))
+            # Usage is decided by where entries come from, not by text that happens to contain the root path.
+            with self.subTest(script=script.name, case="nested root and absolute selector"):
+                self.cfg(bare(workspaces=["/opt/project", "/srv/opt/project"],
+                              deny={"paths": ["/srv/opt/project/docs/**"]}))
+                default, verbose = self.pair(script, *args)
+                self.assertRegex(self.summary(default), r"\b2 requested item\(s\) not emitted\b")
+                report = section(default.out, "COVERAGE REPORT")
+                for i in (0, 1):
+                    self.assertRegex(report, rf"workspaces\[{i}\]: not used by any generated entry or key")
+            with self.subTest(script=script.name, case="command prefix that contains the root path"):
+                self.cfg(bare(workspaces=["/opt/project"], deny={"command_prefixes": [["/opt/project/bin/check"]]}))
+                default, verbose = self.pair(script, *args)
+                self.assertRegex(self.summary(default), r"\b1 requested item\(s\) not emitted\b")
+                self.assertIn("Bash(/opt/project/bin/check *)", section(default.out, "JSON SNIPPET"))
+                self.assertRegex(section(default.out, "COVERAGE REPORT"),
+                                 r"workspaces\[0\]: not used by any generated entry or key")
             # Controls: the same root is counted as used when a root-relative selector or --autonomy normal uses it.
             with self.subTest(script=script.name, case="root-relative selector"):
                 self.cfg(bare(workspaces=["~/fakews"], deny={"paths": ["docs/**"]}))

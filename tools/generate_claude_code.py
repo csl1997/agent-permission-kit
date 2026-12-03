@@ -414,6 +414,7 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
     wanted, gaps, catn, skipped, covered, prompts, custom, trees, servers = {}, [], {}, {}, [], {}, [], [], []
     # Explicitly requested items that produce no entry or key; built-in protections and conflicts are not counted.
     unemitted = []
+    used_roots = set()
     drop_allow = autonomy and cfg.mode == "full"
     allows = cfg.allow["command_prefixes"]
     labels = {cid: cid if cid in GC.BUILTIN else f"custom entry {i}" for i, cid in enumerate(cfg.cats)}
@@ -438,6 +439,9 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
 
     def emit(name, key, i, value, decision, source):
         entries, reason = entries_for(key, value, anchors, decision)
+        if entries and key == "paths" and not value.startswith(("~", "/")) and not DRIVE.match(value):
+            # A root-relative selector is anchored to every anchorable root.
+            used_roots.update(r for _, r, _ in cfg.root_info if anchor(r))
         if reason:
             gaps.append(f"{name}.{key}[{i}]: {reason}; omitted; not enforced")
             if not entries:
@@ -506,6 +510,7 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
             roots, writable = autonomy_roots(cfg, gaps)
             if roots:
                 extra["additionalDirectories"] = roots
+                used_roots.update(r for _, r, _ in cfg.root_info)
             sandbox = {"enabled": True, "autoAllowBashIfSandboxed": not bash_ask}
             if bash_ask:
                 auto_report.append("autonomy: a recorded whole-tool Bash ask is effective, so "
@@ -527,6 +532,8 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
             for base in bases:
                 for name in PROTECTED_FILES:
                     patterns, reason = path_patterns(join_path(base, name), [])
+                    if patterns and any(base == r for _, r, _ in cfg.root_info):
+                        used_roots.add(base)
                     if reason:
                         gaps.append(f"control-plane protection for workspace root {name}: {reason}; omitted")
                     denied.update(f"Edit({p})" for p in patterns)
@@ -695,18 +702,17 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
     report += basis
     report += conflicts + covered + overlap + categories
     report += ["not translated: " + g for g in gaps] + network + notes
-    # An anchored workspace root that no generated entry or key refers to did nothing: say so, and count it.
+    # An anchored workspace root that nothing was generated from did nothing: say so, and count it. A root counts as
+    # used by where entries come from (a root-relative path selector, the autonomy directory lists, the
+    # control-plane entries built on it), never by searching the generated text.
     reported = set()
     for i, root, kind in cfg.root_info:
-        prefix = anchor(root)
-        if not prefix or root in reported:
+        if not anchor(root) or root in reported or root in used_roots:
             continue
         reported.add(root)
-        names = "|".join(re.escape(json.dumps(c)[1:-1]) for c in dict.fromkeys((prefix, root)))
-        if not re.search(rf'(?:{names})(?:[/")]|$)', snippet, re.M):
-            report.append(f"workspaces[{i}]: not used by any generated entry or key (no root-relative path selector "
-                          "and no autonomy output refers to it); not enforced")
-            unemitted.append(f"workspaces[{i}]")
+        report.append(f"workspaces[{i}]: not used by any generated entry or key (no root-relative path selector "
+                      "and no autonomy output is built on it); not enforced")
+        unemitted.append(f"workspaces[{i}]")
     full, brief = GC.reports(report, fixed_gaps(cfg.mode, autonomy),
                              plural(sum(counts.values()), "permission entry", "permission entries"), len(gaps),
                              len(unemitted))
