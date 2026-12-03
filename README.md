@@ -35,9 +35,11 @@ you want to protect; `<kit>` is the path to this kit.
    merge; if an agent does that merge, the full diff and your on-the-spot
    approval apply to it separately (hard rule 1).
 
-Before you apply, two things worth knowing. The default output is the base
-permission set only; the platform-native autonomy settings (sandbox, workspace
-roots, network) are opt-in via `--autonomy`, see the
+Before you apply, two things worth knowing. The Codex default snippet already
+contains the base profile settings (`:workspace`, workspace roots, network),
+and the Claude Code default is the base permission entries only. The extra
+platform-native autonomy layer (sandbox keys and mode-specific additions or
+replacements) is opt-in via `--autonomy`; `full` alone does not turn it on. See the
 [Codex](docs/adapters_codex.md#autonomy-mode-opt-in) and
 [Claude Code](docs/adapters_claude_code.md#autonomy-mode) guides. For Codex,
 the profile and legacy sandbox settings such as `sandbox_mode` are mutually
@@ -56,7 +58,7 @@ notes.
 | Can | Cannot |
 | --- | --- |
 | Generate a Codex `.rules` file and permission profile snippet, and a Claude Code `permissions` fragment. | Load or enforce anything by itself; you load or merge the generated output. |
-| Translate your choices as written (the `full` mode as a setting; its native sandbox and autonomy keys need `--autonomy`, `rm` or `git push` in `always_allow`, interpreter allows, broad roots such as `~/`), with a reminder only where the adapter guide documents one. | Express every selector; one it cannot translate is omitted and reported. Mode semantics, temp classification and learning stay advisory. |
+| Translate your choices as written (`full` as a mode setting; its mode-specific native autonomy keys need `--autonomy`, `rm` or `git push` in `always_allow`, interpreter allows, broad roots such as `~/`), with a reminder only where the adapter guide documents one. | Express every selector; one it cannot translate is omitted and reported. Mode semantics, temp classification and learning stay advisory. |
 | Preview by default; `--apply` backs up a differing file, writes atomically and verifies by byte-for-byte readback. | Prove runtime behavior: readback verifies the file on disk, not that the platform accepts or enforces it. |
 | Follow fixed per-effect precedence and mode gates as rule text for the agent ([POLICY.md](policy/POLICY.md)). | Act as an OS security boundary; rule text is a soft guardrail, and there is no guarantee of zero confirmations. |
 

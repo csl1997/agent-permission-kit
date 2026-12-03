@@ -20,7 +20,7 @@
 
 4. 审阅完整 diff 和覆盖报告后，再显式加 `--apply` 应用。它会修改权限设置，因此适用硬约束 1。Codex：将打印出的 profile 片段合并进 `config.toml`，按需信任项目并重启。Claude Code：预览显示的是 JSON 片段而不是 diff，应用前先与目标文件对比，再用 `claude --settings <file>` 加载或合并其数组。规则文件的预览不等于之后合并 `config.toml` 的 diff；如果由 Agent 代为合并，完整 diff 和你的当场批准仍单独适用（硬约束 1）。
 
-应用之前有两点值得知道。默认输出只是基础权限集；平台原生的自主度设置（沙箱、工作区根、网络）需用 `--autonomy` 显式开启，见 [Codex](docs/adapters_codex.md#autonomy-mode-opt-in) 和 [Claude Code](docs/adapters_claude_code.md#autonomy-mode) 指南（英文）。对 Codex，权限 profile 与旧的沙箱设置（如 `sandbox_mode`）互斥，只能用其一；决定为 `allow` 的规则会在沙箱外无提示运行，因此每个 `always_allow` 命令前缀都是一项重要授权（[详情](docs/adapters_codex.md#warning-allow-runs-outside-the-sandbox)）。
+应用之前有两点值得知道。Codex 的默认片段已包含基础 profile 设置（`:workspace`、工作区根、网络），Claude Code 的默认输出只是基础权限条目；额外的平台原生自主度层（沙箱键以及按模式追加或替换的内容）需用 `--autonomy` 显式开启，单独选 `full` 不会触发这一层。见 [Codex](docs/adapters_codex.md#autonomy-mode-opt-in) 和 [Claude Code](docs/adapters_claude_code.md#autonomy-mode) 指南（英文）。对 Codex，权限 profile 与旧的沙箱设置（如 `sandbox_mode`）互斥，只能用其一；决定为 `allow` 的规则会在沙箱外无提示运行，因此每个 `always_allow` 命令前缀都是一项重要授权（[详情](docs/adapters_codex.md#warning-allow-runs-outside-the-sandbox)）。
 
 覆盖报告统计的是生成的条目（Codex 规则和 TOML 设置、Claude Code 权限条目），不是已转换的用户选择器，也不是运行时已验证生效的规则。默认摘要保留所有 `WARNING:`、`conflict:` 和 `not translated:` 行；`--verbose` 打印完整的提示说明。
 
@@ -29,7 +29,7 @@
 | 能做 | 不能做 |
 | --- | --- |
 | 生成 Codex 的 `.rules` 文件和权限 profile 片段，以及 Claude Code 的 `permissions` 片段。 | 自行加载或执行任何东西；生成的输出由你加载或合并。 |
-| 按原样转换你的选择（`full` 模式作为设置；其原生沙箱和自主度键需要 `--autonomy`、`always_allow` 中的 `rm` 或 `git push`、解释器放行、`~/` 这样的宽根目录），只在适配器指南写明的情形下提醒。 | 表达所有选择器；无法转换的会被省略并报告。模式语义、临时文件判定和学习仍只是建议性的。 |
+| 按原样转换你的选择（`full` 作为模式设置；其按模式生成的原生自主度键需要 `--autonomy`、`always_allow` 中的 `rm` 或 `git push`、解释器放行、`~/` 这样的宽根目录），只在适配器指南写明的情形下提醒。 | 表达所有选择器；无法转换的会被省略并报告。模式语义、临时文件判定和学习仍只是建议性的。 |
 | 默认只预览；`--apply` 会备份内容不同的旧文件、原子写入并逐字节回读校验。 | 证明运行时行为：回读只校验磁盘上的文件，不证明平台接受或执行它。 |
 | 以供 Agent 遵守的规则文本给出固定的逐效果优先级和模式把关（[POLICY.md](policy/POLICY.md)）。 | 充当操作系统级安全边界；规则文本是软性护栏，也不保证零确认。 |
 
