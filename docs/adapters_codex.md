@@ -618,6 +618,33 @@ As in the core policy, none of this is an OS security boundary beyond what the
 Codex sandbox itself provides, and no mode guarantees zero confirmations. See
 the [threat model](threat_model.md).
 
+## Known limitations
+
+These are known gaps of the autonomy output. They are documented, not fixed;
+review rated them medium or low because they only appear in unusual setups.
+
+- **Profile activated by name.** If you activate the generated profile with
+  `--profile <name>`, Codex loads `$CODEX_HOME/<name>.config.toml`. The
+  generator and installer protect the staged files they write, but not that
+  final activation file. This only matters if you deliberately make a
+  workspace root that contains the Codex home (for example your whole home
+  directory) writable. Keep the Codex home outside every workspace root, or
+  protect that file yourself.
+- **Directory names with wildcard characters.** If an absolute destination or
+  workspace path contains `*`, `?` or `[`, the control-plane protection entry
+  for that path is omitted and reported rather than escaped.
+- **Non-standard Claude settings names.** The protection lists
+  `.claude/settings.json` and `.claude/settings.local.json`; other
+  `settings*.json` names are not covered because no arbitrary write-protection
+  glob is generated.
+- **Repeated consequence text.** When protection is switched off and `full`
+  runs unsandboxed, the consequences are stated in two report lines.
+- **Sandbox overview wording.** The short overview of `full` does not repeat
+  the explicit `always_allow` exception; the later section does.
+- **Runtime behavior.** Whether Codex loads and enforces the generated profile
+  and rules, and how many prompts a normal session shows, are unverified
+  until the real-session checks listed above are run.
+
 ## Troubleshooting
 
 - `error: config: ...`: the config is missing, not a regular file (symlinks are
