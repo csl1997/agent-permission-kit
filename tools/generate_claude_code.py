@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Translate agent-permission.toml into a Claude Code permissions fragment and a report.
 
-Usage: python3 -B tools/generate_claude_code.py [--config agent-permission.toml]
+Usage: python3 -B tools/generate_claude_code.py [--config agent-permission.toml] [--verbose]
 (--config defaults to ./agent-permission.toml). Standard library only (Python 3.11
 or newer). Prints two blocks to stdout (a JSON settings fragment holding the
-allow, ask and deny arrays for manual merge, and a coverage report) and writes
-nothing. The config path must be a safe regular .toml file outside any .claude
+allow, ask and deny arrays for manual merge, and a coverage report ending in one
+summary line, or in the advisory notes with --verbose) and writes nothing. The config path must be a safe regular .toml file outside any .claude
 location; user settings and account files are never read. Diagnostics name
 fields and indexes, never raw input values. Selectors that cannot be expressed
 safely are reported by structural index and omitted, never widened.
@@ -678,8 +678,9 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
     report += basis
     report += conflicts + covered + overlap + categories
     report += ["not translated: " + g for g in gaps] + network + notes
-    report += ["advisory: " + g for g in fixed_gaps(cfg.mode, autonomy)]
-    return SimpleNamespace(snippet=snippet, report="\n".join(report) + "\n", warnings=warnings + warn_out)
+    full, brief = GC.reports(report, fixed_gaps(cfg.mode, autonomy),
+                             plural(sum(counts.values()), "permission entry", "permission entries"), len(gaps))
+    return SimpleNamespace(snippet=snippet, report=full, brief=brief, warnings=warnings + warn_out)
 
 
 def autonomy_table(data):
@@ -719,8 +720,9 @@ def build(path, now=None, autonomy=False, destination=None):
                      context=context)
 
 
-def render(result):
-    return "\n".join((block("JSON SNIPPET", result.snippet), block("COVERAGE REPORT", result.report)))
+def render(result, verbose=False):
+    return "\n".join((block("JSON SNIPPET", result.snippet),
+                      block("COVERAGE REPORT", result.report if verbose else result.brief)))
 
 
 def main(argv=None):
@@ -728,6 +730,7 @@ def main(argv=None):
     parser.add_argument("--config", default=GC.DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
     parser.add_argument("--autonomy", action="store_true",
                         help="also emit defaultMode and sandbox keys for the config mode (opt-in)")
+    parser.add_argument("--verbose", action="store_true", help=GC.VERBOSE_HELP)
     args = parser.parse_args(argv)
     try:
         result = build(args.config, autonomy=args.autonomy)
@@ -737,7 +740,7 @@ def main(argv=None):
         return 1
     if getattr(sys.stdout, "reconfigure", None):
         sys.stdout.reconfigure(encoding="utf-8")
-    sys.stdout.write(render(result))
+    sys.stdout.write(render(result, args.verbose))
     for warning in result.warnings:
         print(f"WARNING: {warning}", file=sys.stderr)
     return 0

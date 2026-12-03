@@ -2,11 +2,11 @@
 """Preview or install the generated Codex rules file.
 
 Usage: python3 -B tools/install_codex.py [--config agent-permission.toml]
-           [--scope project|user] [--target-dir DIR] [--autonomy] [--apply]
+           [--scope project|user] [--target-dir DIR] [--autonomy] [--apply] [--verbose]
 (--config defaults to ./agent-permission.toml.)
 
-Default is a preview: unified diff, TOML snippet and coverage report, no
-writes. --apply writes only agent_permission_kit.rules in the chosen rules
+Default is a preview: unified diff, TOML snippet and coverage report (one
+summary line instead of the advisory notes unless --verbose), no writes. --apply writes only agent_permission_kit.rules in the chosen rules
 directory (timestamped .bak copy of a differing file, temp file, atomic
 replace, byte-for-byte readback). With --autonomy it also writes the
 independent config layer file agent-permission-kit.config.toml beside it the
@@ -213,7 +213,7 @@ def prepare(directory, name, text, first_missing):
     return SimpleNamespace(name=name, target=target, new=new, old=old, info=info, state=state, diff=diff)
 
 
-def run(result, directory, apply, autonomy=False):
+def run(result, directory, apply, autonomy=False, verbose=False):
     first_missing = check_chain(directory)
     items = [prepare(directory, RULES_NAME, result.rules, first_missing)]
     if autonomy:
@@ -229,7 +229,7 @@ def run(result, directory, apply, autonomy=False):
     out.append(G.block("DIFF", rules.diff or "(no differences)\n"))
     if autonomy:
         out.append(G.block("CONFIG DIFF", items[1].diff or "(no differences)\n"))
-    out += [G.block("TOML SNIPPET", result.snippet), G.block("COVERAGE REPORT", result.report)]
+    out += [G.block("TOML SNIPPET", result.snippet), G.block("COVERAGE REPORT", result.report if verbose else result.brief)]
     if apply:
         done = []
         try:
@@ -273,6 +273,7 @@ def main(argv=None):
     parser.add_argument("--autonomy", action="store_true",
                         help="also write the fixed config layer file " + CONFIG_NAME + " beside the rules file")
     parser.add_argument("--apply", action="store_true", help="write the rules file (default: preview)")
+    parser.add_argument("--verbose", action="store_true", help=G.VERBOSE_HELP)
     args = parser.parse_args(argv)
     try:
         directory = resolve_dir(args)
@@ -280,7 +281,7 @@ def main(argv=None):
         if any(collides(args.config, out) for out in outputs):
             raise Failure(["config: the input file is also an output file of this run; refusing"])
         result = G.build(args.config, autonomy=args.autonomy, destinations=tuple(outputs) if args.autonomy else ())
-        text = run(result, directory, args.apply, args.autonomy)
+        text = run(result, directory, args.apply, args.autonomy, args.verbose)
     except Failure as exc:
         for error in exc.errors:
             print(f"error: {error}", file=sys.stderr)

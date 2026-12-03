@@ -86,8 +86,8 @@ class Base(unittest.TestCase):
                               env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
         return Result(proc)
 
-    def gen(self, **kw):
-        result = self.run_tool(GENERATE, "--config", self.cfg(**kw))
+    def gen(self, *flags, **kw):
+        result = self.run_tool(GENERATE, "--config", self.cfg(**kw), *flags)
         self.assertEqual(0, result.rc, result)
         return result
 
@@ -162,7 +162,7 @@ class GeneratorTest(Base):
         self.assertIn("conflict", section(result.out, "COVERAGE REPORT"))
 
     def test_broad_deny_is_retained_against_narrow_allow(self):
-        result = self.gen(allow={"command_prefixes": [["fakecli", "status"]], "paths": ["~/project/notes/ok/**"]},
+        result = self.gen("--verbose", allow={"command_prefixes": [["fakecli", "status"]], "paths": ["~/project/notes/ok/**"]},
                           deny={"command_prefixes": [["fakecli"]], "paths": ["~/project/notes/**"]})
         perms = permissions(result.out)
         self.assertIn("Bash(fakecli *)", perms["deny"])
@@ -260,7 +260,7 @@ class GeneratorTest(Base):
 
     def test_report_gaps_and_advisory_categories(self):
         cats = {"fake_site": {"paths": ["site/**"], "tools": ["FakeTool"]}}
-        result = self.gen(allow={"tools": ["FakeAllow"], "command_prefixes": [["fakecli"]]},
+        result = self.gen("--verbose", allow={"tools": ["FakeAllow"], "command_prefixes": [["fakecli"]]},
                           deny={"categories": ["payment"]}, cats=cats)
         report = section(result.out, "COVERAGE REPORT")
         self.assertRegex(report, r"always_allow\.tools\[0\]")
@@ -582,8 +582,8 @@ class SandboxScopeReportTest(Base):
     HOST = "fetch.example.com"
     PATH = "~/project/notes/**"
 
-    def scope(self, **kw):
-        result = self.gen(**kw)
+    def scope(self, *flags, **kw):
+        result = self.gen(*flags, **kw)
         report = section(result.out, "COVERAGE REPORT")
         return permissions(result.out), report, [l for l in report.splitlines() if l.startswith(self.PREFIX)]
 
@@ -646,7 +646,7 @@ class SandboxScopeReportTest(Base):
     def test_blanket_subprocess_wording_is_gone_and_runtime_stays_pending(self):
         for kw in ({}, {"allow": {"domains": [self.HOST], "paths": [self.PATH]}}):
             with self.subTest(allow=bool(kw)):
-                _, report, _ = self.scope(**kw)
+                _, report, _ = self.scope("--verbose", **kw)
                 self.assertNotIn("arbitrary subprocesses", report)
                 self.assertNotRegex(report, r"Read and Edit entries do not constrain")
                 self.assertNotIn("WebFetch entries do not cover network commands run through Bash", report)

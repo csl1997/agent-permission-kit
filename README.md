@@ -103,7 +103,10 @@ you and your agent; your platform does not load or enforce it automatically.
 3. Separately, set your agent platform's actual permission and sandbox
    settings yourself. In `strict` and `normal`, keep native approvals for
    dangerous effects by default, in line with the policy. Codex and Claude Code
-   have adapters (next sections); nothing is changed automatically.
+   have adapters (next sections); nothing is changed automatically. Their
+   coverage reports end in a one-line summary of translated and untranslated
+   counts by default, keeping every warning line, and `--verbose` on any
+   generator or installer prints the full advisory notes.
 
 ## Codex adapter
 

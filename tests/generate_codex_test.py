@@ -149,8 +149,8 @@ class Base(unittest.TestCase):
                               env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
         return Result(proc)
 
-    def gen(self, **kw):
-        result = self.run_tool(GENERATE, "--config", self.cfg(**kw))
+    def gen(self, *flags, **kw):
+        result = self.run_tool(GENERATE, "--config", self.cfg(**kw), *flags)
         self.assertEqual(0, result.rc, result)
         return result
 
@@ -235,7 +235,7 @@ class GeneratorTest(Base):
 
     def test_report_gaps_warnings_and_categories(self):
         cats = {"fake_site": {"paths": ["site/**"], "tools": ["FakeTool"], "domains": ["site.example.com"]}}
-        result = self.gen(allow={"command_prefixes": [["fakecli"]], "tools": ["FakeAllow"]},
+        result = self.gen("--verbose", allow={"command_prefixes": [["fakecli"]], "tools": ["FakeAllow"]},
                           deny={"paths": ["fake_dist/**"], "categories": ["payment"]}, cats=cats)
         report = section(result.out, "COVERAGE REPORT")
         for line in ('always_allow.tools[0] = "FakeAllow"', 'always_deny.paths[0] = "fake_dist/**"',

@@ -85,7 +85,16 @@ blocks to standard output. It writes nothing.
    [Autonomy mode](#autonomy-mode)).
 2. **COVERAGE REPORT**: the mode, entry counts, warnings, conflicts, every
    selector that was not translated, learned-rule status and the fixed list of
-   advisory gaps.
+   advisory gaps. By default the fixed advisory list is replaced by one
+   closing `summary:` line: the number of permission entries emitted into the
+   generated JSON (not a count of rules verified active at runtime), the
+   number of literal `not translated:` diagnostics (other omissions keep
+   their own lines and are not in this count), and how many advisory notes
+   were hidden.
+   Every other line, including all `WARNING:`, `conflict:`, `not translated:`,
+   mode and `autonomy:` lines, is printed unchanged. Add `--verbose` to the
+   generator or the installer to print the full advisory list as before; the
+   JSON snippet, standard error and any written bytes are the same either way.
 
 The generator reads only the `.toml` file you name. It refuses a config path
 inside any `.claude` location or naming a settings or account file
@@ -651,9 +660,11 @@ claimed.
 
 ## Non-enforcement gaps
 
-The generator lists these in every coverage report. Treat each as advisory,
-that is, a soft guardrail relying on the agent following rule text
-(`templates/rule_block.md`) and not on Claude Code.
+The generator lists these in every verbose coverage report. Treat each as
+advisory, that is, a soft guardrail relying on the agent following rule text
+(`templates/rule_block.md`) and not on Claude Code. Without `--verbose` the
+report counts them in its `summary:` line instead of printing them; they still
+apply.
 
 - Mode semantics: `strict`'s two confirmations and `normal`'s single approval
   are not enforced. Claude Code only shows its own native prompt for `ask`

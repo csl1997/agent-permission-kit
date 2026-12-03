@@ -2,11 +2,12 @@
 """Preview or install the generated Claude Code settings fragment.
 
 Usage: python3 -B tools/install_claude_code.py [--config agent-permission.toml]
-           [--scope project|user] [--target-dir DIR] [--autonomy] [--apply]
+           [--scope project|user] [--target-dir DIR] [--autonomy] [--apply] [--verbose]
 (--config defaults to ./agent-permission.toml.)
 
 Default is a preview: target, state (new file, unchanged or differs, by byte
-comparison only), JSON snippet and coverage report, no writes. --apply writes
+comparison only), JSON snippet and coverage report (one summary line instead of
+the advisory notes unless --verbose), no writes. --apply writes
 only agent-permission-kit.settings.json in the chosen directory (raw-byte
 timestamped .bak copy of a differing file, owner-only temp file, atomic replace,
 byte-for-byte readback, also when unchanged). It never reads or writes
@@ -67,7 +68,7 @@ def shown(path):
     return json.dumps(path, ensure_ascii=True)[1:-1]
 
 
-def execute(result, directory, apply):
+def execute(result, directory, apply, verbose=False):
     new = result.snippet.encode("utf-8")
     if len(new) > IC.MAX_RULES:
         raise Failure(["generated fragment is too large to read back for verification; nothing was written"])
@@ -80,7 +81,7 @@ def execute(result, directory, apply):
         f"target: {shown(target)}",
         f"state: {state}",
         G.block("JSON SNIPPET", result.snippet),
-        G.block("COVERAGE REPORT", result.report),
+        G.block("COVERAGE REPORT", result.report if verbose else result.brief),
     ]
     if apply:
         backup = None
@@ -105,12 +106,13 @@ def main(argv=None):
     parser.add_argument("--target-dir", help="exact target directory (overrides --scope)")
     parser.add_argument("--autonomy", action="store_true", help="generate the opt-in autonomy settings for the TOML mode")
     parser.add_argument("--apply", action="store_true", help="write the fragment (default: preview)")
+    parser.add_argument("--verbose", action="store_true", help=G.GC.VERBOSE_HELP)
     args = parser.parse_args(argv)
     try:
         directory = resolve_dir(args)
         # The fragment protects its own exact destination (with --autonomy and control-plane protection).
         result = G.build(args.config, autonomy=args.autonomy, destination=os.path.join(directory, SETTINGS_NAME))
-        text = execute(result, directory, args.apply)
+        text = execute(result, directory, args.apply, args.verbose)
     except Failure as exc:
         for error in exc.errors:
             print(f"error: {error}", file=sys.stderr)

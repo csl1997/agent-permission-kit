@@ -50,7 +50,7 @@
 
 1. 将 [templates/agent-permission.example.toml](templates/agent-permission.example.toml) 复制为你自己的 `agent-permission.toml` 并编辑：工作区根目录（例如 `~/project`）、模式以及允许和拒绝名单。
 2. 将[规则块](templates/rule_block.md)粘贴到你项目自己的 Agent 指令文件（如 `AGENTS.md` 或 `CLAUDE.md`）中，并告诉 Agent 你的 `agent-permission.toml` 在哪里。这些文件名指的是你自己项目中的文件，不是本工具包的内容。
-3. 另行自己设置 Agent 平台实际的权限和沙箱。在 `strict` 和 `normal` 下，按策略默认保留危险效果的原生审批。目前 Codex 和 Claude Code 有适配器（见下面两节）；不会自动修改任何东西。
+3. 另行自己设置 Agent 平台实际的权限和沙箱。在 `strict` 和 `normal` 下，按策略默认保留危险效果的原生审批。目前 Codex 和 Claude Code 有适配器（见下面两节）；不会自动修改任何东西。其覆盖报告默认以一行摘要列出已转换和未转换的数量，并保留所有警告行；任一生成器或安装器加 `--verbose` 即打印完整的提示说明。
 
 ## Codex 适配器
 

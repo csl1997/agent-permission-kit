@@ -59,7 +59,16 @@ blocks to standard output. It writes nothing.
    to merge into your own `config.toml` by hand.
 3. **COVERAGE REPORT**: the mode, rule counts, warnings, conflicts, every
    selector that was not translated, learned-rule status and the fixed list of
-   advisory gaps.
+   advisory gaps. By default the fixed advisory list is replaced by one
+   closing `summary:` line: the number of command rules emitted into the
+   generated rules file (not a count of rules verified active at runtime),
+   the number of literal `not translated:` diagnostics (other omissions keep
+   their own lines and are not in this count), and how many advisory notes
+   were hidden. Every other line,
+   including all `WARNING:`, `conflict:`, `not translated:`, mode and
+   `autonomy:` lines, is printed unchanged. Add `--verbose` to the generator or
+   the installer to print the full advisory list as before; the rules, the TOML
+   snippet, standard error and any written bytes are the same either way.
 
 The generator prints the complete output, so you can review everything before
 anything is installed. Diagnostics name fields and indexes, never raw input
@@ -585,9 +594,10 @@ execpolicy files against a command”; this is not a session test.
 
 ## Non-enforcement gaps
 
-The generator lists these in every coverage report. Treat each as advisory,
-that is, a soft guardrail relying on the agent following rule text
-(`templates/rule_block.md`) and not on Codex.
+The generator lists these in every verbose coverage report. Treat each as
+advisory, that is, a soft guardrail relying on the agent following rule text
+(`templates/rule_block.md`) and not on Codex. Without `--verbose` the report
+counts them in its `summary:` line instead of printing them; they still apply.
 
 - Mode semantics: `strict`'s two confirmations and `normal`'s single approval
   are advisory. Codex only shows its own native prompt for `prompt` rules.

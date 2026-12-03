@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Translate agent-permission.toml into Codex rules, a profile snippet and a report.
 
-Usage: python3 -B tools/generate_codex.py [--config agent-permission.toml]
+Usage: python3 -B tools/generate_codex.py [--config agent-permission.toml] [--verbose]
 (--config defaults to ./agent-permission.toml). Standard library only (Python 3.11 or newer). Prints three blocks to stdout
 (rules text, TOML snippet for manual merge, coverage report) and writes
-nothing. Diagnostics name fields and indexes, never raw input values. The
+nothing. The report ends in one summary line; --verbose prints the advisory notes instead. Diagnostics name fields and indexes, never raw input values. The
 design and its limits are in docs/adapters_codex.md.
 """
 
@@ -312,6 +312,20 @@ def code_exec_warning(cfg, items, note, stricter=()):
         f"hit a separate ask or prompt rule. {note} Top-level acknowledge_code_exec = true silences only this "
         "warning; rules are not changed."
     ]
+
+
+def summary_line(translated, untranslated, hidden):
+    """The default report's closing line in place of the advisory list; --verbose prints the list instead."""
+    return (f"summary: {translated} emitted (in the generated config only; active runtime rules not verified); "
+            f"{untranslated} 'not translated:' diagnostic(s) (other omissions are shown in their own lines); "
+            f"{hidden} advisory note(s) hidden (rerun with --verbose for the full list)")
+
+
+def reports(lines, advisories, translated, untranslated):
+    """(full report, default report): the same lines, ending in the advisory list or in one summary line."""
+    full = lines + ["advisory: " + g for g in advisories]
+    brief = lines + [summary_line(translated, untranslated, len(advisories))]
+    return "\n".join(full) + "\n", "\n".join(brief) + "\n"
 
 
 def read_config(path):
@@ -648,10 +662,10 @@ def translate(cfg, now, autonomy=None):
     report += hosts_added
     report += ["not translated: " + g for g in gaps]
     report += notes
-    report += ["advisory: " + g for g in FIXED_GAPS]
+    full, brief = reports(report, FIXED_GAPS, f"{len(ordered)} command rule(s)", len(gaps))
     return SimpleNamespace(
         rules="\n".join(rules) + "\n", snippet="\n".join(snippet) + "\n",
-        report="\n".join(report) + "\n", warnings=warnings,
+        report=full, brief=brief, warnings=warnings,
     )
 
 
@@ -677,13 +691,17 @@ def build(path, now=None, autonomy=False, destinations=()):
     return translate(cfg, now, auto)
 
 
+VERBOSE_HELP = "print the full coverage report with every advisory note (default: one summary line instead)"
+
+
 def block(title, body):
     return f"----- BEGIN {title} -----\n{body}----- END {title} -----\n"
 
 
-def render(result):
+def render(result, verbose=False):
+    report = result.report if verbose else result.brief
     return "\n".join(
-        (block("RULES", result.rules), block("TOML SNIPPET", result.snippet), block("COVERAGE REPORT", result.report))
+        (block("RULES", result.rules), block("TOML SNIPPET", result.snippet), block("COVERAGE REPORT", report))
     )
 
 
@@ -691,6 +709,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Print Codex rules, profile snippet and coverage report.")
     parser.add_argument("--config", default=DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
     parser.add_argument("--autonomy", action="store_true", help="opt in to autonomy approval and filesystem keys for the TOML mode")
+    parser.add_argument("--verbose", action="store_true", help=VERBOSE_HELP)
     args = parser.parse_args(argv)
     try:
         result = build(args.config, autonomy=args.autonomy)
@@ -700,7 +719,7 @@ def main(argv=None):
         return 1
     if getattr(sys.stdout, "reconfigure", None):
         sys.stdout.reconfigure(encoding="utf-8")
-    sys.stdout.write(render(result))
+    sys.stdout.write(render(result, args.verbose))
     for warning in result.warnings:
         print(f"WARNING: {warning}", file=sys.stderr)
     return 0
