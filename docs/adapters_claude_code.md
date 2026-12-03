@@ -546,7 +546,7 @@ output is BASE and unchanged, except for presets.
   `always_deny` and protections are preserved. The sandbox stays enabled with
   protection, kept for the shell guard; built-in exceptions and merged
   settings can still exempt tools, so `full` is bounded by the sandbox but
-  not absolute. With protection, `sandbox.failIfUnavailable` is `true`
+  not absolute. No fallback is generated. With protection, `sandbox.failIfUnavailable` is `true`
   (documented since Claude Code `2.1.83`; strict sandbox mode): when honored,
   Claude Code refuses to start instead of running commands unsandboxed. This
   is a native fail-closed when honored, not a guarantee: the documented
@@ -677,7 +677,8 @@ commands that need to run outside the sandbox, such as `git push`, instead of
 asking. If it hurts normal use, the defaults will be adjusted together.
 
 The real-session runtime check for R4 is pending, and no prompt count is
-claimed.
+claimed. The synthetic runtime check is pending too, also with no prompt
+count.
 
 ## Non-enforcement gaps
 
