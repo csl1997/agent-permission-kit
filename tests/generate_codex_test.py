@@ -652,6 +652,64 @@ class AutonomyTest(unittest.TestCase):
         for rel in ("agent-permission.toml", "AGENTS.md", ".codex/rules", ".codex/config.toml"):
             self.assertEqual("read", profile["filesystem"][":workspace_roots"][rel], rel)
         self.assertIn("control-plane protection keeps the workspace sandbox", result.report)
+        lines = [l for l in result.report.splitlines() if l.startswith("network:")]
+        self.assertEqual(1, len(lines), result.report)
+        self.assertIn("offline", lines[0])
+
+    def test_protected_full_mode_only_enables_unproxied_network(self):
+        text = 'mode = "full"\nworkspaces = ["/fake/apk-ws"]\n'
+        result = self.build(text, autonomy=True, destinations=("/fake/dest/agent_permission_kit.rules",))
+        data = tomllib.loads(result.snippet)
+        self.assertEqual("agent_permission_kit", data["default_permissions"])
+        self.assertEqual("never", data["approval_policy"])
+        self.assertNotIn("network_proxy", data.get("features", {}))
+        profile = data["permissions"]["agent_permission_kit"]
+        self.assertIs(True, profile["network"]["enabled"])
+        self.assertNotIn("domains", profile["network"])
+        fs = profile["filesystem"]
+        for rel in G.CONTROL_PLANE:
+            self.assertEqual("read", fs[":workspace_roots"][rel], rel)
+        self.assertEqual("read", fs["/fake/dest/agent_permission_kit.rules"])
+        lines = [l for l in result.report.splitlines() if l.startswith("network:")]
+        self.assertEqual(1, len(lines), result.report)
+        self.assertIn("network fields omitted", lines[0])
+        self.assertIn("direct", lines[0])
+        self.assertRegex(lines[0], r"(?i)conditional|\bif\b|\bwhen\b|\bunless\b")
+
+    def test_protected_full_allow_domains_without_allowed_domains_uses_proxy_allowlist(self):
+        text = 'mode = "full"\nworkspaces = ["/fake/apk-ws"]\n[always_allow]\ndomains = ["extra.example.com"]\n'
+        result = self.build(text, autonomy=True)
+        data = tomllib.loads(result.snippet)
+        self.assertEqual("agent_permission_kit", data["default_permissions"])
+        self.assertEqual("never", data["approval_policy"])
+        self.assertIs(True, data["features"]["network_proxy"])
+        network = data["permissions"]["agent_permission_kit"]["network"]
+        self.assertIs(True, network["enabled"])
+        self.assertEqual({"extra.example.com": "allow"}, network["domains"])
+        self.assertEqual("read", data["permissions"]["agent_permission_kit"]["filesystem"][":workspace_roots"]["agent-permission.toml"])
+        lines = [l for l in result.report.splitlines() if l.startswith("network:")]
+        self.assertEqual(1, len(lines), result.report)
+        self.assertIn("allowlist", lines[0])
+
+    def test_protected_full_explicit_empty_allow_domains_stays_offline(self):
+        text = 'mode = "full"\nworkspaces = ["/fake/apk-ws"]\n[always_allow]\ndomains = []\n'
+        data = self.snippet(text)
+        self.assertEqual("agent_permission_kit", data["default_permissions"])
+        self.assertEqual("never", data["approval_policy"])
+        self.assertNotIn("network_proxy", data.get("features", {}))
+        network = data["permissions"]["agent_permission_kit"]["network"]
+        self.assertIs(False, network["enabled"])
+        self.assertNotIn("domains", network)
+
+    def test_normal_mode_only_stays_offline(self):
+        data = self.snippet('mode = "normal"\nworkspaces = ["/fake/apk-ws"]\n')
+        self.assertEqual("agent_permission_kit", data["default_permissions"])
+        self.assertEqual("on-request", data["approval_policy"])
+        self.assertEqual("user", data["approvals_reviewer"])
+        self.assertNotIn("network_proxy", data.get("features", {}))
+        network = data["permissions"]["agent_permission_kit"]["network"]
+        self.assertIs(False, network["enabled"])
+        self.assertNotIn("domains", network)
 
     def test_full_keeps_workspace_profile_with_network_keys(self):
         for text in (config(mode="full"), config(mode="full", deny={"domains": ["x.example.com"]})):
@@ -684,6 +742,7 @@ class AutonomyTest(unittest.TestCase):
         for needle in ("fakecli", "fakeother", "network", "control-plane", "codex_allow_outside_sandbox"):
             self.assertIn(needle, line, needle)
         self.assertIn("outside the sandbox", line.lower())
+        self.assertIn("execution is not guaranteed", line)
         rules = rules_in(result.rules)
         self.assertNotIn("allow", rules.values())
         self.assertEqual({("fakebad",): "forbidden"}, rules)

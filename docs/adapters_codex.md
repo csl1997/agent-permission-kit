@@ -333,7 +333,10 @@ see [Profile path and proxy domain limits](#profile-path-and-proxy-domain-limits
 - The `network_proxy` feature and the `network.domains` table are emitted
   whenever the native domain table is nonempty, including a deny-only table.
 - `network.enabled` is `true` only if at least one host is `allow`; otherwise
-  (including no domains or a deny-only table) it is `false`.
+  (including no domains or a deny-only table) it is `false`, so omitted network
+  fields stay offline, without `--autonomy` and in `normal`. The one exception
+  is protected full under `--autonomy` with no network policy at all; see
+  [Per mode](#per-mode).
 - Network limits apply only to commands that run in the sandbox. Commands
   allowed by an `allow` rule run outside it. Domain matchers inside dangerous
   categories are not enforceable.
@@ -375,18 +378,38 @@ python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --autonom
 | --- | --- |
 | `strict` | Comment-only. No sandbox, approval, root or domain keys; nothing is claimed as active. |
 | `normal` | `approval_policy = "on-request"`, `approvals_reviewer = "user"`, the existing profile, plus read-only entries for the control plane. |
-| `full` (default, control-plane protection on) | Protected full: the existing workspace profile (your roots and network settings), `approval_policy = "never"`, `approvals_reviewer = "user"`, plus native read-only entries for the control plane. Commands stay in the workspace sandbox. |
+| `full` (default, control-plane protection on) | Protected full: the existing workspace profile (your roots and network settings), `approval_policy = "never"`, `approvals_reviewer = "user"`, plus native read-only entries for the control plane. Commands stay in the workspace sandbox. Network: see the three cases below. |
 | `full` with `[autonomy] protect_control_plane = false` and explicit network settings | The workspace profile is still kept with `approval_policy = "never"`, so network access is not silently widened; no read-only entries. |
 | `full` with `[autonomy] protect_control_plane = false` and no explicit network settings | Unsandboxed full: `default_permissions = ":danger-full-access"`, `approval_policy = "never"`, `approvals_reviewer = "user"`. Unrestricted filesystem writes and network access; workspace roots and network domains are not applied. |
 
-"Explicit network settings" means a `network.allowed_domains` key is present,
-**including an empty list**, or any `always_allow` or `always_deny` domain
-exists. So the raw template, edited only to `mode = "full"`, stays protected
-and offline: protection is on by default and its `allowed_domains = []` keeps
-the workspace profile with network disabled. Only the combination of the
-opt-out and no explicit network settings goes unsandboxed; the report states
-that consequence once (commands run outside the sandbox and can modify the
-control-plane files).
+"Explicit network settings" means a `network.allowed_domains` key or an
+`always_allow.domains` key is present, **including an empty list**, or any
+`always_deny` domain exists. So the raw template, edited only to
+`mode = "full"`, stays protected and offline: protection is on by default and
+its `allowed_domains = []` keeps the workspace profile with network disabled.
+Only the combination of the opt-out and no explicit network settings goes
+unsandboxed; the report states that consequence once (commands run outside the
+sandbox and can modify the control-plane files).
+
+Network in sandboxed full. Natively, `permissions.<name>.network.enabled` is
+a boolean and `features.network_proxy` is off by default (Configuration
+reference); the domain table applies through that proxy. The exception to the
+offline default is the first case:
+
+- **Fields omitted** (protected full, no explicit network settings): the
+  profile gets `network.enabled = true` with no `[features] network_proxy`
+  key and no `network.domains` table, and no proxy override. Sandboxed
+  commands get direct outbound network, unless an existing base config layer
+  or a managed policy already enables the network proxy, in which case that
+  proxy still applies. Runtime unverified.
+- **Offline** (an explicit key with no effective allowed host: an empty
+  `allowed_domains` or `always_allow.domains`, a deny-only table, or every
+  allowed host also denied): `network.enabled = false`; a deny-only table
+  still emits the proxy feature and `deny` entries.
+- **Allowlist** (at least one usable exact host from `allowed_domains` or
+  `always_allow.domains`): `[features] network_proxy = true`,
+  `network.enabled = true` and the generated `network.domains` allowlist. The
+  report keeps the per-host lines and deny-wins notes.
 
 `approval_policy = "never"` means Codex never asks. Per the `codex --help`
 text for `-a` in `codex-cli 0.172.0`: "Never ask for user approval. Execution
@@ -435,10 +458,11 @@ command_prefixes = [["example-tool", "sync"]]
   command, and a matching `forbidden` rule still wins (strictest decision:
   `forbidden` > `prompt` > `allow`).
 - Unlisted `always_allow` prefixes are not emitted; they are reported once in
-  a single `conflict:` line, and those commands still run sandboxed without
-  approval. Resolve it by removing the `always_allow` entry, or, after
-  review, explicitly listing the exact prefix in
-  `codex_allow_outside_sandbox`.
+  a single `conflict:` line. Matching commands get no `allow` rule and are
+  attempted under the kept sandbox policy without approval; execution is not
+  guaranteed, since the sandbox may block their writes or network access.
+  Resolve it by removing the `always_allow` entry, or, after review,
+  explicitly listing the exact prefix in `codex_allow_outside_sandbox`.
 - In other modes and in unsandboxed full the field is validated and has no
   effect; the report says so.
 - This is not the global opt-out. `protect_control_plane = false` changes the
@@ -514,10 +538,15 @@ enforcement is unverified:
    full snippet, under the version in use.
 3. A `forbidden` rule still blocks in that combination: `approval_policy =
    "never"` with the exact `:danger-full-access` profile.
-4. Protected full: the read-only control-plane entries and the network
-   setting are enforced for sandboxed commands under `approval_policy =
-   "never"`, and a `codex_allow_outside_sandbox` prefix actually runs outside
-   the sandbox while other commands stay inside. Pending.
+4. Protected full: the read-only control-plane entries are enforced for
+   sandboxed commands under `approval_policy = "never"`, and a
+   `codex_allow_outside_sandbox` prefix actually runs outside the sandbox
+   while other commands stay inside. Pending.
+5. Protected full network, one case each: fields omitted (direct network
+   with `network.enabled = true` and no proxy key, and whether an existing
+   base-layer or managed proxy still applies), an explicit empty list
+   (offline), and an allowlist (only listed hosts through the proxy).
+   Pending; nothing here is claimed as verified.
 
 R3 (runtime measurement of these behaviors) has not been measured.
 
@@ -532,7 +561,8 @@ execpolicy files against a command”; this is not a session test.
   `:danger-full-access`, `extends`, and incompatibility with `sandbox_mode`);
   “Filesystem permissions” (`workspace_roots`, `filesystem`, `:workspace_roots`,
   literal `read`); and “Network permissions” (`features.network_proxy`,
-  `network.enabled`, `network.domains`).
+  `network.enabled`, `network.domains`; checked at lines 346-378 of the
+  fetched `permissions.md`).
 - [Rules](https://developers.openai.com/codex/rules.md): "Understand rule
   fields" (an `allow` decision runs out of the sandbox, universally; the
   strictest decision wins: `forbidden` > `prompt` > `allow`).
@@ -543,10 +573,12 @@ execpolicy files against a command”; this is not a session test.
   roots” (inherited workspace safeguards), and “Automatic approval reviews”
   (`approvals_reviewer`: `user` and `auto_review`).
 - [Configuration reference](https://developers.openai.com/codex/config-reference.md)
-  (`approval_policy`).
-- `codex --help` (`codex-cli 0.172.0`): `-a never` "Never ask for user
-  approval. Execution failures are immediately returned to the model"; `-s`
-  takes legacy sandbox names.
+  (`approval_policy`; `permissions.<name>.network.enabled`, a boolean; and
+  `features.network_proxy`, off by default).
+- `codex --help` (`codex-cli 0.172.0`): `--config` takes TOML overrides;
+  `-a never` "Never ask for user approval. Execution failures are immediately
+  returned to the model"; `-s` takes legacy sandbox names. This is help text,
+  not a runtime check.
 - [Configuration schema](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/core/config.schema.json)
   and [permission-profile compiler](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/core/src/config/permissions.rs)
   at tag `rust-v0.172.0`.

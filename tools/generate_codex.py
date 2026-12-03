@@ -245,6 +245,8 @@ def parse(data, base):
         mode=mode, roots=list(dict.fromkeys(roots)), root_info=root_info, domains=domains,
         allow=allow, deny=deny, cats=cats, learned=learned, ack=ack,
         net_explicit=isinstance(network, dict) and "allowed_domains" in network,
+        # Raw presence, even an empty list; used only by the full-autonomy network decision.
+        allow_domains_explicit=isinstance(data.get("always_allow"), dict) and "domains" in data["always_allow"],
     )
 
 
@@ -473,9 +475,12 @@ def autonomy_translate(cfg, auto, explicit_net, unsandboxed):
 
 def translate(cfg, now, autonomy=None):
     want, conflicts, covered, prompts, emitted, skipped = {}, set(), [], {}, {}, {}
-    explicit_net = cfg.net_explicit or bool(cfg.allow["domains"] or cfg.deny["domains"])
+    # Only full autonomy reads explicit_net; a present always_allow.domains key, even [], counts as a network policy.
+    explicit_net = cfg.net_explicit or cfg.allow_domains_explicit or bool(cfg.deny["domains"])
     full_auto = autonomy is not None and cfg.mode == "full"
     unsandboxed = full_auto and not autonomy.protect and not explicit_net
+    # Protected full without any network policy: enable the profile network and leave the proxy to existing layers.
+    network_default_on = full_auto and autonomy.protect and not explicit_net
     allow_items, full_notes = list(enumerate(cfg.allow["command_prefixes"])), []
     if unsandboxed:
         allow_items = []
@@ -497,10 +502,11 @@ def translate(cfg, now, autonomy=None):
             listed = ", ".join(f"[{i}] {safe(list(a))}" for i, a in unresolved)
             full_notes.append(
                 f"conflict: Codex full always_allow.command_prefixes {listed}: a native allow rule runs the command "
-                f"outside the sandbox, bypassing the kept {' and '.join(kept_by)}; not emitted (the commands still "
-                "run sandboxed without approval). Options: keep the sandbox controls (remove the entry), or have the "
-                "owner list an exact prefix in top-level codex_allow_outside_sandbox to accept running it outside "
-                "the sandbox")
+                f"outside the sandbox, bypassing the kept {' and '.join(kept_by)}; not emitted (matching commands "
+                "get no allow rule and are attempted under the kept sandbox policy without approval; execution is "
+                "not guaranteed, since the sandbox may block their writes or network access). Options: keep the "
+                "sandbox controls (remove the entry), or have the owner list an exact prefix in top-level "
+                "codex_allow_outside_sandbox to accept running it outside the sandbox")
     allows = [a for _, a in allow_items]
 
     def add(argv, decision, source):
@@ -555,7 +561,7 @@ def translate(cfg, now, autonomy=None):
     allowed = list(dict.fromkeys([*cfg.domains, *cfg.allow["domains"]]))
     table = {h: "allow" for h in allowed}
     table.update({h: "deny" for h in dict.fromkeys(cfg.deny["domains"])})
-    enabled = "allow" in table.values()
+    enabled = network_default_on or "allow" in table.values()
     snippet = [f'default_permissions = "{PROFILE}"', ""]
     if table:
         snippet += ["[features]", "network_proxy = true", ""]
@@ -575,6 +581,22 @@ def translate(cfg, now, autonomy=None):
         else:
             snippet[1:1] = head
             snippet += ["", *fs_tables]
+    if full_auto and not unsandboxed:
+        # Exactly one summary line for sandboxed full; the per-host lines below keep the detail.
+        if network_default_on:
+            auto_report.append(
+                "network: network fields omitted: network.enabled = true, no proxy key or domain table; sandboxed "
+                "commands get direct outbound network unless an existing config layer or managed policy enables "
+                "the proxy (runtime unverified)")
+        elif not enabled:
+            auto_report.append(
+                "network: offline: no effective allowed hosts (empty or absent allowlists, or every host denied); "
+                "profile network.enabled = false for sandboxed commands")
+        else:
+            n = sum(1 for d in table.values() if d == "allow")
+            auto_report.append(
+                f"network: generated allowlist: {n} exact host(s) allowed through features.network_proxy for "
+                "sandboxed commands; per-host and deny-wins details are listed separately")
 
     hosts_added = [] if not applied else [f"always_allow.domains[{i}]: also denied; deny wins" if table[h] == "deny" else
                    f"always_allow.domains[{i}]: exact host added to the profile network allowlist (sandboxed commands only)"
