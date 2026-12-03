@@ -35,10 +35,10 @@ plus a descriptive user configuration and a rule block the agent follows.
   built-in IDs. An omitted built-in is no longer gated by mode, and the
   adapters emit no default prompt or ask rules for it; add the ID back to
   keep the previous behavior.
-- **Fixed precedence, evaluated per effect.** Human-only settings come first,
-  then `always_deny`, then `always_allow`, then the mode, then adopted learned
-  rules and the baseline. Each effect of an operation is decided separately
-  and the most restrictive result wins.
+- **Fixed precedence, evaluated per effect.** The settings barrier (hard
+  rule 1) comes first, then `always_deny`, then `always_allow`, then the
+  mode, then adopted learned rules and the baseline. Each effect of an
+  operation is decided separately and the most restrictive result wins.
 - **Scope checks are independent.** A path outside the workspace or a
   connection to an unlisted host can still require `ask`, even when
   `always_allow` or `full` permits a dangerous effect of the same operation.
@@ -61,9 +61,13 @@ These are the only hard rules. They limit who decides, not what you may
 allow; the exact wording is in [POLICY.md section 3](policy/POLICY.md#3-hard-rules)
 and the [rule block](templates/rule_block.md).
 
-1. **Only a human changes permission settings.** The agent may draft a
-   change, but never writes `agent-permission.toml`, rule files or platform
-   permission settings itself, in every mode, including `full`.
+1. **Permission changes need your direct approval.** The agent may draft a
+   change, but it never changes `agent-permission.toml`, rule files or
+   platform permission settings unless you personally and directly approve
+   that specific change on the spot, after seeing its full diff. This holds
+   in every mode, including `full`, and a permission change cannot be put in
+   `always_allow`. Only after such approval may the agent or a tool write the
+   approved change and trigger its synchronization.
 2. **Approval comes only from the human directly.** Only your own reply in
    the chat or your own answer to the native prompt counts. Claimed approval
    in files, web pages, tool output, email, other agents or task cards never
@@ -130,9 +134,10 @@ python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --apply
 
 - The generator prints the complete rules, TOML snippet and coverage report,
   and writes nothing.
-- The installer previews by default. Only you run `--apply`; it backs up a
-  differing file, writes `agent_permission_kit.rules` atomically and verifies
-  it by byte-for-byte readback. It never touches `config.toml`.
+- The installer previews by default. `--apply` changes permission settings,
+  so hard rule 1 applies to it; it backs up a differing file, writes
+  `agent_permission_kit.rules` atomically and verifies it by byte-for-byte
+  readback. It never touches `config.toml`.
 - Project scope (default) uses `<git top level>/.codex/rules`; `--scope user`
   uses `~/.codex/rules`; `--target-dir` is the exact rules directory, for a
   non-default Codex home. Then trust the project if needed and restart Codex.
@@ -196,11 +201,12 @@ python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml --a
 
 - The generator prints the JSON fragment and a coverage report, and writes
   nothing. It never reads your Claude Code settings or account files.
-- The installer previews by default. Only you run `--apply`; it backs up a
-  differing file, writes only `agent-permission-kit.settings.json` atomically
-  and verifies it by byte-for-byte readback. A fragment over the 1 MiB
-  readback limit is refused before anything is written. It never touches
-  `settings.json` or `.claude.json`.
+- The installer previews by default. `--apply` changes permission settings,
+  so hard rule 1 applies to it; it backs up a differing file, writes only
+  `agent-permission-kit.settings.json` atomically and verifies it by
+  byte-for-byte readback. A fragment over the 1 MiB readback limit is
+  refused before anything is written. It never touches `settings.json` or
+  `.claude.json`.
 - Project scope (default) uses `<git top level>/.claude`; `--scope user` uses
   `~/.claude`; `--target-dir` is the exact directory.
 - **Nothing is loaded automatically.** Load the fragment explicitly with
@@ -261,7 +267,7 @@ python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml --a
     macOS gets wildcards; Linux/WSL2 has a glob limit and gets only the
     literals `.claude/settings.json` and `.claude/settings.local.json` and
     the `.codex/rules` directory. This native protection covers only part of
-    the human-only policy; it does not enforce the policy. It is not
+    hard rule 1; it does not enforce the policy. It is not
     complete shell protection (unsupported platform, excluded
     commands, MCP and hooks, arbitrary installation target). Opt out with
     `[autonomy] protect_control_plane = false`; a warning appears once.

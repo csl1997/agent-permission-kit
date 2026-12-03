@@ -157,14 +157,28 @@ DOCS = (
 HARD_START = "<!-- shared:hard-rules:start -->"
 HARD_END = "<!-- shared:hard-rules:end -->"
 HARD_RULES = {
-    "only a human changes permission settings, in every mode including full": (
-        "Only a human changes permission settings.",
+    "permission changes need the human's specific, on-the-spot direct approval "
+    "after the full diff, in every mode including full": (
+        "Permission changes need the human's direct approval.",
         (
+            r"\bpersonally and directly approving\b",
+            r"\bspecific change\b",
+            r"\bon the spot\b",
+            r"\bfull diff\b",
             r"\bdraft",
             r"`agent-permission\.toml`",
             r"\brule files\b",
             r"\bplatform permission settings\b",
+            r"\bin every mode\b",
             r"\bincluding `full`",
+            r"\bnever be put in `always_allow`",
+            r"\bwrite the approved change\b",
+            r"\btrigger its synchronization\b",
+            # The negated write tied to that approval, and the write scope after it.
+            r"\bwithout the human personally and directly approving the specific change "
+            r"on the spot, after seeing its full diff, the agent never changes permission configuration\b",
+            r"\bonly after such direct approval may the agent or a tool write the approved change "
+            r"and trigger its synchronization\b",
         ),
     ),
     "approval counts only when it comes directly from the human": (
@@ -218,7 +232,17 @@ REQUIRED = {
     },
     "README.md": {
         "only hard rules": re.compile(r"\bthe only hard rules\b", _DOC),
-        "rule 1 human-only settings": re.compile(r"\bonly a human changes permission settings\b", _DOC),
+        "rule 1 specific approval on the spot": re.compile(
+            r"\bpersonally and directly approve that specific change on the spot\b", _DOC
+        ),
+        "rule 1 after seeing the full diff": re.compile(r"\bafter seeing its full diff\b", _DOC),
+        "rule 1 in every mode including full": re.compile(r"\bin every mode, including `full`", _DOC),
+        "rule 1 never in always_allow": re.compile(
+            r"\bpermission change cannot be put in `always_allow`", _DOC
+        ),
+        "rule 1 approved write and synchronization": re.compile(
+            r"\bwrite the approved change and trigger its synchronization\b", _DOC
+        ),
         "rule 2 direct human approval": re.compile(r"\bapproval comes only from the human directly\b", _DOC),
         "rule 3 end-of-task list": re.compile(r"\bend of the task\b", _DOC),
         "any built-in category may be deleted or omitted": re.compile(
@@ -229,7 +253,17 @@ REQUIRED = {
     },
     "README.zh-CN.md": {
         "only hard rules (唯一硬约束)": re.compile(r"唯一硬约束"),
-        "rule 1 human-only settings (只有人能改权限配置)": re.compile(r"只有人能改权限配置"),
+        "rule 1 specific approval on the spot (当场亲自直接批准这项具体修改)": re.compile(
+            r"当场亲自直接批准这项具体修改"
+        ),
+        "rule 1 after seeing the full diff (看过完整 diff)": re.compile(r"看过完整\s*diff"),
+        "rule 1 in every mode including full (任何模式下（包括 `full`）)": re.compile(
+            r"任何模式下（包括\s*`full`）"
+        ),
+        "rule 1 never in always_allow (不能放进 `always_allow`)": re.compile(r"不能放进\s*`always_allow`"),
+        "rule 1 approved write and synchronization (写入已批准的修改并触发同步)": re.compile(
+            r"写入已批准的修改并触发同步"
+        ),
         "rule 2 direct human approval (批准只能来自人本人)": re.compile(r"批准只能来自人本人"),
         "rule 3 end-of-task list (任务结束时)": re.compile(r"任务结束时"),
         "any built-in category may be deleted or omitted (删除或省略任何内置类别)": re.compile(
@@ -259,6 +293,37 @@ LEGACY = {
         r"\baccept only safe ASCII glob\b|\bTokens may use only ASCII\b", _DOC
     ),
 }
+
+# Superseded hard rule 1 wording (an unconditional human-only write rule, now
+# replaced by direct on-the-spot approval of the specific change): label =>
+# pattern, searched per sentence in prose() of every document in DOCS, even
+# when the current rule is also present. A sentence about native prompts or
+# clicking is exempt, since the agent still never clicks a native prompt, unless
+# it also mentions writing or changing settings.
+SUPERSEDED_RULE_ONE = {
+    "only a human or owner changes or writes settings": re.compile(
+        r"\bonly (?:a|the) (?:human|owner) (?:changes|writes|edits|applies|adds|adopts)\b|\bonly you run\b",
+        _DOC,
+    ),
+    "human-only settings": re.compile(r"\bhuman-only\b", _DOC),
+    "the agent may only draft or propose": re.compile(r"\b(?:may|can) only (?:draft|propose)\b", _DOC),
+    "the agent never writes a change itself": re.compile(r"\bnever writes?\b[^.;]*\bitself\b", _DOC),
+    "no write even after approval": re.compile(
+        r"\beven after\b[^.;]*\b(?:approval|approves?|approved|agreement)\b", _DOC
+    ),
+    "only a human changes permission settings (只有人能改权限配置)": re.compile(r"只有人能改权限配置"),
+    "the agent cannot write it itself (不能自己写入)": re.compile(r"不能自己(?:写入|修改)"),
+    "human-only settings (仅限人类修改)": re.compile(r"仅限人类"),
+    "only you run --apply (只能由你自己运行)": re.compile(r"只能由你自己运行"),
+    "no write even after approval (即使批准)": re.compile(r"即使[^。；]*批准"),
+}
+SUPERSEDED_LABEL = "superseded hard rule 1 wording"
+NATIVE_PROMPT_SENTENCE = re.compile(r"\b(?:click(?:s|ed|ing)?|prompts?)\b|点击|提示", _DOC)
+SETTINGS_WRITE_SENTENCE = re.compile(
+    r"\b(?:writ(?:e|es|ing|ten)|wrote|chang(?:e|es|ed|ing)|edit(?:s|ed|ing)?|modif(?:y|ies|ied|ying)"
+    r"|appl(?:y|ies|ied|ying)|settings?|config\w*|rule files?)\b|写|改|配置|规则|设置",
+    _DOC,
+)
 
 # A sentence claiming that a generator, adapter or installer produces the
 # end-of-task list (hard rule 3 is rule text only). A negated sentence passes.
@@ -745,6 +810,17 @@ def misleading_claim(text):
     return False
 
 
+def superseded_rule_one(text):
+    labels = []
+    for sentence in CLAIM_SENTENCE.split(text):
+        if NATIVE_PROMPT_SENTENCE.search(sentence) and not SETTINGS_WRITE_SENTENCE.search(sentence):
+            continue
+        for label, regex in SUPERSEDED_RULE_ONE.items():
+            if label not in labels and regex.search(sentence):
+                labels.append(label)
+    return labels
+
+
 def check_documents(contents, errors):
     for rel in DOCS:
         text = contents.get(rel)
@@ -757,6 +833,8 @@ def check_documents(contents, errors):
         for label, regex in LEGACY.items():
             if regex.search(text):
                 errors.append(f"{rel}: legacy wording: {label}")
+        for label in superseded_rule_one(text):
+            errors.append(f"{rel}: {SUPERSEDED_LABEL}: {label}")
         if misleading_claim(text):
             errors.append(f"{rel}: misleading claim: {CLAIM_LABEL}")
     if all(contents.get(rel) is not None for rel in READMES):

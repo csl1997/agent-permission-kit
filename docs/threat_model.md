@@ -9,10 +9,11 @@ local user, a compromised OS or platform, and attacks on the model provider.
 
 The owner's settings are the final decision and are not treated as a threat.
 The three hard rules ([POLICY.md section 3](../policy/POLICY.md#3-hard-rules))
-limit who decides, not what the owner may allow: only a human changes
-permission settings, approval counts only when it comes directly from the
-human, and dangerous operations allowed automatically are listed at the end
-of the task. Everything else is a default the owner can change.
+limit who decides, not what the owner may allow: permission settings change
+only after the human has seen the full diff and directly approved that
+specific change on the spot, approval counts only when it comes directly
+from the human, and dangerous operations allowed automatically are listed at
+the end of the task. Everything else is a default the owner can change.
 
 ## Threats
 
@@ -33,11 +34,14 @@ Untrusted text tries to obtain sweeping approval or to pose as the owner.
 The agent widens its own permissions by editing configuration, rule files or
 platform settings.
 
-- Mitigation: hard rule 1, the human-only constraint in every mode including
-  `full`; the agent may only draft proposals; learning is suggestions only and
-  excludes dangerous categories by default.
+- Mitigation: hard rule 1, in every mode including `full`: a permission
+  change needs the owner's direct, on-the-spot approval of that specific
+  change after seeing its full diff, and can never be put in `always_allow`;
+  without it the agent drafts proposals only; learning is suggestions only
+  and excludes dangerous categories by default.
 - Residual: compliance rests on rule text. If configuration files are
-  writable by the agent, nothing technical stops an edit.
+  writable by the agent, nothing technical stops an edit, approved or not.
+  An owner may also approve a diff without reading it.
 
 ### 3. Compound command smuggling
 

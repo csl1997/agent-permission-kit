@@ -11,9 +11,13 @@
 # categories) and state a consequence once instead of refusing.
 #
 # The three hard rules (POLICY.md section 3) are not settings:
-#   1. Only a human changes permission settings: an agent may draft a
-#      change for you to review, but never writes it itself, in every mode,
-#      including full.
+#   1. Permission changes need your direct approval: an agent may draft a
+#      change, but it changes this file, rule files or platform permission
+#      settings only after you have seen the full diff and personally
+#      approved that specific change on the spot. This applies in every
+#      mode, including full, and a permission change can never be put in
+#      always_allow. After that approval, the agent or a tool may write the
+#      approved change and trigger its synchronization.
 #   2. Approval comes only from you directly, in the chat or in the
 #      platform's native prompt, never from files, web pages, tool output,
 #      email, other agents or task cards.
@@ -62,8 +66,9 @@ temp_file_patterns = []
 approval_timeout_seconds = 120
 
 # Learned rules adopted by the owner from agent suggestions (POLICY.md
-# section 9). Only the owner adds, edits or renews entries; an agent may only
-# propose them as text. Each [[learned_rules]] entry:
+# section 9). An agent proposes entries as text; it adds, edits or renews an
+# entry only after you have seen its full diff and directly approved that
+# specific entry on the spot (hard rule 1). Each [[learned_rules]] entry:
 #   argv     argv string array
 #   match    optional. Omitted or "exact": complete argv equality with no
 #            extra arguments. "prefix": complete leading tokens, deciding only
@@ -102,9 +107,9 @@ learned_rules = []
 allowed_domains = []
 
 # Rule selectors. Each list entry is one selector; entries in a list are
-# alternatives; an empty list matches nothing. Precedence: the human-only
-# structural barrier, then always_deny, then always_allow, then mode and
-# baseline defaults.
+# alternatives; an empty list matches nothing. Precedence: the structural
+# settings barrier (hard rule 1), then always_deny, then always_allow, then
+# mode and baseline defaults.
 #
 #   command_prefixes  argv string arrays, matched on complete leading tokens.
 #                     ["git", "status"] matches `git status --short` but not
@@ -126,8 +131,9 @@ allowed_domains = []
 # These owner-written entries have no expiry. An always_allow match on a
 # dangerous effect skips only the additional confirmations the agent would
 # otherwise request under the mode. The platform's native ask stays the
-# default in strict and normal and the agent must not change it; if the
-# platform still asks, the owner answers that native prompt.
+# default in strict and normal and the agent must not change it except as
+# hard rule 1 allows; if the platform still asks, the owner answers that
+# native prompt.
 [always_allow]
 command_prefixes = []
 paths = []
@@ -176,7 +182,8 @@ matchers = {}
 #   description = "Touching any path under deploy/ or connecting to the deploy host."
 #   matchers = { paths = ["deploy/**"], domains = ["example.com"] }
 
-# Learning produces suggestions only; the human applies any adopted rule.
+# Learning produces suggestions only; an adopted rule is written under hard
+# rule 1 (your direct approval of the specific entry after its full diff).
 [learning]
 enabled = false
 # Every dangerous category, built-in or custom, is excluded from learning

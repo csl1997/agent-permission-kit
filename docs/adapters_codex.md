@@ -121,15 +121,19 @@ The default is a preview. It prints the target path, whether the file is a new
 file, unchanged or differs, a unified diff, the TOML snippet and the coverage
 report, and writes nothing.
 
-### 3. Apply (owner only)
+### 3. Apply (needs your direct approval)
 
 ```sh
 python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --apply
 ```
 
-Run `--apply` yourself. The policy forbids an agent from editing rule files or
-enforcement settings to change its own permissions (POLICY.md section 3); an
-agent may only draft the command for you.
+`--apply` changes permission settings, so hard rule 1 (POLICY.md section 3)
+applies: an agent runs it only after you have seen the full diff (the
+preview prints it) and personally approved that specific change on the
+spot. Without that approval, the agent drafts the command and you run it.
+With the default `--autonomy` control-plane protection, you also perform
+approved writes to the protected files yourself for now (see
+[Relation to the core policy](#relation-to-the-core-policy)).
 
 `--apply` writes only `agent_permission_kit.rules` in the chosen rules
 directory:
@@ -366,7 +370,7 @@ running Codex (see [Pending runtime verification](#pending-runtime-verification-
 
 ```sh
 python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --autonomy          # preview
-python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --autonomy --apply  # owner only
+python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --autonomy --apply  # hard rule 1
 ```
 
 - The default is still a preview and writes nothing. The preview shows two
@@ -488,7 +492,9 @@ command_prefixes = [["example-tool", "sync"]]
 In [POLICY.md](../policy/POLICY.md) `full` removes only the mode gate:
 dangerous-category confirmations are no longer requested. It does not remove
 the separate resource-scope checks (workspace roots, unlisted hosts) or the
-structural rule that only a human changes permission settings (hard rule 1).
+structural rule that permission settings change only after the human has
+seen the full diff and directly approved that specific change on the spot
+(hard rule 1).
 The generated keys follow that: protected full keeps roots, network and
 control-plane read-only entries. The opt-outs above
 (`protect_control_plane = false`, `codex_allow_outside_sandbox`) disable
@@ -501,6 +507,13 @@ policy text, including hard rule 1.
   config file and `$CODEX_HOME/config.toml` and `rules`. Absolute paths
   containing glob characters or control characters are reported as
   unrepresentable and not emitted.
+- The default `--autonomy` protection is intended to block ordinary agent
+  file tools and sandboxed commands from writing these control-plane files,
+  so that an agent cannot bypass the approval hard rule 1 requires; for now
+  the human performs approved writes to them, and later an independent
+  approval tool running outside the sandbox could do so after live human
+  confirmation (a possible design, not a current feature). The gaps under
+  [Limits](#limits) still apply, and runtime enforcement is pending.
 - `[autonomy] protect_control_plane = false` removes these entries. The report
   warns once and names the consequence: sandboxed commands can then modify
   those files.

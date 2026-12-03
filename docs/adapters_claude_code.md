@@ -150,16 +150,20 @@ The default is a preview. It prints the target path, whether the file is a new
 file, unchanged or differs (by byte comparison only), the JSON snippet and the
 coverage report, and writes nothing.
 
-### 3. Apply (owner only)
+### 3. Apply (needs your direct approval)
 
 ```sh
 python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml --apply
 ```
 
-Run `--apply` yourself. The policy forbids an agent from editing rule files or
-enforcement settings to change its own permissions (POLICY.md section 3); an
-agent may only draft the command for you. The installer prints the same
-reminder.
+`--apply` changes permission settings, so hard rule 1 (POLICY.md section 3)
+applies: an agent runs it only after you have seen the full diff of the
+change and personally approved that specific change on the spot. Without
+that approval, the agent drafts the command and you run it. With the
+default `--autonomy` control-plane protection, you also perform approved
+writes to the protected files yourself for now (see
+[Autonomy mode](#autonomy-mode)). The installer's own next-steps text still
+tells you to run `--apply` yourself.
 
 `--apply` writes only `agent-permission-kit.settings.json` in the chosen
 directory:
@@ -576,8 +580,15 @@ output is BASE and unchanged, except for presets.
   sandbox `denyWrite`, under declared roots, the generation cwd and the
   actual TOML. macOS uses wildcards; Linux/WSL2 has a glob limit and uses
   only the literals `.claude/settings.json` and `.claude/settings.local.json`
-  and the `.codex/rules` directory. This native protection covers only part
-  of the human-only policy; it does not enforce the policy. There is no
+  and the `.codex/rules` directory. The default `--autonomy` protection is
+  intended to block ordinary agent file tools and sandboxed commands from
+  writing these control-plane files, so that an agent cannot bypass the
+  approval hard rule 1 requires; for now the human performs approved writes
+  to them, and later an independent approval tool running outside the
+  sandbox could do so after live human confirmation (a possible design, not
+  a current feature). This native protection covers only part of hard
+  rule 1; it does not enforce the policy, and its runtime behavior is
+  pending. There is no
   complete shell protection: unsupported platform, excluded commands, MCP and
   hooks fall outside it. The installer passes its exact destination file to
   the generator, so the installed fragment (and its preview) also carries an

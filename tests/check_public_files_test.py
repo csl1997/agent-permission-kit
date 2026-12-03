@@ -955,6 +955,157 @@ class CheckPublicFilesTest(unittest.TestCase):
             for word in ("only hard rules", "rule 1", "rule 2", "rule 3", "Pending"):
                 self.assertIn(word, labels, f"{rel} lacks a {word} check")
 
+    def test_rule_one_requires_specific_on_the_spot_approval_after_full_diff(self):
+        label = (
+            "permission changes need the human's specific, on-the-spot direct approval "
+            "after the full diff, in every mode including full"
+        )
+        self.assertIn(label, C.HARD_RULES)
+        heading, _ = C.HARD_RULES[label]
+        self.assertEqual("Permission changes need the human's direct approval.", heading)
+        for pattern in (
+            r"\bpersonally and directly approving\b",
+            r"\bspecific change\b",
+            r"\bon the spot\b",
+            r"\bfull diff\b",
+            r"\bincluding `full`",
+            r"\bnever be put in `always_allow`",
+            r"\bwrite the approved change\b",
+            r"\btrigger its synchronization\b",
+        ):
+            for rel in (C.POLICY, C.RULE_BLOCK):
+                contents = self.doc_contents()
+                self.edit_hard_block(contents, rel, pattern, "x")
+                self.assertIn(
+                    f"{rel}: hard rule missing or incomplete: {label}",
+                    C.check_guidance(contents),
+                    f"{pattern!r} is not enforced in {rel}",
+                )
+
+    def test_rule_one_counterexamples_rejected(self):
+        label = next(k for k in C.HARD_RULES if k.startswith("permission changes"))
+        # Approval missing, always_allow permitted, or the old unconditional rule.
+        for text, repl in (
+            ("Without the human personally and directly approving the specific change on the spot, "
+             "after seeing its full diff, the agent", "The agent"),
+            ("can never be put in `always_allow`", "may be put in `always_allow`"),
+            ("Permission changes need the human's direct approval.", "Only a human changes permission settings."),
+        ):
+            contents = self.doc_contents()
+            pattern = r"\s+".join(re.escape(word) for word in text.split())
+            self.edit_hard_block(contents, C.POLICY, pattern, repl)
+            self.assertIn(f"{C.POLICY}: hard rule missing or incomplete: {label}", C.check_guidance(contents))
+
+    def test_rule_one_negation_and_approval_scope_mutations_rejected(self):
+        label = next(k for k in C.HARD_RULES if k.startswith("permission changes"))
+        # Each keyword survives, but the negated write or the approval scope does not.
+        for pattern, repl in (
+            (r"\bthe agent never changes\b", "the agent may change"),
+            (r"\bthe agent never changes\b", "the agent changes"),
+            (r"\bthe agent never changes\b", "the agent always changes"),
+            (r"\bWithout the human\b", "With the human"),
+            (r"\bOnly after such direct approval may\b", "Before such direct approval may"),
+            (r"\bOnly after such direct approval may\b", "Even without any approval may"),
+            (r"\bOnly after such direct approval\b", "Only after any earlier approval"),
+            (r"\bmay the agent or a tool write\b", "may the agent or a tool skip and write"),
+        ):
+            for rel in (C.POLICY, C.RULE_BLOCK):
+                contents = self.doc_contents()
+                self.edit_hard_block(contents, rel, pattern, repl)
+                self.assertIn(
+                    f"{rel}: hard rule missing or incomplete: {label}",
+                    C.check_guidance(contents),
+                    f"{pattern!r} -> {repl!r} not rejected in {rel}",
+                )
+
+    def test_readmes_require_new_rule_one_elements(self):
+        expected = {
+            "README.md": ("on the spot", "full diff", "every mode", "always_allow", "synchronization"),
+            "README.zh-CN.md": ("当场", "完整 diff", "任何模式", "always_allow", "同步"),
+        }
+        for rel, words in expected.items():
+            labels = [label for label in C.REQUIRED[rel] if label.startswith("rule 1")]
+            for word in words:
+                self.assertTrue(any(word in label for label in labels), f"{rel} lacks a rule 1 {word} check")
+            self.assertFalse(any("human-only" in label or "只有人能改" in label for label in labels))
+        old = {
+            "README.md": "Only a human changes permission settings.",
+            "README.zh-CN.md": "只有人能改权限配置。",
+        }
+        for rel, sentence in old.items():
+            contents = self.doc_contents()
+            start = contents[rel].index("1. **")
+            end = contents[rel].index("2. **")
+            contents[rel] = contents[rel][:start] + f"1. **{sentence}**\n" + contents[rel][end:]
+            errors = C.check_guidance(contents)
+            self.assertTrue(any(e.startswith(f"{rel}: missing guidance: rule 1") for e in errors), errors)
+            self.assertTrue(any(e.startswith(f"{rel}: superseded hard rule 1 wording:") for e in errors), errors)
+
+    def test_superseded_rule_one_wording_rejected_alongside_valid_rule(self):
+        samples = {
+            "only a human or owner changes or writes settings": (
+                "Only a human changes permission settings.",
+                "Only the owner writes `[[learned_rules]]` entries.",
+                "Only you run `--apply`.",
+            ),
+            "human-only settings": ("Human-only settings come first.", "This covers part of the human-only policy."),
+            "the agent may only draft or propose": ("An agent may only draft the command for you.",),
+            "the agent never writes a change itself": ("The agent never writes it itself.",),
+            "no write even after approval": (
+                "The agent never changes rule files, even after approval in chat.",
+                "Even after the owner approves in chat, it must not write the settings.",
+            ),
+            "only a human changes permission settings (只有人能改权限配置)": ("只有人能改权限配置。",),
+            "the agent cannot write it itself (不能自己写入)": ("Agent 在任何模式下都不能自己写入规则文件。",),
+            "human-only settings (仅限人类修改)": ("依次是仅限人类修改的设置。",),
+            "only you run --apply (只能由你自己运行)": ("`--apply` 只能由你自己运行。",),
+            "no write even after approval (即使批准)": ("即使在对话中批准，Agent 也不能修改权限配置。",),
+        }
+        self.assertEqual(set(samples), set(C.SUPERSEDED_RULE_ONE))
+        for label, sentences in samples.items():
+            for sentence in sentences:
+                for rel in C.DOCS:
+                    contents = self.doc_contents()
+                    contents[rel] += "\n" + sentence + "\n"
+                    self.assertIn(
+                        f"{rel}: superseded hard rule 1 wording: {label}",
+                        C.check_guidance(contents),
+                        f"{sentence!r} not flagged in {rel}",
+                    )
+
+    def test_native_prompt_click_rules_not_flagged_as_superseded(self):
+        statements = (
+            "The agent never suppresses, bypasses or clicks a native prompt for the owner, "
+            "even after approval in chat.",
+            "Even after chat approval, the agent never clicks the native prompt.",
+            "即使你在对话中已经批准，Agent 也绝不替你点击原生提示。",
+        )
+        for statement in statements:
+            for rel in C.DOCS:
+                contents = self.doc_contents()
+                contents[rel] += "\n" + statement + "\n"
+                self.assertEqual([], C.check_guidance(contents), f"{statement!r} flagged in {rel}")
+
+    def test_superseded_write_wording_not_exempted_by_prompt_mention(self):
+        label = "no write even after approval"
+        statements = (
+            "The agent never writes rule files or clicks a native prompt, even after approval in chat.",
+            "Even after approval in chat, the agent never changes settings or answers the prompt.",
+            "即使在对话中批准，Agent 也不能修改权限配置或点击原生提示。",
+        )
+        for statement in statements:
+            for rel in C.DOCS:
+                contents = self.doc_contents()
+                contents[rel] += "\n" + statement + "\n"
+                errors = C.check_guidance(contents)
+                self.assertTrue(
+                    any(e.startswith(f"{rel}: {C.SUPERSEDED_LABEL}:") for e in errors),
+                    f"{statement!r} not flagged in {rel}",
+                )
+        contents = self.doc_contents()
+        contents[C.POLICY] += "\n" + statements[0] + "\n"
+        self.assertIn(f"{C.POLICY}: {C.SUPERSEDED_LABEL}: {label}", C.check_guidance(contents))
+
     def test_misleading_generator_claim_rejected(self):
         claims = {
             "README.md": "The generators implement the end-of-task list of automatic allows.",
