@@ -189,8 +189,10 @@ ID back to restore the previous rules. `external_message` and `payment` have no
 built-in command prefix, so they are advisory unless you add matchers.
 
 In `strict` and `normal` the emitted rules are identical. In `full` no mode
-gate exists, so no `prompt` rules are emitted; `always_deny` and `always_allow`
-prefixes are still emitted.
+gate exists, so no `prompt` rules are emitted; without `--autonomy`,
+`always_deny` and `always_allow` prefixes are still emitted. With `--autonomy`
+in `full`, `always_allow` prefixes are handled differently; see
+[Autonomy mode](#autonomy-mode-opt-in).
 
 ### Engine priorities and differences from core
 
@@ -373,16 +375,87 @@ python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --autonom
 | --- | --- |
 | `strict` | Comment-only. No sandbox, approval, root or domain keys; nothing is claimed as active. |
 | `normal` | `approval_policy = "on-request"`, `approvals_reviewer = "user"`, the existing profile, plus read-only entries for the control plane. |
-| `full` with explicit network settings (`network.allowed_domains` present, or any allowed or denied domain) | Fallback: the existing workspace profile is kept with `approval_policy = "never"` and the control-plane entries, so network access is not silently widened. |
-| `full` otherwise | `default_permissions = ":danger-full-access"`, `approval_policy = "never"`, `approvals_reviewer = "user"`. Unrestricted filesystem writes and network access; workspace roots and network domains are not applied. |
+| `full` (default, control-plane protection on) | Protected full: the existing workspace profile (your roots and network settings), `approval_policy = "never"`, `approvals_reviewer = "user"`, plus native read-only entries for the control plane. Commands stay in the workspace sandbox. |
+| `full` with `[autonomy] protect_control_plane = false` and explicit network settings | The workspace profile is still kept with `approval_policy = "never"`, so network access is not silently widened; no read-only entries. |
+| `full` with `[autonomy] protect_control_plane = false` and no explicit network settings | Unsandboxed full: `default_permissions = ":danger-full-access"`, `approval_policy = "never"`, `approvals_reviewer = "user"`. Unrestricted filesystem writes and network access; workspace roots and network domains are not applied. |
+
+"Explicit network settings" means a `network.allowed_domains` key is present,
+**including an empty list**, or any `always_allow` or `always_deny` domain
+exists. So the raw template, edited only to `mode = "full"`, stays protected
+and offline: protection is on by default and its `allowed_domains = []` keeps
+the workspace profile with network disabled. Only the combination of the
+opt-out and no explicit network settings goes unsandboxed; the report states
+that consequence once (commands run outside the sandbox and can modify the
+control-plane files).
+
+`approval_policy = "never"` means Codex never asks. Per the `codex --help`
+text for `-a` in `codex-cli 0.172.0`: "Never ask for user approval. Execution
+failures are immediately returned to the model." In protected full, a command
+that the sandbox blocks (for example a write to a read-only control-plane
+entry or an unlisted host) fails and the failure goes back to the model; no
+prompt is shown. Sandbox and approval are independent settings: `never` does
+not remove the sandbox, as the "Common sandbox and approval combinations"
+table (including read-only with `never`) on the approvals page shows.
 
 - The reviewer is forced to `user` in every non-strict mode. Automatic
   approval review (`auto_review`, `guardian_subagent`,
   `approvals_reviewer = "auto_review"`) is rejected in the input TOML. Do not
   pass Codex's `--approve-for-me`, which overrides the human reviewer.
-- In `full`, `always_allow` command prefixes are ignored (counted in the
-  report) and only `forbidden` rules are emitted. `presets` are validated but
-  never become `allow` rules.
+- In unsandboxed full, `always_allow` command prefixes are ignored (counted
+  in the report) and only `forbidden` rules are emitted.
+- In sandboxed full (protected, or opted out with explicit network settings),
+  an `always_allow` prefix is emitted as `allow` only if listed in
+  `codex_allow_outside_sandbox` (below); prefixes fully covered by an
+  `always_deny` prefix are dropped because `forbidden` wins anyway.
+- `presets` are validated but never become `allow` rules.
+
+### Per-prefix exception: `codex_allow_outside_sandbox`
+
+A native `allow` rule runs the command outside the sandbox (Rules,
+"Understand rule fields"). In sandboxed full that would bypass the sandbox
+the owner kept, so the generator does not emit `always_allow` prefixes there
+by default. `codex_allow_outside_sandbox` is a top-level field of
+`agent-permission.toml` (a kit field, not a native Codex key) for the owner's
+explicit, per-prefix choice:
+
+```toml
+codex_allow_outside_sandbox = [["example-tool", "sync"]]
+
+[always_allow]
+command_prefixes = [["example-tool", "sync"]]
+```
+
+- Each entry must exactly match an `always_allow.command_prefixes` entry
+  (same tokens; not a shorter or longer prefix); otherwise the run fails with
+  an error naming the index. It is an exact subset; there are no defaults.
+- A listed prefix is emitted as `allow` in sandboxed full. Matching commands
+  then run outside the sandbox without a prompt: the network and
+  control-plane restrictions of the profile no longer apply to them (or to
+  what they start). The remaining limits are preserved for every other
+  command, and a matching `forbidden` rule still wins (strictest decision:
+  `forbidden` > `prompt` > `allow`).
+- Unlisted `always_allow` prefixes are not emitted; they are reported once in
+  a single `conflict:` line, and those commands still run sandboxed without
+  approval. Resolve it by removing the `always_allow` entry, or, after
+  review, explicitly listing the exact prefix in
+  `codex_allow_outside_sandbox`.
+- In other modes and in unsandboxed full the field is validated and has no
+  effect; the report says so.
+- This is not the global opt-out. `protect_control_plane = false` changes the
+  whole profile; `codex_allow_outside_sandbox` only lifts the sandbox for the
+  listed prefixes.
+
+### Relation to the core policy
+
+In [POLICY.md](../policy/POLICY.md) `full` removes only the mode gate:
+dangerous-category confirmations are no longer requested. It does not remove
+the separate resource-scope checks (workspace roots, unlisted hosts) or the
+structural rule that only a human changes permission settings (hard rule 1).
+The generated keys follow that: protected full keeps roots, network and
+control-plane read-only entries. The opt-outs above
+(`protect_control_plane = false`, `codex_allow_outside_sandbox`) disable
+native safety only; they do not lift the agent's behavioral duties under the
+policy text, including hard rule 1.
 - Control-plane protection adds read-only entries for `agent-permission.toml`,
   `AGENTS.md`, `CLAUDE.md`, `.claude/settings.json`,
   `.claude/settings.local.json`, `.codex/rules` and `.codex/config.toml`
@@ -396,8 +469,9 @@ python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --autonom
 
 ### Limits
 
-- **No protection in true full.** `:danger-full-access` has no filesystem
-  rules, so the control plane cannot be protected; the report says so.
+- **No protection in unsandboxed full.** `:danger-full-access` has no
+  filesystem rules, so the control plane cannot be protected; the report says
+  so. It is reached only by the opt-out without explicit network settings.
 - **Read-only entries cover sandboxed commands only.** Commands allowed by an
   `allow` rule or approved to run outside the sandbox are not constrained by
   them, and editors or other tools are not covered. Entries are exact paths.
@@ -405,8 +479,10 @@ python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --autonom
   `.claude/settings*.json`) are not covered. The v0.172.0 profile compiler does
   not support arbitrary write-protection globs with `read` access; `deny`
   globs also deny reads. Only exact standard settings files are emitted.
-- **Fallback full.** Explicit network settings select the workspace profile
-  instead of `:danger-full-access`; the report says so.
+- **Sandboxed full.** Control-plane protection, or explicit network settings
+  after the opt-out, keep the workspace profile instead of
+  `:danger-full-access`; the report gives the reason. Its enforcement under a
+  running Codex is pending (R4).
 - A strict config emits no profile, so workspace roots and domains in it are
   reported as not applied.
 
@@ -421,8 +497,9 @@ python3 -B <kit>/tools/install_codex.py --config agent-permission.toml --autonom
 - Rules trust is separate: the rules file is loaded only from a trusted
   project or the user rules directory.
 - Related CLI flags: `-a` (`--ask-for-approval`) accepts `on-request` or
-  `never` as used here; `-s` (`--sandbox`) accepts `read-only`,
-  `workspace-write` or `danger-full-access`. `codex execpolicy check` only
+  `never` as used here; `-s` (`--sandbox`) accepts the legacy names
+  `read-only`, `workspace-write` or `danger-full-access`, not colon-prefixed
+  profile names such as `:danger-full-access`. `codex execpolicy check` only
   matches rules against an argv; it does not run commands or show runtime
   behavior.
 
@@ -433,9 +510,16 @@ enforcement is unverified:
 
 1. A sandboxed `rm` of a fake file produces a prompt under the generated
    `prompt` rules.
-2. Activation of exactly `:danger-full-access` as named in the full-mode
-   snippet, under the version in use.
-3. A `forbidden` rule still blocks in that full mode.
+2. Activation of exactly `:danger-full-access` as named in the unsandboxed
+   full snippet, under the version in use.
+3. A `forbidden` rule still blocks in that combination: `approval_policy =
+   "never"` with the exact `:danger-full-access` profile.
+4. Protected full: the read-only control-plane entries and the network
+   setting are enforced for sandboxed commands under `approval_policy =
+   "never"`, and a `codex_allow_outside_sandbox` prefix actually runs outside
+   the sandbox while other commands stay inside. Pending.
+
+R3 (runtime measurement of these behaviors) has not been measured.
 
 ### References for this section
 
@@ -450,12 +534,19 @@ execpolicy files against a command”; this is not a session test.
   literal `read`); and “Network permissions” (`features.network_proxy`,
   `network.enabled`, `network.domains`).
 - [Rules](https://developers.openai.com/codex/rules.md): "Understand rule
-  fields" (an `allow` decision runs out of the sandbox, universally).
+  fields" (an `allow` decision runs out of the sandbox, universally; the
+  strictest decision wins: `forbidden` > `prompt` > `allow`).
 - [Agent approvals and security](https://developers.openai.com/codex/agent-approvals-security.md):
-  “Sandbox and approvals” (`approval_policy`), “Protected paths in writable
+  “Sandbox and approvals” (`approval_policy`), “Common sandbox and approval
+  combinations” (sandbox independent of approval, including read-only with
+  `never`), “Protected paths in writable
   roots” (inherited workspace safeguards), and “Automatic approval reviews”
   (`approvals_reviewer`: `user` and `auto_review`).
-- [Configuration reference](https://developers.openai.com/codex/config-reference.md).
+- [Configuration reference](https://developers.openai.com/codex/config-reference.md)
+  (`approval_policy`).
+- `codex --help` (`codex-cli 0.172.0`): `-a never` "Never ask for user
+  approval. Execution failures are immediately returned to the model"; `-s`
+  takes legacy sandbox names.
 - [Configuration schema](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/core/config.schema.json)
   and [permission-profile compiler](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/core/src/config/permissions.rs)
   at tag `rust-v0.172.0`.

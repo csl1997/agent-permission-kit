@@ -398,15 +398,31 @@ def autonomy_table(data):
     return table.get("protect_control_plane", True) if isinstance(table, dict) else True
 
 
-def autonomy_translate(cfg, auto):
-    """(top-level snippet lines, report lines, filesystem table lines, danger). auto: presets, protect, paths."""
+def outside_acks(data, cfg):
+    """Validated top-level codex_allow_outside_sandbox: exact always_allow command prefixes the owner accepts
+    running outside the sandbox in sandboxed full."""
+    errs = []
+    acks = argvs(data.get("codex_allow_outside_sandbox"), "codex_allow_outside_sandbox", errs)
+    if not errs:
+        errs = [f"codex_allow_outside_sandbox[{i}]: must exactly match an always_allow.command_prefixes entry"
+                for i, argv in enumerate(acks) if argv not in cfg.allow["command_prefixes"]]
+    if errs:
+        raise Failure(errs)
+    return acks
+
+
+def autonomy_translate(cfg, auto, explicit_net, unsandboxed):
+    """(top-level snippet lines, report lines, filesystem table lines, danger). auto: presets, protect, paths,
+    outside. explicit_net and unsandboxed are computed once by translate."""
     mode, report = cfg.mode, []
-    keep = cfg.net_explicit or bool(cfg.allow["domains"] or cfg.deny["domains"])
-    danger = mode == "full" and not keep
     report.append(f"autonomy: enabled for mode {mode}; generated keys are for manual merge and unverified at runtime")
-    if mode == "full" and cfg.allow["command_prefixes"]:
-        report.append(f"autonomy: {len(cfg.allow['command_prefixes'])} always_allow command prefix(es) ignored in full; "
-                      "only forbidden rules are emitted")
+    if unsandboxed and cfg.allow["command_prefixes"]:
+        report.append(f"autonomy: {len(cfg.allow['command_prefixes'])} always_allow command prefix(es) ignored in full: "
+                      "redundant because commands already run unsandboxed without approval; only forbidden rules "
+                      "are emitted")
+    if auto.outside and not (mode == "full" and not unsandboxed):
+        report.append("autonomy: codex_allow_outside_sandbox: validated; used only when full keeps the workspace "
+                      "sandbox; no effect here")
     if auto.presets:
         report.append(f"presets: {', '.join(auto.presets)}: validated; expected to be covered by the sandbox under "
                       "normal approval (pending verification); never translated to allow rules")
@@ -414,18 +430,24 @@ def autonomy_translate(cfg, auto):
         report.append("autonomy: strict adds no profile keys and no sandbox or approval settings; the snippet is "
                       "comment-only and nothing is claimed as active; workspace roots and network domains are not applied")
         return ["# --autonomy strict: no profile keys are added; see the coverage report."], report, [], None
-    if danger:
-        report.append("autonomy: full uses :danger-full-access with approval_policy never and only forbidden command "
-                      "rules; unrestricted filesystem writes and network access; native unsandboxed full cannot "
-                      "protect the control plane; workspace roots and network domains are not applied")
-        if not auto.protect:
-            report.append(OPT_OUT)
+    if unsandboxed:
+        report.append("autonomy: full with [autonomy] protect_control_plane = false and no explicit network settings "
+                      "uses :danger-full-access with approval_policy never and only forbidden command rules: commands "
+                      "run outside the sandbox with unrestricted filesystem writes and network access and can modify "
+                      "agent-permission.toml, AGENTS.md, CLAUDE.md, Claude settings and Codex rules and config; native "
+                      "unsandboxed full cannot protect the control plane; workspace roots and network domains are "
+                      "not applied")
         return ['default_permissions = ":danger-full-access"', 'approval_policy = "never"',
                 'approvals_reviewer = "user"'], report, [], True
     head = [f'approval_policy = "{"on-request" if mode == "normal" else "never"}"', 'approvals_reviewer = "user"']
     if mode == "full":
-        report.append("autonomy: fallback: explicit network settings keep the existing workspace network profile "
-                      "instead of :danger-full-access to avoid silently widening network access")
+        reasons = []
+        if auto.protect:
+            reasons.append("control-plane protection keeps the workspace sandbox so the read-only entries below apply")
+        if explicit_net:
+            reasons.append("fallback: explicit network settings keep the existing workspace network profile to "
+                           "avoid silently widening network access")
+        report.append("autonomy: full keeps the workspace profile instead of :danger-full-access: " + "; ".join(reasons))
     if not auto.protect:
         report.append(OPT_OUT)
         return head, report, [], False
@@ -451,8 +473,35 @@ def autonomy_translate(cfg, auto):
 
 def translate(cfg, now, autonomy=None):
     want, conflicts, covered, prompts, emitted, skipped = {}, set(), [], {}, {}, {}
+    explicit_net = cfg.net_explicit or bool(cfg.allow["domains"] or cfg.deny["domains"])
     full_auto = autonomy is not None and cfg.mode == "full"
-    allows = [] if full_auto else cfg.allow["command_prefixes"]
+    unsandboxed = full_auto and not autonomy.protect and not explicit_net
+    allow_items, full_notes = list(enumerate(cfg.allow["command_prefixes"])), []
+    if unsandboxed:
+        allow_items = []
+    elif full_auto:
+        # A native allow runs outside the sandbox, so every allow not fully covered by a forbidden prefix
+        # bypasses the kept sandbox controls; only the owner's exact codex_allow_outside_sandbox choices pass.
+        denies, unresolved, kept = cfg.deny["command_prefixes"], [], []
+        for i, a in allow_items:
+            if covering(a, denies) is None:
+                (kept if a in autonomy.outside else unresolved).append((i, a))
+        allow_items = kept
+        if kept:
+            full_notes.append("autonomy: codex_allow_outside_sandbox: "
+                              + ", ".join(f"always_allow.command_prefixes[{i}]" for i, _ in kept)
+                              + " emitted as allow by owner choice; all other commands stay sandboxed")
+        if unresolved:
+            kept_by = [w for w, on in (("control-plane read-only protection", autonomy.protect),
+                                       ("explicit network policy", explicit_net)) if on]
+            listed = ", ".join(f"[{i}] {safe(list(a))}" for i, a in unresolved)
+            full_notes.append(
+                f"conflict: Codex full always_allow.command_prefixes {listed}: a native allow rule runs the command "
+                f"outside the sandbox, bypassing the kept {' and '.join(kept_by)}; not emitted (the commands still "
+                "run sandboxed without approval). Options: keep the sandbox controls (remove the entry), or have the "
+                "owner list an exact prefix in top-level codex_allow_outside_sandbox to accept running it outside "
+                "the sandbox")
+    allows = [a for _, a in allow_items]
 
     def add(argv, decision, source):
         old = want.get(argv)
@@ -484,11 +533,10 @@ def translate(cfg, now, autonomy=None):
                 emitted.setdefault(cid, {})[argv] = None
     overlap = overlaps(allows, {p: l for p, l in prompts.items() if want[p][0] == "prompt"}, "prompt",
                        lambda a: want.get(a, ("",))[0] == "allow")
-    code_exec = code_exec_warning(cfg, [(i, a) for i, a in enumerate(allows) if want[a][0] == "allow"],
+    code_exec = code_exec_warning(cfg, [(i, a) for i, a in allow_items if want[a][0] == "allow"],
                                   CODE_EXEC_NOTE, [a for a, (d, _) in want.items() if d != "allow"])
     root_warning, basis = root_report(cfg, ROOT_EFFECT)
-    applied = autonomy is None or not (cfg.mode == "strict" or (cfg.mode == "full" and not (
-        cfg.net_explicit or cfg.allow["domains"] or cfg.deny["domains"])))
+    applied = autonomy is None or not (cfg.mode == "strict" or unsandboxed)
     if not applied:
         root_warning, basis = [], []
     ordered = sorted(want.items(), key=lambda item: (-RANK[item[1][0]], item[0]))
@@ -521,7 +569,7 @@ def translate(cfg, now, autonomy=None):
         snippet += [f'"{h}" = "{d}"' for h, d in table.items()]
     auto_report = []
     if autonomy is not None:
-        head, auto_report, fs_tables, danger = autonomy_translate(cfg, autonomy)
+        head, auto_report, fs_tables, danger = autonomy_translate(cfg, autonomy, explicit_net, unsandboxed)
         if cfg.mode == "strict" or danger:
             snippet = head
         else:
@@ -572,7 +620,7 @@ def translate(cfg, now, autonomy=None):
     report += code_exec + root_warning
     report += [f"WARNING: {w}" for w in warnings]
     report += basis
-    report += ["conflict: " + c for c in sorted(conflicts)] + covered + overlap
+    report += ["conflict: " + c for c in sorted(conflicts)] + covered + overlap + full_notes
     report += ["category " + c for c in categories]
     report += auto_report
     report += hosts_added
@@ -602,6 +650,8 @@ def build(path, now=None, autonomy=False, destinations=()):
     else:
         autonomy_table(data)
     cfg = parse(data, os.path.dirname(os.path.abspath(path)))
+    if auto:
+        auto.outside = outside_acks(data, cfg)
     return translate(cfg, now, auto)
 
 

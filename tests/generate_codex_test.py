@@ -43,6 +43,7 @@ RULES_NAME = "agent_permission_kit.rules"
 CONFIG_NAME = "agent-permission-kit.config.toml"
 FUTURE = "2999-12-31T23:59:59Z"
 AT = chr(64)
+OPT_OUT_TAIL = "[autonomy]\nprotect_control_plane = false\n"
 
 
 def toml_value(value):
@@ -609,24 +610,120 @@ class AutonomyTest(unittest.TestCase):
         self.assertEqual(1, result.report.count("protect_control_plane = false"))
 
     def test_full_danger_without_network_keys(self):
-        text = 'mode = "full"\nworkspaces = ["~/p"]\n'
+        text = 'mode = "full"\nworkspaces = ["~/p"]\n' + OPT_OUT_TAIL
         data = self.snippet(text)
         self.assertEqual(":danger-full-access", data["default_permissions"])
         self.assertEqual("never", data["approval_policy"])
+        self.assertEqual("user", data["approvals_reviewer"])
+        self.assertNotIn("permissions", data)
         self.assertIn("cannot protect", self.build(text, autonomy=True).report)
+
+    def test_full_without_network_keeps_native_control_plane_protection(self):
+        text = 'mode = "full"\nworkspaces = ["/fake/apk-ws"]\n'
+        data = self.snippet(text, destinations=("/fake/dest/agent_permission_kit.rules",))
+        self.assertEqual("agent_permission_kit", data["default_permissions"])
+        self.assertEqual("never", data["approval_policy"])
+        self.assertEqual("user", data["approvals_reviewer"])
+        profile = data["permissions"]["agent_permission_kit"]
+        self.assertEqual(":workspace", profile["extends"])
+        self.assertIn("/fake/apk-ws", profile["workspace_roots"])
+        self.assertTrue(profile["workspace_roots"]["/fake/apk-ws"])
+        fs = profile["filesystem"]
+        for rel in ("agent-permission.toml", "AGENTS.md", "CLAUDE.md", ".claude/settings.json",
+                    ".claude/settings.local.json", ".codex/rules", ".codex/config.toml"):
+            self.assertEqual("read", fs[":workspace_roots"][rel], rel)
+        self.assertEqual("read", fs["/fake/dest/agent_permission_kit.rules"])
+        self.assertNotIn(":danger-full-access", self.build(text, autonomy=True).snippet)
+
+    def test_template_mode_only_full_keeps_protection(self):
+        template = (ROOT / "templates" / "agent-permission.example.toml").read_text(encoding="utf-8")
+        self.assertEqual(1, template.count('\nmode = "normal"\n'))
+        text = template.replace('\nmode = "normal"\n', '\nmode = "full"\n')
+        self.assertEqual([], tomllib.loads(text)["network"]["allowed_domains"])
+        result = self.build(text, autonomy=True)
+        data = tomllib.loads(result.snippet)
+        self.assertEqual("agent_permission_kit", data["default_permissions"])
+        self.assertEqual("never", data["approval_policy"])
+        self.assertEqual("user", data["approvals_reviewer"])
+        self.assertNotIn("network_proxy", data.get("features", {}))
+        profile = data["permissions"]["agent_permission_kit"]
+        self.assertFalse(profile["network"]["enabled"])
+        self.assertNotIn("domains", profile["network"])
+        for rel in ("agent-permission.toml", "AGENTS.md", ".codex/rules", ".codex/config.toml"):
+            self.assertEqual("read", profile["filesystem"][":workspace_roots"][rel], rel)
+        self.assertIn("control-plane protection keeps the workspace sandbox", result.report)
 
     def test_full_keeps_workspace_profile_with_network_keys(self):
         for text in (config(mode="full"), config(mode="full", deny={"domains": ["x.example.com"]})):
-            result = self.build(text, autonomy=True)
-            data = tomllib.loads(result.snippet)
-            self.assertEqual("agent_permission_kit", data["default_permissions"])
-            self.assertEqual("never", data["approval_policy"])
-            self.assertIn("fallback", result.report)
+            for tail in ("", OPT_OUT_TAIL):
+                result = self.build(text + tail, autonomy=True)
+                data = tomllib.loads(result.snippet)
+                self.assertEqual("agent_permission_kit", data["default_permissions"])
+                self.assertEqual("never", data["approval_policy"])
+                self.assertEqual("user", data["approvals_reviewer"])
+                if tail:
+                    self.assertIn("fallback", result.report)
 
     def test_full_emits_only_forbidden_rules(self):
-        text = config(mode="full", allow={"command_prefixes": [["fakecli"]]}, deny={"command_prefixes": [["fakebad"]]})
-        rules = rules_in(self.build(text, autonomy=True).rules)
+        allow, deny = {"command_prefixes": [["fakecli"]]}, {"command_prefixes": [["fakebad"]]}
+        texts = (config(mode="full", allow=allow, deny=deny),
+                 'mode = "full"\nworkspaces = ["~/p"]\n[always_allow]\ncommand_prefixes = [["fakecli"]]\n'
+                 '[always_deny]\ncommand_prefixes = [["fakebad"]]\n' + OPT_OUT_TAIL)
+        for text in texts:
+            rules = rules_in(self.build(text, autonomy=True).rules)
+            self.assertEqual({("fakebad",): "forbidden"}, rules, text)
+
+    def test_sandboxed_full_reports_allow_conflict_once(self):
+        text = config(mode="full", allow={"command_prefixes": [["fakecli"], ["fakeother", "run"]]},
+                      deny={"command_prefixes": [["fakebad"]]})
+        result = self.build(text, autonomy=True)
+        self.assertEqual("agent_permission_kit", tomllib.loads(result.snippet)["default_permissions"])
+        lines = [l for l in result.report.splitlines() if l.startswith("conflict: Codex full always_allow")]
+        self.assertEqual(1, len(lines), result.report)
+        line = lines[0]
+        for needle in ("fakecli", "fakeother", "network", "control-plane", "codex_allow_outside_sandbox"):
+            self.assertIn(needle, line, needle)
+        self.assertIn("outside the sandbox", line.lower())
+        rules = rules_in(result.rules)
+        self.assertNotIn("allow", rules.values())
         self.assertEqual({("fakebad",): "forbidden"}, rules)
+
+    def test_sandboxed_full_honors_explicit_outside_sandbox_choice(self):
+        allow, deny = {"command_prefixes": [["fakecli"], ["fakeother", "run"]]}, {"command_prefixes": [["fakebad"]]}
+        text = 'codex_allow_outside_sandbox = [["fakecli"]]\n' + config(mode="full", allow=allow, deny=deny)
+        result = self.build(text, autonomy=True, destinations=("/fake/dest/agent_permission_kit.rules",))
+        self.assertEqual({("fakebad",): "forbidden", ("fakecli",): "allow"}, rules_in(result.rules))
+        data = tomllib.loads(result.snippet)
+        self.assertEqual("agent_permission_kit", data["default_permissions"])
+        self.assertEqual("never", data["approval_policy"])
+        fs = data["permissions"]["agent_permission_kit"]["filesystem"]
+        self.assertEqual("read", fs[":workspace_roots"]["agent-permission.toml"])
+        self.assertEqual("read", fs["/fake/dest/agent_permission_kit.rules"])
+        lines = [l for l in result.report.splitlines() if l.startswith("conflict: Codex full always_allow")]
+        self.assertEqual(1, len(lines), result.report)
+        self.assertIn("fakeother", lines[0])
+        self.assertNotIn("fakecli", lines[0])
+        self.assertIn("codex_allow_outside_sandbox", lines[0])
+        for ack in ('[["fakecli", "sub"]]', '[["fake"]]', '[["nope"]]', '[["fakebad"]]', '["fakecli"]', '"fakecli"',
+                    '[["fakecli"], ["fakeother"]]'):
+            with self.subTest(ack=ack), self.assertRaises(G.Failure):
+                self.build(f"codex_allow_outside_sandbox = {ack}\n" + config(mode="full", allow=allow, deny=deny),
+                           autonomy=True)
+
+    def test_sandboxed_full_allow_conflict_respects_network_after_control_plane_opt_out(self):
+        text = config(mode="full", domains=(), allow={"command_prefixes": [["fakecli"]]}, tail=OPT_OUT_TAIL)
+        self.assertIn("allowed_domains = []", text)
+        result = self.build(text, autonomy=True)
+        data = tomllib.loads(result.snippet)
+        self.assertEqual("agent_permission_kit", data["default_permissions"])
+        self.assertEqual("never", data["approval_policy"])
+        self.assertFalse(data["permissions"]["agent_permission_kit"]["network"]["enabled"])
+        self.assertNotIn("filesystem", result.snippet)
+        lines = [l for l in result.report.splitlines() if l.startswith("conflict: Codex full always_allow")]
+        self.assertEqual(1, len(lines), result.report)
+        for needle in ("fakecli", "network", "codex_allow_outside_sandbox"):
+            self.assertIn(needle, lines[0], needle)
+        self.assertNotIn("allow", rules_in(result.rules).values())
 
     def test_auto_review_rejected(self):
         for tail in ('auto_review = true\n', 'guardian_subagent = true\n', 'approvals_reviewer = "auto_review"\n'):
@@ -637,7 +734,7 @@ class AutonomyTest(unittest.TestCase):
 
     def test_sandbox_mode_never_with_default_permissions(self):
         texts = (config(mode="strict"), config(mode="normal"), config(mode="full"),
-                 'mode = "full"\nworkspaces = ["~/p"]\n')
+                 'mode = "full"\nworkspaces = ["~/p"]\n', 'mode = "full"\nworkspaces = ["~/p"]\n' + OPT_OUT_TAIL)
         for text in texts:
             data = self.snippet(text)
             self.assertFalse("sandbox_mode" in data and "default_permissions" in data, text)
@@ -750,8 +847,10 @@ class AutonomyReportTest(unittest.TestCase):
         self.assertIn("not applied", result.report)
 
     def test_unsandboxed_full_reports_unrestricted_and_ignored_allows(self):
-        text = 'mode = "full"\nworkspaces = ["/"]\n[always_allow]\ncommand_prefixes = [["fakecli"]]\n'
+        text = 'mode = "full"\nworkspaces = ["/"]\n[always_allow]\ncommand_prefixes = [["fakecli"]]\n' + OPT_OUT_TAIL
         result = self.build(text)
+        self.assertEqual(":danger-full-access", tomllib.loads(result.snippet)["default_permissions"])
+        self.assertNotIn("allow", rules_in(result.rules).values())
         data = tomllib.loads(result.snippet)
         self.assertEqual("user", data["approvals_reviewer"])
         self.assertIn("unrestricted filesystem writes and network", result.report)
@@ -770,6 +869,19 @@ class AutonomyReportTest(unittest.TestCase):
         self.assertIn("modify", lines[0])
         protected = self.build(config(mode="normal")).report
         self.assertIn("settings wildcard", protected)
+
+    def test_full_opt_out_without_network_warns_once_for_unsandboxed_access(self):
+        result = self.build('mode = "full"\nworkspaces = ["~/p"]\n' + OPT_OUT_TAIL)
+        data = tomllib.loads(result.snippet)
+        self.assertEqual(":danger-full-access", data["default_permissions"])
+        self.assertNotIn("filesystem", result.snippet)
+        self.assertNotIn("permissions", data)
+        self.assertEqual(1, result.report.count("protect_control_plane = false"), result.report)
+        lines = [l for l in result.report.splitlines() if "protect_control_plane = false" in l]
+        self.assertEqual(1, len(lines))
+        for needle in ("agent-permission.toml", "filesystem", "network"):
+            self.assertIn(needle, lines[0], needle)
+        self.assertIn("sandbox", lines[0].lower())
 
 
 if __name__ == "__main__":
