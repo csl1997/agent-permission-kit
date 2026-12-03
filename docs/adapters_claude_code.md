@@ -95,7 +95,9 @@ blocks to standard output. It writes nothing.
    entry or key: a selector or matcher that cannot be translated, each
    report-only `network.allowed_domains` host (all except under
    `--autonomy normal`), each `learned_rules` entry (one if it is not a
-   list), each category matcher in `full`, and, under `--autonomy full`,
+   list), each anchored workspace root that no generated entry or key refers
+   to (no root-relative path selector and no `--autonomy` output uses it; the
+   report says `workspaces[i]: not used by any generated entry or key`), each category matcher in `full`, and, under `--autonomy full`,
    each translatable `always_allow` selector and each configured preset name.
    Built-in category prefixes, identical-entry conflicts and gaps in the
    generated control-plane protection are not counted.

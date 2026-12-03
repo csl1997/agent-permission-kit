@@ -235,9 +235,11 @@ class ClaudeCodeReportTest(Shared, CC.Base):
         return self.OMITTED[(mode, autonomy)]
 
     def test_summary_counts_report_only_items_not_emitted(self):
-        # Two report-only domains and two report-only learned rules; nothing else is left untranslated.
+        # Two report-only domains and two report-only learned rules; nothing else is left untranslated. The
+        # root-relative deny selector puts the workspace root to use, so the root is not counted either.
         values = ("net1.example.com", "net2.example.com", "fakelearnone", "fakelearntwo")
-        self.cfg(bare(domains=values[:2], tail=CC.learned(values[2]) + CC.learned(values[3])))
+        self.cfg(bare(domains=values[:2], deny={"paths": ["docs/**"]},
+                      tail=CC.learned(values[2]) + CC.learned(values[3])))
         before = tree(self.tmp)
         for script, args in ((self.GEN, ()), (self.INSTALL, ("--target-dir", self.target))):
             with self.subTest(script=script.name):
@@ -252,6 +254,35 @@ class ClaudeCodeReportTest(Shared, CC.Base):
                 summary = section(default.out, "COVERAGE REPORT").splitlines()[-1]
                 self.assertRegex(summary, r"^summary: .*\b4 requested item\(s\) not emitted\b")
                 self.assertNotIn("summary:", section(verbose.out, "COVERAGE REPORT"))
+
+    def summary(self, run):
+        return section(run.out, "COVERAGE REPORT").splitlines()[-1]
+
+    def test_summary_counts_a_workspace_root_that_no_entry_uses(self):
+        # normal, no --autonomy, no root-relative selector: the root anchors nothing, so nothing is generated for
+        # it. The summary must say so instead of reporting 0 requested items not emitted.
+        for script, args in ((self.GEN, ()), (self.INSTALL, ("--target-dir", self.target))):
+            with self.subTest(script=script.name, case="unused root"):
+                self.cfg(bare(workspaces=["~/fakews"]))
+                default, verbose = self.pair(script, *args)
+                self.assertRegex(self.summary(default), r"\b1 requested item\(s\) not emitted\b")
+                for run in (default, verbose):
+                    report = section(run.out, "COVERAGE REPORT")
+                    self.assertRegex(report, r"workspaces\[0\]: not used by any generated entry or key")
+                    self.assertNotIn("fakews", section(run.out, "JSON SNIPPET"))
+            # Controls: the same root is counted as used when a root-relative selector or --autonomy normal uses it.
+            with self.subTest(script=script.name, case="root-relative selector"):
+                self.cfg(bare(workspaces=["~/fakews"], deny={"paths": ["docs/**"]}))
+                default, verbose = self.pair(script, *args)
+                self.assertRegex(self.summary(default), r"\b0 requested item\(s\) not emitted\b")
+                self.assertNotIn("not used by any generated entry", section(default.out, "COVERAGE REPORT"))
+                self.assertIn("~/fakews/docs/**", section(default.out, "JSON SNIPPET"))
+            with self.subTest(script=script.name, case="--autonomy normal"):
+                self.cfg(bare(workspaces=["~/fakews"]))
+                default, verbose = self.pair(script, *args, "--autonomy")
+                self.assertRegex(self.summary(default), r"\b0 requested item\(s\) not emitted\b")
+                self.assertNotIn("not used by any generated entry", section(default.out, "COVERAGE REPORT"))
+                self.assertIn("~/fakews", section(default.out, "JSON SNIPPET"))
 
 
 if __name__ == "__main__":

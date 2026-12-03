@@ -695,6 +695,18 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
     report += basis
     report += conflicts + covered + overlap + categories
     report += ["not translated: " + g for g in gaps] + network + notes
+    # An anchored workspace root that no generated entry or key refers to did nothing: say so, and count it.
+    reported = set()
+    for i, root, kind in cfg.root_info:
+        prefix = anchor(root)
+        if not prefix or root in reported:
+            continue
+        reported.add(root)
+        names = "|".join(re.escape(json.dumps(c)[1:-1]) for c in dict.fromkeys((prefix, root)))
+        if not re.search(rf'(?:{names})(?:[/")]|$)', snippet, re.M):
+            report.append(f"workspaces[{i}]: not used by any generated entry or key (no root-relative path selector "
+                          "and no autonomy output refers to it); not enforced")
+            unemitted.append(f"workspaces[{i}]")
     full, brief = GC.reports(report, fixed_gaps(cfg.mode, autonomy),
                              plural(sum(counts.values()), "permission entry", "permission entries"), len(gaps),
                              len(unemitted))
