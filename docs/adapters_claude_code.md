@@ -740,6 +740,17 @@ documented, not fixed:
 - **Repeated disclosures.** Some limits are stated more than once: in a
   coverage report line, in the fixed advisory lines and in this document.
   The repetition is deliberate, so each place stands on its own.
+- **Summary counts.** The default `summary:` line is a short count, not a
+  proof. Known gaps of the counts: with `--autonomy`, the permission entry
+  count includes the control-plane protection entries the generator adds
+  itself, so it is higher than the number of entries you configured; with
+  `full`, `--autonomy`, `protect_control_plane = false` and only relative
+  `always_allow.paths`, the workspace root is counted as used although those
+  allows are dropped, so the not-emitted count is one lower than it could be;
+  the same directory written with and without a trailing slash is counted as
+  two roots; a root that cannot be anchored and is not listed in any directory
+  key appears only as a `not translated:` line, not in the requested-items
+  count. The configuration itself is not affected by any of these.
 - **Other anchored allow globs.** In `always_allow`, tool-name globs other
   than the explicit MCP forms, such as `*_suffix`, are not translated; they
   are omitted and reported. Native matching of such globs is untested here.
