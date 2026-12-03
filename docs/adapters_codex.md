@@ -61,10 +61,15 @@ blocks to standard output. It writes nothing.
    selector that was not translated, learned-rule status and the fixed list of
    advisory gaps. By default the fixed advisory list is replaced by one
    closing `summary:` line: the number of command rules emitted into the
-   generated rules file (not a count of rules verified active at runtime),
+   generated rules file and the number of TOML settings in the final TOML
+   snippet (neither is a count of rules verified active at runtime),
    the number of literal `not translated:` diagnostics (other omissions keep
    their own lines and are not in this count), and how many advisory notes
-   were hidden. Every other line,
+   were hidden. A TOML setting is one `key = value` line of the snippet as
+   printed, after any `--autonomy` changes: support keys such as
+   `default_permissions`, `features.network_proxy`, `extends` and
+   `network.enabled` count, while table headers, comments and blank lines do
+   not. The diagnostic count is not a total of omitted items. Every other line,
    including all `WARNING:`, `conflict:`, `not translated:`, mode and
    `autonomy:` lines, is printed unchanged. Add `--verbose` to the generator or
    the installer to print the full advisory list as before; the rules, the TOML

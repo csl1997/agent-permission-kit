@@ -314,17 +314,21 @@ def code_exec_warning(cfg, items, note, stricter=()):
     ]
 
 
-def summary_line(translated, untranslated, hidden):
-    """The default report's closing line in place of the advisory list; --verbose prints the list instead."""
+def summary_line(translated, untranslated, hidden, omitted=None):
+    """The default report's closing line in place of the advisory list; --verbose prints the list instead.
+    omitted, when given, is the adapter's count of requested items that produced no output."""
+    skipped = "" if omitted is None else (
+        f"{omitted} requested item(s) not emitted (untranslatable, report-only or dropped by the mode; "
+        "see the lines above); ")
     return (f"summary: {translated} emitted (in the generated config only; active runtime rules not verified); "
-            f"{untranslated} 'not translated:' diagnostic(s) (other omissions are shown in their own lines); "
+            f"{skipped}{untranslated} 'not translated:' diagnostic(s) (other omissions are shown in their own lines); "
             f"{hidden} advisory note(s) hidden (rerun with --verbose for the full list)")
 
 
-def reports(lines, advisories, translated, untranslated):
+def reports(lines, advisories, translated, untranslated, omitted=None):
     """(full report, default report): the same lines, ending in the advisory list or in one summary line."""
     full = lines + ["advisory: " + g for g in advisories]
-    brief = lines + [summary_line(translated, untranslated, len(advisories))]
+    brief = lines + [summary_line(translated, untranslated, len(advisories), omitted)]
     return "\n".join(full) + "\n", "\n".join(brief) + "\n"
 
 
@@ -662,7 +666,11 @@ def translate(cfg, now, autonomy=None):
     report += hosts_added
     report += ["not translated: " + g for g in gaps]
     report += notes
-    full, brief = reports(report, FIXED_GAPS, f"{len(ordered)} command rule(s)", len(gaps))
+    # Every final snippet line is a blank, a comment, a [table] header or one key = value assignment; the
+    # assignments (support keys included) are the emitted TOML settings.
+    settings = sum(1 for line in snippet if line and not line.startswith(("#", "[")))
+    full, brief = reports(report, FIXED_GAPS, f"{len(ordered)} command rule(s) and {settings} TOML setting(s)",
+                          len(gaps))
     return SimpleNamespace(
         rules="\n".join(rules) + "\n", snippet="\n".join(snippet) + "\n",
         report=full, brief=brief, warnings=warnings,

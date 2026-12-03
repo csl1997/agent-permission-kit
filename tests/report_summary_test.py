@@ -20,6 +20,7 @@ sys.dont_write_bytecode = True
 import json
 import re
 import shutil
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -33,9 +34,11 @@ import generate_claude_code as GL  # noqa: E402
 
 config, section, tree, rules_in, permissions = CT.config, CT.section, CT.tree, CT.rules_in, CC.permissions
 SUMMARY = re.compile(
-    r"summary: (\d+) (?:command rule\(s\)|permission entry|permission entries) emitted \(in the generated config "
-    r"only; active runtime rules not verified\); (\d+) 'not translated:' diagnostic\(s\) \(other omissions are "
-    r"shown in their own lines\); (\d+) advisory note\(s\) hidden \(rerun with --verbose for the full list\)")
+    r"summary: (\d+) (?:command rule\(s\) and (\d+) TOML setting\(s\)|permission entry|permission entries) emitted "
+    r"\(in the generated config only; active runtime rules not verified\); (?:(\d+) requested item\(s\) not emitted "
+    r"\(untranslatable, report-only or dropped by the mode; see the lines above\); )?(\d+) 'not translated:' "
+    r"diagnostic\(s\) \(other omissions are shown in their own lines\); (\d+) advisory note\(s\) hidden \(rerun with "
+    r"--verbose for the full list\)")
 # Fake selectors that produce gaps, conflicts, warnings, categories, network and learned lines on both platforms.
 RICH = dict(
     domains=["api.example.com"],
@@ -51,6 +54,16 @@ VARIANTS = (("normal", False), ("strict", False), ("full", False), ("normal", Tr
 
 def advisory(report):
     return [l for l in report.splitlines() if l.startswith("advisory:")]
+
+
+def bare(**kw):
+    """The fake config without any dangerous_categories table, so no built-in command prefix is emitted."""
+    return re.sub(r"^\[dangerous_categories\.[^\]\n]+\]\ndescription = .*\nmatchers = .*\n", "", config(**kw), flags=re.M)
+
+
+def leaves(table):
+    """Every leaf assignment of a parsed TOML table."""
+    return sum(leaves(v) if isinstance(v, dict) else 1 for v in table.values())
 
 
 class Shared:
@@ -87,8 +100,11 @@ class Shared:
         self.assertIsNotNone(found, lines[-1])
         self.assertEqual(1, sum(1 for l in lines if l.startswith("summary:")))
         untranslated = sum(1 for l in full.splitlines() if l.startswith("not translated:"))
-        self.assertEqual((self.translated(default.out), untranslated, len(expected)),
-                         tuple(map(int, found.groups())), lines[-1])
+        # Codex adds its TOML setting count and Claude Code its requested-item count; each is None on the other.
+        self.assertEqual((self.translated(default.out), self.settings(default.out),
+                          self.omitted(default.out, mode, autonomy),
+                          untranslated, len(expected)),
+                         tuple(None if g is None else int(g) for g in found.groups()), lines[-1])
         self.assertGreater(untranslated, 0, "the fake config must have untranslated items")
         self.assertLess(len(lines), len(full.splitlines()))
         # Warnings (WARNING, conflict, not translated, mode and autonomy lines) and stderr stay identical.
@@ -159,6 +175,32 @@ class CodexReportTest(Shared, CT.Base):
             text = "\n".join(l[1:] for l in section(out, "DIFF").splitlines() if l.startswith("+prefix_rule("))
         return len(rules_in(text))
 
+    def settings(self, out):
+        # Independent of the generator's line count: every leaf assignment of the parsed snippet.
+        return leaves(tomllib.loads(section(out, "TOML SNIPPET")))
+
+    def omitted(self, out, mode, autonomy):
+        return None  # Codex reports only its literal 'not translated:' diagnostics, not a total of omissions
+
+    def test_summary_counts_toml_settings_without_command_rules(self):
+        # Normal mode, no command prefix anywhere: the emitted config is only the TOML snippet.
+        hosts = ("allow.example.com", "deny.example.com")
+        self.cfg(bare(workspaces=["~/fakews"], allow={"domains": [hosts[0]]}, deny={"domains": [hosts[1]]}))
+        before = tree(self.tmp)
+        for script, args in ((self.GEN, ()), (self.INSTALL, ("--target-dir", self.target))):
+            with self.subTest(script=script.name):
+                default, verbose = self.pair(script, *args)
+                self.assertEqual(before, tree(self.tmp), "preview writes nothing")
+                snippet = tomllib.loads(section(default.out, "TOML SNIPPET"))
+                profile = snippet["permissions"]["agent_permission_kit"]
+                self.assertEqual({"~/fakews": True}, profile["workspace_roots"])
+                self.assertEqual({hosts[0]: "allow", hosts[1]: "deny"}, profile["network"]["domains"])
+                # Support keys (default_permissions, features, extends, network.enabled) count as well.
+                self.assertEqual(7, leaves(snippet), snippet)
+                summary = section(default.out, "COVERAGE REPORT").splitlines()[-1]
+                self.assertRegex(summary, r"^summary: 0 command rule\(s\) and 7 TOML setting\(s\) emitted ")
+                self.assertNotIn("summary:", section(verbose.out, "COVERAGE REPORT"))
+
 
 class ClaudeCodeReportTest(Shared, CC.Base):
     GEN, INSTALL = CC.GENERATE, CC.INSTALL
@@ -172,6 +214,44 @@ class ClaudeCodeReportTest(Shared, CC.Base):
 
     def translated(self, out):
         return sum(len(permissions(out)[key]) for key in CC.LISTS)
+
+    def settings(self, out):
+        return None
+
+    # Requested items of RICH that produce no entry, by (mode, --autonomy): always_allow.categories[0] and the
+    # bare server name always_deny.tools[0] (untranslatable), learned_rules[0], and network.allowed_domains[0]
+    # except under --autonomy normal; full also drops fake_deploy's two matchers, and --autonomy full the six
+    # translatable always_allow selectors. Built-in category prefixes are protections, not requests.
+    OMITTED = {("normal", False): 4, ("strict", False): 4, ("full", False): 6,
+               ("normal", True): 3, ("full", True): 12, ("strict", True): 4}
+
+    def omitted(self, out, mode, autonomy):
+        domain = RICH["domains"][0]
+        if (mode, autonomy) == ("normal", True):
+            # Negative control: the domain is emitted here, so it is not counted.
+            self.assertEqual([domain], json.loads(section(out, "JSON SNIPPET"))["sandbox"]["network"]["allowedDomains"])
+        else:
+            self.assertNotIn(domain, section(out, "JSON SNIPPET"))
+        return self.OMITTED[(mode, autonomy)]
+
+    def test_summary_counts_report_only_items_not_emitted(self):
+        # Two report-only domains and two report-only learned rules; nothing else is left untranslated.
+        values = ("net1.example.com", "net2.example.com", "fakelearnone", "fakelearntwo")
+        self.cfg(bare(domains=values[:2], tail=CC.learned(values[2]) + CC.learned(values[3])))
+        before = tree(self.tmp)
+        for script, args in ((self.GEN, ()), (self.INSTALL, ("--target-dir", self.target))):
+            with self.subTest(script=script.name):
+                default, verbose = self.pair(script, *args)
+                self.assertEqual(before, tree(self.tmp), "preview writes nothing")
+                for run in (default, verbose):
+                    report, snippet = section(run.out, "COVERAGE REPORT"), section(run.out, "JSON SNIPPET")
+                    self.assertEqual([], [l for l in report.splitlines() if l.startswith("not translated:")], report)
+                    for value in values:
+                        self.assertNotIn(value, report)
+                        self.assertNotIn(value, snippet)
+                summary = section(default.out, "COVERAGE REPORT").splitlines()[-1]
+                self.assertRegex(summary, r"^summary: .*\b4 requested item\(s\) not emitted\b")
+                self.assertNotIn("summary:", section(verbose.out, "COVERAGE REPORT"))
 
 
 if __name__ == "__main__":

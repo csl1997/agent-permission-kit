@@ -412,6 +412,9 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
     protect = active and context.protect
     extra, sandbox, warn_out, auto_report = {}, {}, [], []
     wanted, gaps, catn, skipped, covered, prompts, custom, trees, servers = {}, [], {}, {}, [], {}, [], [], []
+    # Explicitly requested items that produce no entry or key; built-in protections and conflicts are not counted.
+    unemitted = []
+    drop_allow = autonomy and cfg.mode == "full"
     allows = cfg.allow["command_prefixes"]
     labels = {cid: cid if cid in GC.BUILTIN else f"custom entry {i}" for i, cid in enumerate(cfg.cats)}
 
@@ -437,6 +440,8 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
         entries, reason = entries_for(key, value, anchors, decision)
         if reason:
             gaps.append(f"{name}.{key}[{i}]: {reason}; omitted; not enforced")
+            if not entries:
+                unemitted.append(f"{name}.{key}[{i}]")
         elif key == "tools" and "*" in value:
             if decision == "allow":
                 servers.append(((name, key, i), entries))
@@ -452,12 +457,21 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
     for name, decision, selectors in (("always_deny", "deny", cfg.deny), ("always_allow", "allow", cfg.allow)):
         for key in GC.SELECTORS:
             for i, value in enumerate(selectors[key]):
-                emit(name, key, i, value, decision, name)
+                # Full autonomy drops every allow decision below; a translatable allow selector is then not emitted.
+                if emit(name, key, i, value, decision, name) and drop_allow and decision == "allow":
+                    unemitted.append(f"{name}.{key}[{i}]")
     # Presets are plain Bash allow requests: they dedup and lose to an identical deny or ask, and they are
     # not owner allows, so they never cover (suppress) a built-in category ask.
     for argv in PP.preset_argvs(presets):
         wanted.setdefault(bash_entry(argv), {})["presets"] = "allow"
-    if cfg.mode != "full":
+    if drop_allow:
+        # One requested item per configured preset name, however many Bash entries it would expand to.
+        unemitted += [f"presets.{p}" for p in presets]
+    if cfg.mode == "full":
+        # No category asks in full: every explicit matcher is reported by its category line and not emitted.
+        unemitted += [f"{where(cid)}.matchers.{key}[{i}]" for cid, matchers in cfg.cats.items()
+                      for key in GC.MATCHERS for i in range(len(matchers[key]))]
+    else:
         # Built-in defaults only for configured categories; a translatable owner allow that covers one wins.
         for cid, matchers in cfg.cats.items():
             for argv in GC.BUILTIN_PREFIXES.get(cid, ()):
@@ -633,10 +647,13 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
     else:
         network = [f"network.allowed_domains[{i}]: report-only; no sandbox or network rule generated; not enforced"
                    for i in range(len(cfg.domains))]
+        unemitted += [f"network.allowed_domains[{i}]" for i in range(len(cfg.domains))]
     if isinstance(cfg.learned, list):
         notes = [f"learned_rules[{i}]: {LEARNED_TEXT[learned_state(e, now)]}" for i, e in enumerate(cfg.learned)]
+        unemitted += [f"learned_rules[{i}]" for i in range(len(cfg.learned))]
     else:
         notes = ["learned_rules: not a list; ignored"]
+        unemitted.append("learned_rules")
     counts = {key: len(perms[key]) for key in LISTS}
     warnings = []
     if counts["allow"]:
@@ -679,7 +696,8 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
     report += conflicts + covered + overlap + categories
     report += ["not translated: " + g for g in gaps] + network + notes
     full, brief = GC.reports(report, fixed_gaps(cfg.mode, autonomy),
-                             plural(sum(counts.values()), "permission entry", "permission entries"), len(gaps))
+                             plural(sum(counts.values()), "permission entry", "permission entries"), len(gaps),
+                             len(unemitted))
     return SimpleNamespace(snippet=snippet, report=full, brief=brief, warnings=warnings + warn_out)
 
 

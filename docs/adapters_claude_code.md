@@ -88,9 +88,17 @@ blocks to standard output. It writes nothing.
    advisory gaps. By default the fixed advisory list is replaced by one
    closing `summary:` line: the number of permission entries emitted into the
    generated JSON (not a count of rules verified active at runtime), the
-   number of literal `not translated:` diagnostics (other omissions keep
-   their own lines and are not in this count), and how many advisory notes
-   were hidden.
+   number of requested items not emitted, the number of literal
+   `not translated:` diagnostics (other omissions keep their own lines and
+   are not in this count), and how many advisory notes were hidden.
+   A requested item not emitted is one configured item that produces no
+   entry or key: a selector or matcher that cannot be translated, each
+   report-only `network.allowed_domains` host (all except under
+   `--autonomy normal`), each `learned_rules` entry (one if it is not a
+   list), each category matcher in `full`, and, under `--autonomy full`,
+   each translatable `always_allow` selector and each configured preset name.
+   Built-in category prefixes, identical-entry conflicts and gaps in the
+   generated control-plane protection are not counted.
    Every other line, including all `WARNING:`, `conflict:`, `not translated:`,
    mode and `autonomy:` lines, is printed unchanged. Add `--verbose` to the
    generator or the installer to print the full advisory list as before; the
