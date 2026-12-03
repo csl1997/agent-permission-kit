@@ -31,7 +31,19 @@ you want to protect; `<kit>` is the path to this kit.
    the project if needed and restart. For Claude Code, the preview shows
    the JSON fragment rather than a diff: compare it with the target file
    before applying, then load it with `claude --settings <file>` or merge
-   its arrays.
+   its arrays. The rules-file preview is not the diff of a later `config.toml`
+   merge; if an agent does that merge, the full diff and your on-the-spot
+   approval apply to it separately (hard rule 1).
+
+Before you apply, two things worth knowing. The default output is the base
+permission set only; the platform-native autonomy settings (sandbox, workspace
+roots, network) are opt-in via `--autonomy`, see the
+[Codex](docs/adapters_codex.md#autonomy-mode-opt-in) and
+[Claude Code](docs/adapters_claude_code.md#autonomy-mode) guides. For Codex,
+the profile and legacy sandbox settings such as `sandbox_mode` are mutually
+exclusive (use one, not both), and a rule with decision `allow` runs outside
+the sandbox without a prompt, so each `always_allow` command prefix is a
+significant grant ([details](docs/adapters_codex.md#warning-allow-runs-outside-the-sandbox)).
 
 Coverage reports count generated entries (Codex rules and TOML settings,
 Claude Code permission entries), not converted user selectors, and not rules
@@ -44,7 +56,7 @@ notes.
 | Can | Cannot |
 | --- | --- |
 | Generate a Codex `.rules` file and permission profile snippet, and a Claude Code `permissions` fragment. | Load or enforce anything by itself; you load or merge the generated output. |
-| Translate your choices as written (`full`, `rm` or `git push` in `always_allow`, interpreter allows, broad roots such as `~/`), with a reminder only where the adapter guide documents one. | Express every selector; one it cannot translate is omitted and reported. Mode semantics, temp classification and learning stay advisory. |
+| Translate your choices as written (the `full` mode as a setting; its native sandbox and autonomy keys need `--autonomy`, `rm` or `git push` in `always_allow`, interpreter allows, broad roots such as `~/`), with a reminder only where the adapter guide documents one. | Express every selector; one it cannot translate is omitted and reported. Mode semantics, temp classification and learning stay advisory. |
 | Preview by default; `--apply` backs up a differing file, writes atomically and verifies by byte-for-byte readback. | Prove runtime behavior: readback verifies the file on disk, not that the platform accepts or enforces it. |
 | Follow fixed per-effect precedence and mode gates as rule text for the agent ([POLICY.md](policy/POLICY.md)). | Act as an OS security boundary; rule text is a soft guardrail, and there is no guarantee of zero confirmations. |
 
