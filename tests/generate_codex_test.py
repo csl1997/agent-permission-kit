@@ -943,5 +943,185 @@ class AutonomyReportTest(unittest.TestCase):
         self.assertIn("sandbox", lines[0].lower())
 
 
+class CodexInstructionFilesTest(Base):
+    """[autonomy] protect_instruction_files for the Codex adapter. False, under --autonomy with control-plane
+    protection in normal or full, drops exactly AGENTS.md and CLAUDE.md from the profile read maps and keeps every
+    other entry. Codex documents no instruction rules directory (it reads AGENTS.override.md, AGENTS.md and fallback
+    names; .codex/rules holds command rules), so no standalone rules file is protected instead. True or absent is
+    byte-identical, and protect_control_plane = false still wins."""
+
+    KEY = "protect_instruction_files"
+    FREED = ("AGENTS.md", "CLAUDE.md")
+    DEST = ("/fake/dest/agent_permission_kit.rules", "/fake/dest/agent-permission-kit.config.toml")
+    BARE_FULL = 'mode = "full"\nworkspaces = ["/fake/apk-ws"]\n'
+
+    def toml(self, mode="normal", instruction=None, control=None, text=None, **kw):
+        keys = [f"{k} = {str(v).lower()}\n" for k, v in (("protect_control_plane", control), (self.KEY, instruction))
+                if v is not None]
+        return (config(mode=mode, **kw) if text is None else text) + ("[autonomy]\n" + "".join(keys) if keys else "")
+
+    def build(self, autonomy=True, destinations=(), **kw):
+        return G.build(str(self.cfg(self.toml(**kw))), autonomy=autonomy, destinations=destinations)
+
+    def outputs(self, result):
+        return result.rules, result.snippet, result.report, result.brief, result.warnings
+
+    def explanation(self, report):
+        return [l for l in report.splitlines() if self.KEY in l]
+
+    def fs(self, result):
+        return tomllib.loads(result.snippet)["permissions"][G.PROFILE]["filesystem"]
+
+    def test_false_removes_exactly_the_instruction_files_from_the_read_maps(self):
+        cases = (("normal", None), ("full", None), ("full", self.BARE_FULL))
+        for mode, text in cases:
+            with self.subTest(mode=mode, bare=text is not None):
+                on = self.build(mode=mode, text=text, destinations=self.DEST)
+                off = self.build(mode=mode, text=text, destinations=self.DEST, instruction=False)
+                on_fs, off_fs = self.fs(on), self.fs(off)
+                expected = {k: v for k, v in on_fs[":workspace_roots"].items() if k not in self.FREED}
+                self.assertEqual(expected, off_fs[":workspace_roots"])
+                self.assertEqual(len(G.CONTROL_PLANE) - 2, len(off_fs[":workspace_roots"]))
+                absolute = {k: v for k, v in on_fs.items() if k != ":workspace_roots"}
+                self.assertEqual(absolute, {k: v for k, v in off_fs.items() if k != ":workspace_roots"})
+                for dest in self.DEST:
+                    self.assertEqual("read", off_fs[dest], "installer destinations are kept")
+                dropped = [f'{G.literal(name)} = "read"' for name in self.FREED]
+                self.assertEqual([l for l in on.snippet.splitlines() if l not in dropped], off.snippet.splitlines(),
+                                 "exact line delta from the default snippet")
+                self.assertEqual(on.rules, off.rules, "command rules are unchanged")
+
+    def test_false_adds_no_standalone_rules_file(self):
+        for mode in ("normal", "full"):
+            with self.subTest(mode):
+                on = self.build(mode=mode, destinations=self.DEST)
+                off = self.build(mode=mode, destinations=self.DEST, instruction=False)
+                self.assertLessEqual(set(self.fs(off)[":workspace_roots"]), set(self.fs(on)[":workspace_roots"]))
+                self.assertLessEqual(set(self.fs(off)), set(self.fs(on)))
+                for name in (".claude/rules", "agent-permission.md", "AGENTS.override.md", ".codex/rules/"):
+                    self.assertNotIn(name, off.snippet, name)
+
+    def test_false_updates_the_protection_count(self):
+        n = len(G.CONTROL_PLANE)
+        for mode in ("normal", "full"):
+            with self.subTest(mode):
+                on = self.build(mode=mode, destinations=self.DEST)
+                off = self.build(mode=mode, destinations=self.DEST, instruction=False)
+                for result, count in ((on, n), (off, n - 2)):
+                    lines = [l for l in result.report.splitlines()
+                             if l.startswith("autonomy: control-plane protection adds")]
+                    self.assertEqual(1, len(lines), result.report)
+                    self.assertTrue(lines[0].startswith(f"autonomy: control-plane protection adds {count} "
+                                                        "workspace-relative and "), lines[0])
+                on_line = next(l for l in on.report.splitlines() if l.startswith("autonomy: control-plane protection adds"))
+                self.assertIn(on_line.replace(f"adds {n} ", f"adds {n - 2} ", 1), off.report.splitlines(),
+                              "only the workspace-relative count changes")
+
+    def test_false_reports_once_in_normal_and_full_default_and_verbose(self):
+        for mode in ("normal", "full"):
+            for flags in ((), ("--verbose",)):
+                with self.subTest(mode=mode, flags=flags):
+                    result = self.run_tool(GENERATE, "--config", self.cfg(self.toml(mode=mode, instruction=False)),
+                                           "--autonomy", *flags)
+                    self.assertEqual(0, result.rc, result)
+                    report = section(result.out, "COVERAGE REPORT")
+                    lines = self.explanation(report)
+                    self.assertEqual(1, len(lines), report)
+                    line = lines[0]
+                    for phrase in ("AGENTS.md", "CLAUDE.md", "editable", "rule block"):
+                        self.assertIn(phrase, line, phrase)
+                    self.assertRegex(line, r"no (standalone|separate) (instruction )?rules? file")
+                    self.assertIn(f"{self.KEY} = true", line)
+                    self.assertRegex(line, r"\b(keep|leave)\b")
+                    self.assertRegex(line, r"manual(ly)?")
+                    for wrong in ("agent-permission.md", ".claude/rules", ".codex/rules/"):
+                        self.assertNotIn(wrong, line, "no instruction rules directory is documented for Codex")
+                    self.assertEqual(1, report.count("rule block"), report)
+                    self.assertFalse(any(self.KEY in l for l in result.err.splitlines()), result.err)
+
+    def test_explicit_true_is_byte_identical_to_absence(self):
+        texts = ((m, None) for m in ("strict", "normal", "full"))
+        for mode, text in (*texts, ("full", self.BARE_FULL)):
+            for control in (None, False):
+                for autonomy in (False, True):
+                    with self.subTest(mode=mode, bare=text is not None, control=control, autonomy=autonomy):
+                        absent = self.build(autonomy, self.DEST if autonomy else (), mode=mode, text=text,
+                                            control=control)
+                        explicit = self.build(autonomy, self.DEST if autonomy else (), mode=mode, text=text,
+                                              control=control, instruction=True)
+                        self.assertEqual(self.outputs(absent), self.outputs(explicit))
+        for flags in ((), ("--verbose",), ("--autonomy",), ("--autonomy", "--verbose")):
+            with self.subTest(cli=flags):
+                absent = self.run_tool(GENERATE, "--config", self.cfg(self.toml()), *flags)
+                explicit = self.run_tool(GENERATE, "--config", self.cfg(self.toml(instruction=True)), *flags)
+                self.assertEqual(0, absent.rc, absent)
+                self.assertEqual((absent.out, absent.err), (explicit.out, explicit.err))
+
+    def test_false_without_effect_leaves_output_unchanged(self):
+        # Without --autonomy, and under strict, there is no profile protection for the switch to change.
+        for mode in ("strict", "normal", "full"):
+            for autonomy in (False, True):
+                if autonomy and mode != "strict":
+                    continue
+                with self.subTest(mode=mode, autonomy=autonomy):
+                    absent = self.build(autonomy, mode=mode)
+                    off = self.build(autonomy, mode=mode, instruction=False)
+                    self.assertEqual(self.outputs(absent), self.outputs(off))
+
+    def test_non_boolean_values_are_rejected(self):
+        for value in ('"secret_marker_value"', '"false"', "1", "0", "[]", "{}"):
+            text = config(mode="normal") + f"[autonomy]\n{self.KEY} = {value}\n"
+            for flags in ((), ("--autonomy",)):
+                with self.subTest(value=value, flags=flags):
+                    result = self.run_tool(GENERATE, "--config", self.cfg(text), *flags)
+                    self.assert_clean_failure(result, secret="secret_marker")
+                    self.assertIn(f"autonomy.{self.KEY}: must be true or false", result.err)
+            with self.subTest(value=value, installer=True):
+                before = tree(self.tmp)
+                self.assert_clean_failure(self.install("--target-dir", self.target, "--autonomy", "--apply"),
+                                          secret="secret_marker")
+                self.assertEqual(before, tree(self.tmp), "an invalid value writes nothing")
+
+    def test_protect_control_plane_false_wins(self):
+        # normal and full with explicit network settings keep the workspace profile; the bare full config has no
+        # network settings and becomes unsandboxed :danger-full-access.
+        cases = (("normal", None, False), ("full", None, False), ("full", self.BARE_FULL, True))
+        for mode, text, danger in cases:
+            for flags in ((), ("--verbose",)):
+                with self.subTest(mode=mode, unsandboxed=danger, flags=flags):
+                    alone = self.run_tool(GENERATE, "--config",
+                                          self.cfg(self.toml(mode=mode, text=text, control=False)), "--autonomy", *flags)
+                    both = self.run_tool(GENERATE, "--config",
+                                         self.cfg(self.toml(mode=mode, text=text, control=False, instruction=False)),
+                                         "--autonomy", *flags)
+                    self.assertEqual(0, both.rc, both)
+                    for title in ("RULES", "TOML SNIPPET"):
+                        self.assertEqual(section(alone.out, title), section(both.out, title), title)
+                    self.assertEqual(alone.err, both.err)
+                    snippet = tomllib.loads(section(both.out, "TOML SNIPPET"))
+                    self.assertEqual(danger, snippet.get("default_permissions") == ":danger-full-access", snippet)
+                    self.assertNotIn("filesystem", section(both.out, "TOML SNIPPET"))
+                    self.assertEqual([], self.explanation(section(alone.out, "COVERAGE REPORT")))
+                    lines = self.explanation(section(both.out, "COVERAGE REPORT"))
+                    self.assertEqual(1, len(lines), lines)
+                    self.assertIn("protect_control_plane = false wins", lines[0])
+                    self.assertNotIn("rule block", section(both.out, "COVERAGE REPORT"))
+
+    def test_installer_preview_keeps_its_destinations(self):
+        rules_file, config_file = self.target / RULES_NAME, self.target / CONFIG_NAME
+        for mode in ("normal", "full"):
+            with self.subTest(mode):
+                self.cfg(self.toml(mode=mode, instruction=False))
+                before = tree(self.tmp)
+                preview = self.install("--target-dir", self.target, "--autonomy")
+                self.assertEqual(0, preview.rc, preview)
+                self.assertEqual(before, tree(self.tmp), "preview writes nothing")
+                diff = section(preview.out, "CONFIG DIFF")
+                for path in (rules_file, config_file):
+                    self.assertIn(f'+{G.literal(str(path))} = "read"', diff)
+                for name in self.FREED:
+                    self.assertNotIn(f'+{G.literal(name)} = "read"', diff)
+
+
 if __name__ == "__main__":
     unittest.main()

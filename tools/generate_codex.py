@@ -113,6 +113,16 @@ CONTROL_PLANE = (
 GLOB_CHARS = re.compile(r"[*?\[\]{}]")
 OPT_OUT = ("autonomy: control-plane protection disabled by [autonomy] protect_control_plane = false; sandboxed "
            "commands can then modify agent-permission.toml, AGENTS.md, CLAUDE.md, Claude settings and Codex rules and config")
+# Left out of the read-only map under [autonomy] protect_instruction_files = false; Codex has no standalone
+# instruction rules file to protect instead (.codex/rules holds command rules only).
+INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md")
+INSTRUCTION_OPT_OUT = ("autonomy: [autonomy] protect_instruction_files = false: the generated control-plane protection "
+                       "no longer marks AGENTS.md or CLAUDE.md read-only, so both are editable and a user request can "
+                       "change them, including any permission rule block left there; Codex has no standalone "
+                       "instruction rules file to protect instead; keep the protection with "
+                       "protect_instruction_files = true or add read-only entries for them manually")
+INSTRUCTION_NO_EFFECT = ("autonomy: [autonomy] protect_instruction_files = false has no effect: "
+                         "protect_control_plane = false wins, so the generated rules and snippet are unchanged")
 
 
 def outside_acks(data, cfg):
@@ -154,6 +164,8 @@ def autonomy_translate(cfg, auto, explicit_net, unsandboxed):
                       "agent-permission.toml, AGENTS.md, CLAUDE.md, Claude settings and Codex rules and config; native "
                       "unsandboxed full cannot protect the control plane; workspace roots and network domains are "
                       "not applied")
+        if not auto.instruction:
+            report.append(INSTRUCTION_NO_EFFECT)
         return ['default_permissions = ":danger-full-access"', 'approval_policy = "never"',
                 'approvals_reviewer = "user"'], report, [], True
     head = [f'approval_policy = "{"on-request" if mode == "normal" else "never"}"', 'approvals_reviewer = "user"']
@@ -167,7 +179,10 @@ def autonomy_translate(cfg, auto, explicit_net, unsandboxed):
         report.append("autonomy: full keeps the workspace profile instead of :danger-full-access: " + "; ".join(reasons))
     if not auto.protect:
         report.append(OPT_OUT)
+        if not auto.instruction:
+            report.append(INSTRUCTION_NO_EFFECT)
         return head, report, [], False
+    relative = tuple(r for r in CONTROL_PLANE if auto.instruction or r not in INSTRUCTION_FILES)
     absolute, skipped = [], 0
     for p in dict.fromkeys(auto.paths):
         if os.path.isabs(p) and not GLOB_CHARS.search(p) and not has_control(p):
@@ -175,11 +190,13 @@ def autonomy_translate(cfg, auto, explicit_net, unsandboxed):
         else:
             skipped += 1
     tables = [f"[permissions.{PROFILE}.filesystem.\":workspace_roots\"]"]
-    tables += [f'{literal(rel)} = "read"' for rel in CONTROL_PLANE]
+    tables += [f'{literal(rel)} = "read"' for rel in relative]
     if absolute:
         tables += ["", f"[permissions.{PROFILE}.filesystem]"] + [f'{literal(p)} = "read"' for p in absolute]
-    report.append(f"autonomy: control-plane protection adds {len(CONTROL_PLANE)} workspace-relative and "
+    report.append(f"autonomy: control-plane protection adds {len(relative)} workspace-relative and "
                   f"{len(absolute)} absolute read-only filesystem entries (sandboxed commands only)")
+    if not auto.instruction:
+        report.append(INSTRUCTION_OPT_OUT)
     report.append("autonomy: a Claude settings wildcard (e.g. .claude/settings*.json) is not covered: filesystem globs "
                   "are unsupported by the v0.172.0 profile compiler and deny-read is too broad")
     if skipped:
@@ -380,14 +397,14 @@ def build(path, now=None, autonomy=False, destinations=()):
     data = read_config(path)
     auto = None
     if autonomy:
-        protect, _ = autonomy_table(data)
+        protect, instruction = autonomy_table(data)
         try:
             presets = PP.validate_presets(data.get("presets"))
         except ValueError as exc:
             raise Failure([str(exc)]) from None
         home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
         paths = [os.path.abspath(path), *destinations, os.path.join(home, "config.toml"), os.path.join(home, "rules")]
-        auto = SimpleNamespace(presets=presets, protect=protect, paths=paths)
+        auto = SimpleNamespace(presets=presets, protect=protect, instruction=instruction, paths=paths)
     else:
         autonomy_table(data)
     cfg = parse(data, os.path.dirname(os.path.abspath(path)))
