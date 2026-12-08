@@ -229,9 +229,30 @@ def read_config(path):
 def load_toml(raw):
     """Parsed TOML of config bytes already read safely by the caller; UTF-8 only."""
     try:
-        return tomllib.loads(raw.decode("utf-8"))
+        data = tomllib.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError):
         raise Failure(["config: malformed TOML (or not UTF-8)"]) from None
+    if "sync_targets" in data:
+        check_sync_targets(data["sync_targets"])
+    return data
+
+
+def check_sync_targets(value):
+    """Shape of the top-level sync_targets key only: an array of distinct nonempty strings. Names are not interpreted."""
+    if not isinstance(value, list):
+        raise Failure(["sync_targets: must be an array of strings"])
+    errs, seen = [], set()
+    for i, item in enumerate(value):
+        if not isinstance(item, str):
+            errs.append(f"sync_targets[{i}]: must be a string")
+        elif not item.strip():
+            errs.append(f"sync_targets[{i}]: must not be empty")
+        elif item in seen:
+            errs.append(f"sync_targets[{i}]: duplicate entry")
+        else:
+            seen.add(item)
+    if errs:
+        raise Failure(errs)
 
 
 def learned_status(entry, now):
