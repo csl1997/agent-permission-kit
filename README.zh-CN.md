@@ -3,13 +3,20 @@
 [English](README.md) | 简体中文
 
 
-用一份 `agent-permission.toml` 描述 AI 编程 Agent 可以自主做多少事，本工具包目前据此为 Codex 和 Claude Code 生成原生权限配置（Hermes Agent 只有手动指南，没有生成器）；少弹权限提示是目标，并未验证。
+用一份 `agent-permission.toml` 描述 AI 编程 Agent 可以自主做多少事；少弹权限提示是目标，并非已在各平台验证的结果。
+
+| 平台 | 支持方式 | 指南（英文） |
+| --- | --- | --- |
+| Codex | 生成器 + 安装器 | [Codex 指南](docs/adapters_codex.md) |
+| Claude Code | 生成器 + 安装器 | [Claude Code 指南](docs/adapters_claude_code.md) |
+| Hermes Agent | 规则块 + 手动指南（仅静态审阅，未经运行时测试） | [Hermes 指南](docs/adapters_hermes.md) |
+| Antigravity | 规则块 + 手动指南（仅静态审阅，未经运行时测试） | [Antigravity 指南](docs/adapters_antigravity.md) |
 
 ## 快速开始（30 秒）
 
 Codex 和 Claude Code 的命令需要 Python 3.11 或更高版本，只用标准库。在你想保护的仓库中运行，`<kit>` 为本工具包的路径。
 
-**仅限 Hermes Agent：** 完成第 1 步后，第 2 步规则块放在哪里按 [Hermes 指南](docs/adapters_hermes.md)（英文）操作，并用该指南代替第 3、4 步。指南说明如何把规则块加入 Hermes 已在加载的项目上下文文件，以及可选的、由你手动审阅的审批设置合并；没有 Hermes 安装器或生成器。它只针对 Hermes Agent v0.23.1 做了静态核对，未经运行时验证，也未测量提示次数是否减少。Codex 和 Claude Code 的行为不变。
+第 1-4 步适用于 Codex 和 Claude Code。Hermes Agent 和 Antigravity：完成第 1 步后，第 2-4 步按上表中该平台的手动指南操作。
 
 1. 将 [templates/agent-permission.example.toml](templates/agent-permission.example.toml) 复制为 `agent-permission.toml`，编辑工作区根目录、模式以及允许和拒绝名单。该文件是描述性的，平台不会加载它。
 2. 将[规则块](templates/rule_block.md)粘贴到你自己的 `AGENTS.md` 或 `CLAUDE.md`，并告诉 Agent 你的 `agent-permission.toml` 在哪里。
@@ -66,7 +73,7 @@ Codex 和 Claude Code 的命令需要 Python 3.11 或更高版本，只用标准
 ## 文档、自检与许可证
 
 - 策略：[policy/POLICY.md](policy/POLICY.md)；威胁模型：[docs/threat_model.md](docs/threat_model.md)。
-- 适配器指南（英文），含平台注意事项、autonomy 模式和待验证项：[Codex](docs/adapters_codex.md) 和 [Claude Code](docs/adapters_claude_code.md)；仅限 Hermes Agent：手动的 [Hermes 指南](docs/adapters_hermes.md)。
+- 适配器指南（英文），含平台注意事项和待验证项：见上方平台表。
 - 自检（针对公开文档和示例配置，不测试运行时执行）：
 
   ```sh

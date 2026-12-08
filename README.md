@@ -4,9 +4,15 @@ English | [简体中文](README.zh-CN.md)
 
 
 One `agent-permission.toml` describes how much your AI coding agent may do on
-its own, and the kit generates native permission config from it for Codex and
-Claude Code today (for Hermes Agent there is a manual guide, not a
-generator); fewer permission prompts is the goal, not a verified result.
+its own; fewer permission prompts is the goal, not a verified result across
+platforms.
+
+| Platform | Support | Guide |
+| --- | --- | --- |
+| Codex | Generator + installer | [Codex guide](docs/adapters_codex.md) |
+| Claude Code | Generator + installer | [Claude Code guide](docs/adapters_claude_code.md) |
+| Hermes Agent | Rule block + manual guide (static review only; not runtime-tested) | [Hermes guide](docs/adapters_hermes.md) |
+| Antigravity | Rule block + manual guide (static review only; not runtime-tested) | [Antigravity guide](docs/adapters_antigravity.md) |
 
 ## Quick start (30 seconds)
 
@@ -14,14 +20,9 @@ The Codex and Claude Code commands require Python 3.11 or later, standard
 library only. Run from the repository you want to protect; `<kit>` is the
 path to this kit.
 
-**Hermes Agent only:** after step 1, follow the
-[Hermes guide](docs/adapters_hermes.md) for where to place the rule block in
-step 2, and use it instead of steps 3 and 4. It covers adding the rule block to the project
-context file Hermes already loads and an optional, manually reviewed
-approval settings merge; there is no Hermes installer or generator. It was
-checked statically against Hermes Agent v0.23.1, not validated at runtime,
-and no reduction in prompts has been measured. Codex and Claude Code
-behavior is unchanged.
+Steps 1-4 are for Codex and Claude Code. For Hermes Agent and Antigravity,
+do step 1, then follow that platform's manual guide from the table above for
+steps 2-4.
 
 1. Copy [templates/agent-permission.example.toml](templates/agent-permission.example.toml)
    to `agent-permission.toml` and edit the workspace roots, mode and allow and
@@ -144,9 +145,8 @@ and the [rule block](templates/rule_block.md).
 
 - Policy: [policy/POLICY.md](policy/POLICY.md); threat model:
   [docs/threat_model.md](docs/threat_model.md).
-- Adapter guides, with platform caveats, autonomy mode and pending items:
-  [Codex](docs/adapters_codex.md) and [Claude Code](docs/adapters_claude_code.md);
-  Hermes Agent only: the manual [Hermes guide](docs/adapters_hermes.md).
+- Adapter guides, with platform caveats and pending items: see the platform
+  table above.
 - Self-checks (public documents and the example configuration; not runtime
   enforcement):
 
