@@ -188,7 +188,9 @@ operation that are still gated by mode, provided the prompts cover every
 such effect and every applicable category. An owner `always_allow` entry
 still applies per effect (section 7, step 3.3); an effect it allows is not
 gated by mode, and an operation with no remaining gated effect needs no mode
-confirmation.
+confirmation. A native prompt supplies a per-operation confirmation only as
+the native-prompt block allows; otherwise the agent asks per the rule text
+before acting.
 
 In every mode, owner lists, the hard rules (section 3), platform and OS
 controls, and separate resource-scope checks (out-of-workspace paths, unlisted
@@ -209,12 +211,36 @@ answers it. The agent never suppresses, bypasses or clicks a native prompt
 for the owner, even after spoken or chat approval. The prompt goes away only
 through a platform setting changed under hard rule 1. The `strict`
 two-confirmation workflow applies only to effects still gated by mode.
+
+Each confirmation a mode requires is obtained per operation, before the
+agent acts. In `normal`, the owner's answer to the platform's native ask
+replaces a prior chat ask for that operation only when actual platform
+behavior is known to gate the same exact operation and the prompt shows the
+command, the target, the impact and every applicable gated dangerous effect
+with its category context; the agent then does not ask the same question in
+chat first. Otherwise, including when this is uncertain or no native ask
+appears, the agent asks per the rule text before acting. The agent never
+attempts gated work to discover whether the platform prompts. A native
+refusal stops the operation; the agent does not bypass, retry or reroute it.
+A native prompt never removes an independent check: scope checks
+(out-of-workspace paths, unlisted hosts), unresolved or uncertain effects,
+owner lists and every other check still apply, and the precedence of the
+decision order is unchanged. In `strict`, the two distinct rounds stay in
+their order, intent first and then the restatement. A single native prompt
+counts at most toward the exact round it genuinely satisfies, and the other
+round is still asked. A prompt triggered by executing the operation cannot
+supply the first round, because answering it could release execution before
+the second round. No native prompt replaces the human's direct, on-the-spot
+approval of a permission change after its full diff (hard rule 1), which is
+unaffected. None of this claims that any platform prompt behavior is
+measured or guaranteed.
 <!-- shared:native-prompts:end -->
 
 Further rules:
 
-- A native click MAY supply a confirmation only when the prompt shows enough
-  context and matches the approved scope. One click never counts twice.
+- A native click MAY supply a confirmation only when the prompt shows the
+  context the native-prompt block requires and matches the approved scope.
+  One click never counts twice.
 - A single native prompt is not a two-confirmation mechanism. The second
   `strict` round depends on the agent following this rule text.
 
@@ -298,7 +324,10 @@ Illustrative decisions:
 - **Upfront batch**: when approvals are foreseeable, the agent MUST send one
   request at task start listing the command categories that will need
   approval and their scope (targets, hosts, number of items).
-  It MUST NOT ask for work that is already allowed. In `strict` there is no
+  It MUST NOT ask for work that is already allowed. A `normal` confirmation
+  that a qualifying native prompt will supply (native-prompt block) is not
+  asked in chat beforehand; independent asks for scope and for unresolved or
+  uncertain effects stay in the request. In `strict` there is no
   blanket preapproval: each operation with at least one dangerous effect
   still gated by mode needs its own two confirmations, covering all of those
   effects and their categories (section 6).

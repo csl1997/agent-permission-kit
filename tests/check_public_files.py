@@ -121,6 +121,98 @@ TIME_LITERAL = re.compile(
 SHARED_START = "<!-- shared:native-prompts:start -->"
 SHARED_END = "<!-- shared:native-prompts:end -->"
 
+# Per-operation confirmation and native prompts: label => exact sentence
+# required (after whitespace normalization) inside the shared native-prompts
+# block. Each copy is checked on its own, so an identical edit to both copies
+# is still reported.
+NATIVE_PROMPT_LABEL = "native-prompt rule missing or weakened"
+NATIVE_PROMPT_RULES = {
+    "each mode confirmation is obtained per operation before acting": (
+        "Each confirmation a mode requires is obtained per operation, before the agent acts."
+    ),
+    "normal uses the native ask instead of a chat ask only when platform behavior is known "
+    "to gate the same exact operation": (
+        "In `normal`, the owner's answer to the platform's native ask replaces a prior chat ask for that "
+        "operation only when actual platform behavior is known to gate the same exact operation"
+    ),
+    "the native prompt shows command, target, impact and every applicable gated effect and category": (
+        "the prompt shows the command, the target, the impact and every applicable gated dangerous effect "
+        "with its category context; the agent then does not ask the same question in chat first."
+    ),
+    "otherwise the agent asks per the rule text before acting, also when uncertain or no native ask appears": (
+        "Otherwise, including when this is uncertain or no native ask appears, the agent asks per the rule "
+        "text before acting."
+    ),
+    "gated work is never attempted to discover whether the platform prompts": (
+        "The agent never attempts gated work to discover whether the platform prompts."
+    ),
+    "a native refusal stops the operation without bypass": (
+        "A native refusal stops the operation; the agent does not bypass, retry or reroute it."
+    ),
+    "independent checks and precedence are unaffected by a native prompt": (
+        "A native prompt never removes an independent check: scope checks (out-of-workspace paths, unlisted "
+        "hosts), unresolved or uncertain effects, owner lists and every other check still apply, and the "
+        "precedence of the decision order is unchanged."
+    ),
+    "strict keeps two distinct rounds in their order": (
+        "In `strict`, the two distinct rounds stay in their order, intent first and then the restatement."
+    ),
+    "a single native prompt counts at most toward the round it genuinely satisfies": (
+        "A single native prompt counts at most toward the exact round it genuinely satisfies, and the other "
+        "round is still asked."
+    ),
+    "a prompt triggered by execution cannot supply the first round": (
+        "A prompt triggered by executing the operation cannot supply the first round, because answering it "
+        "could release execution before the second round."
+    ),
+    "a native prompt never replaces hard rule 1 approval": (
+        "No native prompt replaces the human's direct, on-the-spot approval of a permission change after its "
+        "full diff (hard rule 1), which is unaffected."
+    ),
+    "no claim of measured or guaranteed platform behavior": (
+        "None of this claims that any platform prompt behavior is measured or guaranteed."
+    ),
+}
+
+# Cross-references in the per-operation and upfront-batch sections: label =>
+# exact sentence required in POLICY.md and rule_block.md outside the shared
+# native-prompts block.
+NATIVE_PROMPT_REFERENCES = {
+    "per-operation confirmations defer to the native-prompt block": (
+        "A native prompt supplies a per-operation confirmation only as the native-prompt block allows; "
+        "otherwise the agent asks per the rule text before acting."
+    ),
+    "the upfront request adds no duplicate chat ask and keeps independent asks": (
+        "A `normal` confirmation that a qualifying native prompt will supply (native-prompt block) is not "
+        "asked in chat beforehand; independent asks for scope and for unresolved or uncertain effects stay "
+        "in the request."
+    ),
+}
+
+# Weakening wording, rejected per sentence in prose() of POLICY.md and
+# rule_block.md even when every required sentence is still present. An
+# always-chat-first sentence needs all three patterns; a probe sentence needs
+# a probing purpose and at least one probing verb not negated just before it.
+WEAKENED_LABEL = "weakened native-prompt wording"
+CHAT_FIRST_LABEL = "always asking in chat first before a qualifying native prompt"
+CHAT_FIRST = (
+    re.compile(r"\bchat\b", _SCAN),
+    re.compile(r"\b(?:always|regardless|in (?:every|all) cases?|even (?:when|if))\b", _SCAN),
+    re.compile(r"\b(?:first|before|beforehand|prior|duplicat\w*|also|as well|in addition)\b", _SCAN),
+)
+PROBE_LABEL = "attempting gated work to discover whether a prompt appears"
+PROBE_PURPOSE = re.compile(
+    r"\b(?:discover\w*|find(?:s|ing)? out|see|check\w*|learn\w*|detect\w*|test\w*)\b[^.;]*"
+    r"\b(?:whether|if)\b[^.;]*\b(?:prompt\w*|pop-?ups?|asks?)\b|\bprob(?:e|es|ed|ing)\b",
+    _SCAN,
+)
+PROBE_VERB = re.compile(
+    r"\b(?:attempt\w*|tr(?:y|ies|ied|ying)|run(?:s|ning)?|ran|execut\w*|start\w*|trigger\w*"
+    r"|prob(?:e|es|ed|ing)|test\w*)\b",
+    _SCAN,
+)
+PROBE_NEGATION = re.compile(r"(?:\b(?:never|not|no|nor|without)\b|n't)(?:\W+\w+){0,2}\W*$", _SCAN)
+
 # Focused wording checks: label => pattern, required in each listed file.
 GUIDANCE = {
     "missing or invalid expiry is ignored and noted in the task report": re.compile(
@@ -823,6 +915,39 @@ def check_hard_rules(contents, errors):
             errors.append(f"{rel}: hard rule missing or incomplete: {ONLY_THREE_LABEL}")
 
 
+def weakened_native_prompt(text):
+    labels = []
+    for sentence in CLAIM_SENTENCE.split(text):
+        if CHAT_FIRST_LABEL not in labels and all(r.search(sentence) for r in CHAT_FIRST):
+            labels.append(CHAT_FIRST_LABEL)
+        if PROBE_LABEL not in labels and PROBE_PURPOSE.search(sentence):
+            if any(not PROBE_NEGATION.search(sentence[: m.start()]) for m in PROBE_VERB.finditer(sentence)):
+                labels.append(PROBE_LABEL)
+    return labels
+
+
+def check_native_prompts(contents, errors):
+    for rel in (POLICY, RULE_BLOCK):
+        text = contents.get(rel)
+        if text is None:
+            continue
+        outside = text
+        block = shared_block(text)
+        if block is not None:
+            for label, sentence in NATIVE_PROMPT_RULES.items():
+                if sentence not in block:
+                    errors.append(f"{rel}: {NATIVE_PROMPT_LABEL}: {label}")
+            start = text.find(SHARED_START)
+            finish = text.find(SHARED_END, start)
+            outside = text[:start] + text[finish + len(SHARED_END) :]
+        outside = normalize_space(outside)
+        for label, sentence in NATIVE_PROMPT_REFERENCES.items():
+            if sentence not in outside:
+                errors.append(f"{rel}: missing guidance: {label}")
+        for label in weakened_native_prompt(prose(text)):
+            errors.append(f"{rel}: {WEAKENED_LABEL}: {label}")
+
+
 def misleading_claim(text):
     for sentence in CLAIM_SENTENCE.split(text):
         for actor, verb, subject, negation in CLAIMS:
@@ -885,6 +1010,7 @@ def check_guidance(contents):
         if text is not None and DISCLOSURE_SENTENCE not in normalize_space(text):
             errors.append(f"{rel}: missing guidance: disclosure boundary (risk warnings and approvals stay in the conversation)")
     check_shared(contents, SHARED_START, SHARED_END, "native-prompt", errors)
+    check_native_prompts(contents, errors)
     check_hard_rules(contents, errors)
     check_documents(contents, errors)
     return errors

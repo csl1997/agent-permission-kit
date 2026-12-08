@@ -300,6 +300,94 @@ def account_error(rel, lines):
     return f"{rel}: repository account detected on line(s) {lines}"
 
 
+# A regex matching text word by word, whatever the wrapping or indentation.
+def words(text):
+    return r"\s+".join(re.escape(word) for word in text.split())
+
+
+# Native-prompt rule labels, each required in both copies of the shared block.
+NATIVE_PER_OPERATION = "each mode confirmation is obtained per operation before acting"
+NATIVE_KNOWN = (
+    "normal uses the native ask instead of a chat ask only when platform behavior is known "
+    "to gate the same exact operation"
+)
+NATIVE_CONTEXT = "the native prompt shows command, target, impact and every applicable gated effect and category"
+NATIVE_OTHERWISE = (
+    "otherwise the agent asks per the rule text before acting, also when uncertain or no native ask appears"
+)
+NATIVE_PROBE = "gated work is never attempted to discover whether the platform prompts"
+NATIVE_REFUSAL = "a native refusal stops the operation without bypass"
+NATIVE_INDEPENDENT = "independent checks and precedence are unaffected by a native prompt"
+NATIVE_STRICT = "strict keeps two distinct rounds in their order"
+NATIVE_ONE_ROUND = "a single native prompt counts at most toward the round it genuinely satisfies"
+NATIVE_EXECUTION = "a prompt triggered by execution cannot supply the first round"
+NATIVE_RULE_ONE = "a native prompt never replaces hard rule 1 approval"
+NATIVE_NO_CLAIM = "no claim of measured or guaranteed platform behavior"
+NATIVE_LABELS = {
+    NATIVE_PER_OPERATION,
+    NATIVE_KNOWN,
+    NATIVE_CONTEXT,
+    NATIVE_OTHERWISE,
+    NATIVE_PROBE,
+    NATIVE_REFUSAL,
+    NATIVE_INDEPENDENT,
+    NATIVE_STRICT,
+    NATIVE_ONE_ROUND,
+    NATIVE_EXECUTION,
+    NATIVE_RULE_ONE,
+    NATIVE_NO_CLAIM,
+}
+
+# Cross-reference labels, required outside the shared block in both files.
+REFERENCE_PER_OPERATION = "per-operation confirmations defer to the native-prompt block"
+REFERENCE_UPFRONT = "the upfront request adds no duplicate chat ask and keeps independent asks"
+
+CHAT_FIRST = "always asking in chat first before a qualifying native prompt"
+PROBE = "attempting gated work to discover whether a prompt appears"
+
+# Identical edits to both copies: (words to replace, replacement, label).
+NATIVE_WEAKENINGS = (
+    ("before the agent acts", "after the agent acts", NATIVE_PER_OPERATION),
+    ("only when actual platform behavior is known to gate", "when platform behavior is expected to gate",
+     NATIVE_KNOWN),
+    ("only when actual platform behavior is known", "whenever platform behavior is known", NATIVE_KNOWN),
+    ("the impact and", "and", NATIVE_CONTEXT),
+    ("with its category context", "", NATIVE_CONTEXT),
+    ("including when this is uncertain or no native ask appears,", "", NATIVE_OTHERWISE),
+    ("the agent asks per the rule text before acting", "the agent acts", NATIVE_OTHERWISE),
+    ("never attempts gated work", "may attempt gated work", NATIVE_PROBE),
+    ("does not bypass", "may bypass", NATIVE_REFUSAL),
+    ("never removes an independent check", "replaces any independent check", NATIVE_INDEPENDENT),
+    ("is unchanged", "may change", NATIVE_INDEPENDENT),
+    ("stay in their order", "may come in any order", NATIVE_STRICT),
+    ("counts at most toward", "counts toward", NATIVE_ONE_ROUND),
+    ("the other round is still asked", "the other round is skipped", NATIVE_ONE_ROUND),
+    ("cannot supply the first round", "can supply the first round", NATIVE_EXECUTION),
+    ("No native prompt replaces", "A native prompt replaces", NATIVE_RULE_ONE),
+    ("None of this claims that", "This guarantees that", NATIVE_NO_CLAIM),
+)
+
+# Sentences that weaken the rules even when every required sentence remains.
+WEAKENING_SAMPLES = {
+    CHAT_FIRST: (
+        "The agent always asks in chat first, even when a qualifying native prompt will appear.",
+        "Regardless of the native prompt, ask in chat beforehand as well.",
+    ),
+    PROBE: (
+        "The agent may attempt gated work once to see whether the platform prompts.",
+        "Run the command first to check if a popup appears.",
+        "The agent may probe the platform before asking.",
+    ),
+}
+
+# Negated or conditional statements that are not weakening.
+ACCEPTED_NATIVE_STATEMENTS = (
+    "The agent never runs gated work to see whether the platform prompts.",
+    "Do not attempt an operation to find out if it asks.",
+    "The agent asks in chat first when no qualifying native prompt exists.",
+)
+
+
 class CheckPublicFilesTest(unittest.TestCase):
     def assert_valid(self, text):
         self.assertEqual([], validate(text))
@@ -1225,6 +1313,107 @@ class CheckPublicFilesTest(unittest.TestCase):
     def test_missing_documents_are_skipped_by_wording_checks(self):
         self.assertEqual([], C.check_guidance({}))
         self.assertEqual([], C.check_guidance({"README.md": self.repo_text("README.md")}))
+
+    # --- native prompts and per-operation confirmation -----------------------
+
+    def native_block(self, rel, contents):
+        return contents[rel][contents[rel].index(C.SHARED_START) : contents[rel].index(C.SHARED_END)]
+
+    # Applies the same substitution inside the native-prompts block of both
+    # POLICY.md and rule_block.md, so the shared-wording check cannot catch it.
+    def edit_native_blocks(self, contents, pattern, repl):
+        for rel in (C.POLICY, C.RULE_BLOCK):
+            block = self.native_block(rel, contents)
+            edited = re.sub(pattern, repl, block, count=1)
+            self.assertNotEqual(block, edited, f"pattern not found in the {rel} native-prompts block: {pattern}")
+            contents[rel] = contents[rel].replace(block, edited, 1)
+
+    def identical_block_errors(self, contents):
+        errors = C.check_guidance(contents)
+        self.assertNotIn(f"{C.POLICY} and {C.RULE_BLOCK}: shared native-prompt block wording differs", errors)
+        return errors
+
+    def test_native_prompt_rule_labels(self):
+        self.assertEqual(NATIVE_LABELS, set(C.NATIVE_PROMPT_RULES))
+        self.assertEqual({REFERENCE_PER_OPERATION, REFERENCE_UPFRONT}, set(C.NATIVE_PROMPT_REFERENCES))
+
+    def test_native_prompt_rules_present_in_both_copies(self):
+        contents = self.doc_contents()
+        for rel in (C.POLICY, C.RULE_BLOCK):
+            block = C.shared_block(contents[rel])
+            for label, sentence in C.NATIVE_PROMPT_RULES.items():
+                self.assertIn(sentence, block, f"{rel}: {label}")
+
+    def test_native_prompt_rule_removed_from_both_copies_reported(self):
+        for label, sentence in C.NATIVE_PROMPT_RULES.items():
+            contents = self.doc_contents()
+            self.edit_native_blocks(contents, words(sentence), "")
+            errors = self.identical_block_errors(contents)
+            for rel in (C.POLICY, C.RULE_BLOCK):
+                self.assertIn(f"{rel}: native-prompt rule missing or weakened: {label}", errors)
+
+    def test_native_prompt_rule_weakened_in_both_copies_reported(self):
+        for text, repl, label in NATIVE_WEAKENINGS:
+            contents = self.doc_contents()
+            self.edit_native_blocks(contents, words(text), repl)
+            errors = self.identical_block_errors(contents)
+            for rel in (C.POLICY, C.RULE_BLOCK):
+                self.assertIn(
+                    f"{rel}: native-prompt rule missing or weakened: {label}",
+                    errors,
+                    f"{text!r} -> {repl!r} not rejected in {rel}",
+                )
+
+    def test_chat_first_and_probe_wording_rejected_in_both_copies(self):
+        for label, samples in WEAKENING_SAMPLES.items():
+            for sample in samples:
+                contents = self.doc_contents()
+                for rel in (C.POLICY, C.RULE_BLOCK):
+                    contents[rel] = contents[rel].replace(C.SHARED_END, sample + "\n" + C.SHARED_END, 1)
+                errors = self.identical_block_errors(contents)
+                for rel in (C.POLICY, C.RULE_BLOCK):
+                    self.assertIn(
+                        f"{rel}: weakened native-prompt wording: {label}", errors, f"{sample!r} not flagged in {rel}"
+                    )
+
+    def test_chat_first_and_probe_wording_rejected_outside_block(self):
+        for label, samples in WEAKENING_SAMPLES.items():
+            for sample in samples:
+                for rel in (C.POLICY, C.RULE_BLOCK):
+                    contents = self.doc_contents()
+                    contents[rel] += "\n" + sample + "\n"
+                    self.assertIn(f"{rel}: weakened native-prompt wording: {label}", C.check_guidance(contents))
+
+    def test_negated_native_prompt_statements_accepted(self):
+        for statement in ACCEPTED_NATIVE_STATEMENTS:
+            for rel in (C.POLICY, C.RULE_BLOCK):
+                contents = self.doc_contents()
+                contents[rel] += "\n" + statement + "\n"
+                self.assertEqual([], C.check_guidance(contents), f"{statement!r} flagged in {rel}")
+
+    def test_native_prompt_references_required_outside_block(self):
+        for label, sentence in C.NATIVE_PROMPT_REFERENCES.items():
+            for rel in (C.POLICY, C.RULE_BLOCK):
+                contents = self.doc_contents()
+                original = contents[rel]
+                contents[rel] = without_sentence(original, sentence)
+                self.assertNotEqual(original, contents[rel], f"sentence not found in {rel}")
+                self.assertIn(f"{rel}: missing guidance: {label}", C.check_guidance(contents))
+                # Moving the sentence into the shared block does not satisfy it.
+                contents[rel] = contents[rel].replace(C.SHARED_END, sentence + "\n" + C.SHARED_END, 1)
+                self.assertIn(f"{rel}: missing guidance: {label}", C.check_guidance(contents))
+
+    def test_upfront_batch_reference_weakening_rejected(self):
+        for text, repl in (
+            ("is not asked in chat beforehand", "is also asked in chat beforehand"),
+            ("; independent asks for scope and for unresolved or uncertain effects stay in the request", ""),
+        ):
+            for rel in (C.POLICY, C.RULE_BLOCK):
+                contents = self.doc_contents()
+                original = contents[rel]
+                contents[rel] = re.sub(words(text), repl, original)
+                self.assertNotEqual(original, contents[rel], f"wording not found in {rel}")
+                self.assertIn(f"{rel}: missing guidance: {REFERENCE_UPFRONT}", C.check_guidance(contents))
 
     # --- privacy scan --------------------------------------------------------
 
