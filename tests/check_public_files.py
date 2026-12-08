@@ -38,6 +38,7 @@ FILES = (
     "docs/adapters_codex.md",
     "docs/adapters_claude_code.md",
     "docs/adapters_hermes.md",
+    "docs/adapters_antigravity.md",
     "tools/generate_codex.py",
     "tools/install_codex.py",
     "tools/generate_claude_code.py",
@@ -163,6 +164,7 @@ DOCS = (
     "docs/adapters_codex.md",
     "docs/adapters_claude_code.md",
     "docs/adapters_hermes.md",
+    "docs/adapters_antigravity.md",
     *READMES,
 )
 

@@ -207,6 +207,9 @@ PROJECT_NEAR_MISSES = (
     "P" + "002" + "a",
 )
 
+# Manual adapter guides exercised by the CLI fixture regression.
+GUIDES = ("docs/adapters_hermes.md", "docs/adapters_antigravity.md")
+
 # Synthetic samples per scanner label, assembled at runtime so that no line of
 # this file matches a pattern. AT is the at sign.
 AT = chr(64)
@@ -1403,28 +1406,37 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertEqual([rel], guide_reads)
         return status, stdout.getvalue(), stderr.getvalue(), len(C.split_lf_lines(guide))
 
+    def test_guides_are_scanned_documents(self):
+        for rel in GUIDES:
+            self.assertIn(rel, C.FILES)
+            self.assertIn(rel, C.DOCS)
+
     def test_cli_reports_project_numbers_in_guide_safely(self):
-        rel = "docs/adapters_hermes.md"
         lines = [f"ref {sample} here" for sample in (*PROJECT_SAMPLES, *PROJECT_NEAR_MISSES)]
-        status, stdout, stderr, offset = self.run_cli_with_guide_lines(rel, lines)
-        hits = ", ".join(str(offset + n) for n in range(1, len(PROJECT_SAMPLES) + 1))
-        self.assertEqual(1, status)
-        self.assertEqual("", stdout)
-        self.assertEqual(
-            f"FAIL: public file check found 1 problem(s):\n  - {rel}: {PROJECT_LABEL} detected on line(s) {hits}\n",
-            stderr,
-        )
-        for sample in (*PROJECT_SAMPLES, *PROJECT_NEAR_MISSES):
-            self.assertNotIn(sample, stderr)
+        for rel in GUIDES:
+            with self.subTest(rel=rel):
+                status, stdout, stderr, offset = self.run_cli_with_guide_lines(rel, lines)
+                hits = ", ".join(str(offset + n) for n in range(1, len(PROJECT_SAMPLES) + 1))
+                self.assertEqual(1, status)
+                self.assertEqual("", stdout)
+                self.assertEqual(
+                    f"FAIL: public file check found 1 problem(s):\n"
+                    f"  - {rel}: {PROJECT_LABEL} detected on line(s) {hits}\n",
+                    stderr,
+                )
+                for sample in (*PROJECT_SAMPLES, *PROJECT_NEAR_MISSES):
+                    self.assertNotIn(sample, stderr)
 
     def test_cli_accepts_project_number_near_misses_in_guide(self):
         lines = [f"ref {sample} here" for sample in PROJECT_NEAR_MISSES]
-        status, stdout, stderr, _ = self.run_cli_with_guide_lines("docs/adapters_hermes.md", lines)
-        self.assertEqual(0, status)
-        self.assertEqual("", stderr)
-        self.assertEqual(
-            f"OK: public file check passed ({len(C.FILES)} files scanned, template valid)\n", stdout
-        )
+        for rel in GUIDES:
+            with self.subTest(rel=rel):
+                status, stdout, stderr, _ = self.run_cli_with_guide_lines(rel, lines)
+                self.assertEqual(0, status)
+                self.assertEqual("", stderr)
+                self.assertEqual(
+                    f"OK: public file check passed ({len(C.FILES)} files scanned, template valid)\n", stdout
+                )
 
     def test_test_source_has_no_sensitive_literals(self):
         rel = "tests/check_public_files_test.py"
