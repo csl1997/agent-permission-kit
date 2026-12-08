@@ -229,6 +229,116 @@ SKILL_LINK_TARGETS = (
     "docs/adapters_hermes.md",
     "docs/adapters_antigravity.md",
 )
+# Diagnostic labels for the sync invocation and pre-apply re-preview rules.
+SKILL_INVOCATION = "target-repository invocation of <kit>/tools/sync.py with --config"
+SKILL_REPREVIEW = (
+    "read-only re-preview before apply with same CWD and args, actual targets, full diff, "
+    "fresh direct approval only if changes"
+)
+# A literal target list is a dedicated forbidden diagnostic, not a required label.
+SKILL_LITERAL_TARGET = "literal --target list"
+SKILL_LITERAL_TARGET_ERROR = f"{SKILL}: forbidden sync example: {SKILL_LITERAL_TARGET}"
+SKILL_LITERAL_TARGET_SAMPLES = (
+    "--target=claude_code,codex",
+    '--target "codex"',
+    "--target hermes",
+    "--target claude_code codex",
+    "--target   antigravity",
+    "--target = 'hermes'",
+    '--target\t"claude_code,codex"',
+    "--target\ncodex",
+)
+# Placeholders and other flags are not a literal target list.
+SKILL_TARGET_ACCEPTED_SAMPLES = (
+    '--target "<chosen-names>"',
+    "--target <names>",
+    '--target="$TARGETS"',
+    "--target-dir codex",
+    "--target-dir hermes",
+)
+# Each sample is injected as a plain line, inline code and a fenced block.
+SKILL_LITERAL_TARGET_FORMS = {
+    "plain line": "{}\n",
+    "inline code": "Run `python3 <kit>/tools/sync.py --config agent-permission.toml {}`.\n",
+    "fenced block": "```\npython3 <kit>/tools/sync.py --config agent-permission.toml {}\n```\n",
+}
+# Fragments of a skill body that lack a target-repository invocation with --config.
+SKILL_BAD_INVOCATIONS = (
+    "Run `python3 tools/sync.py` somewhere.\n",
+    "Run `python3 tools/sync.py --config agent-permission.toml` from the kit.\n",
+    "Run `python3 <kit>/tools/sync.py` from the target repository.\n",
+)
+# Fragments that preview and apply without a read-only re-preview in between.
+SKILL_NO_REPREVIEW = (
+    "Run `python3 <kit>/tools/sync.py --config agent-permission.toml` from the target repository.\n",
+    "After approval, run it again with `--apply`.\n",
+)
+SKILL_HANDOFF = "control-plane block hands the approved diff to the human, no bypass, both guides linked"
+SKILL_PATHS = "reads the TOML and the policy and asks for paths when missing"
+SKILL_SYNC_LABELS = (SKILL_PATHS, SKILL_INVOCATION, SKILL_REPREVIEW, SKILL_HANDOFF)
+# Realistic edits of the final skill prose: (old text, replacement, label it must trigger).
+SKILL_SYNC_MUTATIONS = (
+    # Path guard (section 1): kit, policy and TOML locations, ask rather than guess.
+    ("Resolve `<kit>` from the conversation or ask the human, never guess",
+     "Use the directory you are in", SKILL_PATHS),
+    ("from the conversation or ask the human, never guess", "from the directory you are in", SKILL_PATHS),
+    ("Read `policy/POLICY.md` from the kit root", "Read `policy/POLICY.md` from the target repository root",
+     SKILL_PATHS),
+    ("from the target repository root or the path the human supplied", "from the kit root", SKILL_PATHS),
+    ("If a required path is missing, ask the human for it; do not guess",
+     "If a required path is missing, guess it", SKILL_PATHS),
+    # Invocation: working directory, section 1 resolution, config path, placeholders.
+    ("from the target repository as the current directory", "from the kit directory", SKILL_INVOCATION),
+    ("with `<kit>` and the TOML path resolved as in section 1", "with the paths you are in",
+     SKILL_INVOCATION),
+    ('--config "<approved-toml>"', "--config agent-permission.toml", SKILL_INVOCATION),
+    ('"<kit>/tools/sync.py"', "<kit>/tools/sync.py", SKILL_INVOCATION),
+    # Invocation: the target choice stays with the human, never preselected.
+    ("Use only targets the human explicitly selected", "Use codex and claude_code", SKILL_INVOCATION),
+    ("Otherwise omit `--target`", "Otherwise always pass `--target`", SKILL_INVOCATION),
+    ("Otherwise omit `--target` so `sync_targets` applies.", "Otherwise omit `--target`.", SKILL_INVOCATION),
+    ("so `sync_targets` applies", "so every target applies", SKILL_INVOCATION),
+    ("If the human named none and the TOML has no `sync_targets`, ask the human which targets to run",
+     "If the human named none, pick the targets yourself", SKILL_INVOCATION),
+    ("ask the human which targets to run", "pick the targets yourself", SKILL_INVOCATION),
+    ("Never preselect a target.", "", SKILL_INVOCATION),
+    # Re-preview: same directory and arguments, rereading, target and diff comparison.
+    ("same current directory and same arguments", "any current directory and same arguments",
+     SKILL_REPREVIEW),
+    ("same current directory and same arguments", "same current directory and adjusted arguments",
+     SKILL_REPREVIEW),
+    ("It rereads the config and the targets and does not lock them", "It reuses the first preview",
+     SKILL_REPREVIEW),
+    ("Compare the actual targets and the full diffs with the approved ones, including the Claude Code "
+     "difference you reconstruct from its JSON.", "", SKILL_REPREVIEW),
+    ("Compare the actual targets and the full diffs", "Compare the full diffs", SKILL_REPREVIEW),
+    (", including the Claude Code difference you reconstruct from its JSON", "", SKILL_REPREVIEW),
+    # Re-preview: a stale approval accepted, or a redundant approval required.
+    ("If they are identical, the earlier approval stands", "If they differ, the earlier approval stands",
+     SKILL_REPREVIEW),
+    ("get fresh direct, on-the-spot approval, then repeat this pre-apply check",
+     "keep the earlier approval", SKILL_REPREVIEW),
+    ("the earlier approval stands; do not ask again", "ask the human for approval again", SKILL_REPREVIEW),
+    ("run the same rechecked command", "run the first preview command", SKILL_REPREVIEW),
+    # Apply: rereading at apply time, and only --apply appended to the exact command.
+    ("`--apply` rereads the config and the targets when it runs, and the preview does not lock them for it.",
+     "", SKILL_REPREVIEW),
+    ("Append only `--apply` to the exact rechecked preview command", "Rebuild the command from the approved "
+     "options", SKILL_REPREVIEW),
+    ("keep its current directory and every option unchanged", "pick the options again", SKILL_REPREVIEW),
+    ("including `--config` and any approved `--target`, `--scope`, `--target-dir` or `--autonomy`",
+     "including `--config`", SKILL_REPREVIEW),
+    # Control-plane block: hand the approved diff over, no bypass, both guides linked.
+    ("If enabled control-plane protection blocks writing the TOML or a generated settings file",
+     "If protection blocks a write", SKILL_HANDOFF),
+    ("give the human that same approved diff to apply exactly",
+     "bypass the protection and write it yourself", SKILL_HANDOFF),
+    ("Do not bypass or change the protection or ask for another approval", "Ask for a new approval",
+     SKILL_HANDOFF),
+    ("](../../docs/adapters_codex.md#relation-to-the-core-policy)", "](https://example.org/codex)",
+     SKILL_HANDOFF),
+    ("](../../docs/adapters_claude_code.md#autonomy-mode)", "](https://example.org/claude)", SKILL_HANDOFF),
+)
 # Description edit => trigger label it removes.
 SKILL_TRIGGER_EDITS = {
     "loosening permissions": ("loosen or tighten", "adjust or tighten"),
@@ -238,7 +348,7 @@ SKILL_TRIGGER_EDITS = {
     "explaining existing permissions": ("explain the existing permissions", "review them"),
 }
 SKILL_REQUIRED_LABELS = {
-    "reads the TOML and the policy and asks for paths when missing",
+    SKILL_PATHS,
     "explain-only requests stay read-only",
     "full diff, not a summary",
     "native settings versus rule text only",
@@ -253,13 +363,15 @@ SKILL_REQUIRED_LABELS = {
     "refusal stops with no workaround",
     "permission change never in always_allow",
     "write only after approval, then preview without --apply",
-    "illustrative repo-relative sync preview command",
     "canonical target names",
     "--target replaces sync_targets",
     "no targets fails",
     "no automatic full sync",
     "manual guides for hermes and antigravity",
     "Claude Code preview is not a diff",
+    SKILL_INVOCATION,
+    SKILL_REPREVIEW,
+    SKILL_HANDOFF,
     "apply only after approval of generated full diffs and previewed targets and options",
     "manual changes follow the same rules",
     "no extra confirmation for unchanged explanation or preview",
@@ -1823,6 +1935,58 @@ class CheckPublicFilesTest(unittest.TestCase):
             self.assertIn(f"{SKILL}: missing skill guidance: {label}", errors)
         for target in SKILL_LINK_TARGETS:
             self.assertIn(f"{SKILL}: missing relative link to {target}", errors)
+
+    def skill_fragment(self, body):
+        head, _ = self.skill_parts()
+        return head + "\n# Skill\n" + body
+
+    def test_skill_literal_target_list_rejected(self):
+        text = self.repo_text(SKILL)
+        self.assertEqual([], C.check_skill(text))
+        for form, template in SKILL_LITERAL_TARGET_FORMS.items():
+            for sample in SKILL_LITERAL_TARGET_SAMPLES:
+                with self.subTest(form=form, sample=sample):
+                    errors = C.check_skill(text + template.format(sample))
+                    self.assertIn(SKILL_LITERAL_TARGET_ERROR, errors)
+
+    def test_skill_legacy_or_incomplete_invocation_reported(self):
+        for fragment in SKILL_BAD_INVOCATIONS:
+            with self.subTest(fragment=fragment):
+                errors = C.check_skill(self.skill_fragment(fragment))
+                self.assertIn(f"{SKILL}: missing skill guidance: {SKILL_INVOCATION}", errors)
+
+    def test_skill_without_read_only_re_preview_reported(self):
+        errors = C.check_skill(self.skill_fragment("".join(SKILL_NO_REPREVIEW)))
+        self.assertIn(f"{SKILL}: missing skill guidance: {SKILL_REPREVIEW}", errors)
+        for fragment in SKILL_NO_REPREVIEW:
+            with self.subTest(fragment=fragment):
+                errors = C.check_skill(self.skill_fragment(fragment))
+                self.assertIn(f"{SKILL}: missing skill guidance: {SKILL_REPREVIEW}", errors)
+
+    def test_skill_literal_target_reported_apart_from_required_prose(self):
+        text = self.repo_text(SKILL)
+        for form, template in SKILL_LITERAL_TARGET_FORMS.items():
+            for sample in SKILL_LITERAL_TARGET_SAMPLES:
+                with self.subTest(form=form, sample=sample):
+                    self.assertEqual(
+                        [SKILL_LITERAL_TARGET_ERROR], C.check_skill(text + template.format(sample))
+                    )
+
+    def test_skill_target_placeholders_and_other_flags_accepted(self):
+        text = self.repo_text(SKILL)
+        for sample in SKILL_TARGET_ACCEPTED_SAMPLES:
+            with self.subTest(sample=sample):
+                self.assertEqual([], C.check_skill(text + f"Run `sync.py {sample}`.\n"))
+
+    def test_skill_sync_clause_mutations_reported(self):
+        self.assertEqual(set(SKILL_SYNC_LABELS), {label for _, _, label in SKILL_SYNC_MUTATIONS})
+        head, body = self.skill_parts()
+        prose = C.prose(body)
+        for old, new, label in SKILL_SYNC_MUTATIONS:
+            with self.subTest(old=old, new=new):
+                self.assertIn(old, prose)
+                edited = head + prose.replace(old, new) + "\n"
+                self.assertIn(f"{SKILL}: missing skill guidance: {label}", C.check_skill(edited))
 
     def test_skill_weakened_approval_and_disclosure_rejected(self):
         head, body = self.skill_parts()

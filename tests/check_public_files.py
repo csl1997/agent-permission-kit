@@ -423,11 +423,68 @@ SKILL_FORBIDDEN = {
     "--pull": re.compile(r"--pull\b", _DOC),
     "AI review mode": re.compile(r"\b(?:smart|auto|auto_review|guardian_subagent)\b", _DOC),
 }
+# A literal --target list (raw text, any quoting, = or whitespace) would
+# preselect targets, so it is rejected anywhere in the skill, apart from the
+# required prose. Placeholders and --target-dir do not match.
+SKILL_LITERAL_TARGET = re.compile(
+    r"--target\s*=?\s*[\"']?\s*(?:codex|claude_code|antigravity|hermes)\b", _DOC
+)
+SKILL_LITERAL_TARGET_LABEL = "literal --target list"
+# Required wording of the path guard in section 1: kit, policy and TOML locations.
+SKILL_PATHS_LABEL = "reads the TOML and the policy and asks for paths when missing"
+# Required wording of the target-repository sync invocation: ordered clauses.
+SKILL_INVOCATION_LABEL = "target-repository invocation of <kit>/tools/sync.py with --config"
+SKILL_SYNC_COMMAND = re.escape('python3 -B "<kit>/tools/sync.py" --config "<approved-toml>"')
+SKILL_INVOCATION = re.compile(
+    r"\brun it from the target repository as the current directory\b.*?"
+    r", with `<kit>` and the TOML path resolved as in section 1\b.*?"
+    r"\bpass that approved TOML with `--config` and quote placeholders:.*?"
+    + SKILL_SYNC_COMMAND
+    + r"(?! --apply).*?"
+    r"\buse only targets the human explicitly selected\b.*?"
+    r"\botherwise omit `--target` so `sync_targets` applies\b.*?"
+    r"\bif the human named none and the TOML has no `sync_targets`, ask the human which targets to run\b.*?"
+    r"\bnever preselect a target\b",
+    _DOC,
+)
+# Required wording of the read-only re-preview between approval and --apply.
+SKILL_REPREVIEW_LABEL = (
+    "read-only re-preview before apply with same CWD and args, actual targets, full diff, "
+    "fresh direct approval only if changes"
+)
+SKILL_REPREVIEW = re.compile(
+    r"\bafter that approval and before `--apply`, rerun the preview: same current directory and same "
+    r"arguments, without `--apply`.*?"
+    r"\bit rereads the config and the targets and does not lock them\b.*?"
+    r"`--apply` rereads the config and the targets when it runs, and the preview does not lock them for "
+    r"it\b.*?"
+    r"\bcompare the actual targets and the full diffs with the approved ones, including the Claude Code "
+    r"difference you reconstruct from its JSON\b.*?"
+    r"\bif they are identical, the earlier approval stands; do not ask again\b.*?"
+    r"\bif anything changed, show the new full diff, get fresh direct, on-the-spot approval, then repeat "
+    r"this pre-apply check\b.*?"
+    r"\brun the same rechecked command plus `--apply`\. Append only `--apply` to the exact rechecked "
+    r"preview command: keep its current directory and every option unchanged, including `--config` and "
+    r"any approved `--target`, `--scope`, `--target-dir` or `--autonomy`\.",
+    _DOC,
+)
+# Required wording when control-plane protection blocks an approved write.
+SKILL_HANDOFF_LABEL = "control-plane block hands the approved diff to the human, no bypass, both guides linked"
+SKILL_HANDOFF = re.compile(
+    r"\bif enabled control-plane protection blocks writing the TOML or a generated settings file, give the "
+    r"human that same approved diff to apply exactly\. Do not bypass or change the protection or ask for "
+    r"another approval\b.*?"
+    r"\]\(\.\./\.\./docs/adapters_codex\.md#[^)\s]*\).*?"
+    r"\]\(\.\./\.\./docs/adapters_claude_code\.md#[^)\s]*\)",
+    _DOC,
+)
 # Required wording, searched in prose() of the skill body.
 SKILL_REQUIRED = {
-    "reads the TOML and the policy and asks for paths when missing": re.compile(
-        r"\bread `agent-permission\.toml` and `policy/POLICY\.md` at the repository root\. "
-        r"If either is not there, ask the human for its path\b",
+    SKILL_PATHS_LABEL: re.compile(
+        r"\bresolve `<kit>` from the conversation or ask the human, never guess\. "
+        r"Read `policy/POLICY\.md` from the kit root and `agent-permission\.toml` from the target "
+        r"repository root or the path the human supplied\. "
+        r"If a required path is missing, ask the human for it; do not guess\b",
         _DOC,
     ),
     "explain-only requests stay read-only": re.compile(
@@ -467,11 +524,7 @@ SKILL_REQUIRED = {
         r"do not add `--apply`",
         _DOC,
     ),
-    "illustrative repo-relative sync preview command": re.compile(
-        re.escape("python3 -B tools/sync.py --config agent-permission.toml --target codex,claude_code")
-        + r"(?! --apply)",
-        _DOC,
-    ),
+    SKILL_INVOCATION_LABEL: SKILL_INVOCATION,
     "canonical target names": re.compile(
         r"\btarget names are exactly `codex`, `claude_code`, `antigravity` and `hermes`", _DOC
     ),
@@ -496,6 +549,8 @@ SKILL_REQUIRED = {
         r"the generated permission settings and of the exact targets and options you previewed\b",
         _DOC,
     ),
+    SKILL_REPREVIEW_LABEL: SKILL_REPREVIEW,
+    SKILL_HANDOFF_LABEL: SKILL_HANDOFF,
     "manual changes follow the same rules": re.compile(
         r"\bmanual changes go only through the guides\b(?:[^.]|\.\w)*\bunder the same rules\b", _DOC
     ),
@@ -1188,6 +1243,8 @@ def check_skill(text):
     for label, regex in SKILL_FORBIDDEN.items():
         if folded_search(regex, text):
             errors.append(f"{SKILL}: forbidden skill wording: {label}")
+    if folded_search(SKILL_LITERAL_TARGET, text):
+        errors.append(f"{SKILL}: forbidden sync example: {SKILL_LITERAL_TARGET_LABEL}")
     _, body = skill_frontmatter(text, [])
     if body is None:
         return errors
