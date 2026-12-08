@@ -80,6 +80,7 @@ SENSITIVE_PATTERNS = {
     "task ID": re.compile(r"\bt[a]sk[_-][A-Za-z0-9]{12,}\b", _SCAN),
     "short task ID": re.compile(r"\b[t]_[0-9a-f]{8}\b", _SCAN),
     "local hash ID": re.compile(r"\blo[c]al-[0-9a-f]{64}\b", _SCAN),
+    "internal project number": re.compile(r"\bP[0-9]{3}\b", _SCAN),
 }
 
 # The repository account may appear only as the exact LICENSE copyright line

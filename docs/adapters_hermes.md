@@ -88,11 +88,11 @@ What the modes do ([approval modes](https://hermes-agent.nousresearch.com/docs/u
   approval expires and is denied; delivery of the prompt and unattended
   behavior are unverified.
 - `smart`, the static default, can let an auxiliary model decide. The kit
-  does not map any P010 mode to it, and model output never counts as human
-  approval (hard rule 2).
+  does not map any mode from the policy to it, and model output never counts
+  as human approval (hard rule 2).
 - `off` skips the interactive approval layer for terminal commands, so
   commands that Hermes detects as dangerous can proceed without a human
-  prompt. It is not the same as P010 `full`, it is not a permission grant, and it does not
+  prompt. It is not the same as the kit's `full` mode, it is not a permission grant, and it does not
   guarantee that other controls still apply. This guide gives no steps for
   it.
 
@@ -101,14 +101,14 @@ What the modes do ([approval modes](https://hermes-agent.nousresearch.com/docs/u
 A native Hermes approval prompt and a question the agent asks because of the
 rule text are different mechanisms. When the human has already given direct
 native approval for the same exact operation, and the prompt showed enough
-context for the P010 decision, that approval counts for at most the one
+context for the decision under the policy, that approval counts for at most the one
 confirmation round it actually satisfies, so the agent does not repeat that
 round. Any confirmation still missing must be completed. In `strict`, a
 single native prompt cannot provide both required confirmations (intent,
 then a restatement of the exact targets and impact in different words), so
 the other one is still asked. The agent never attempts gated work just to find out whether
-Hermes will prompt, and never skips a P010 or native approval that is
-required. If no native human approval covers a decision that P010 requires,
+Hermes will prompt, and never skips a policy or native approval that is
+required. If no native human approval covers a decision that the policy requires,
 the agent asks the human directly before acting. A native refusal is final
 for that operation ([POLICY.md section 8](../policy/POLICY.md#8-approval-workflow)).
 
@@ -131,10 +131,10 @@ Keep your intended selectors in the rule text. In v0.23.1, statically:
   blocklist is a limited deny surface.
 - The top-level `command_allowlist` and `approvals.deny` are text controls
   for terminal commands, using text matching or globs rather than exact argv
-  prefixes, so they are not equivalent to P010 `command_prefixes`.
+  prefixes, so they are not equivalent to the kit's `command_prefixes`.
 - There is no guarantee that native prompts cover the dangerous categories,
   including ordinary `git push`, external messaging and payment.
-- P010 learned rules and their `expires` are rule text; they are not a
+- The kit's learned rules and their `expires` are rule text; they are not a
   persistent native allowlist.
 - `config.yaml` is not covered by the built-in fixed write deny, and
   `agent-permission.toml`, rule files and the effective platform settings

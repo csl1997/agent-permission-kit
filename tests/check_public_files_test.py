@@ -182,6 +182,31 @@ TEMPLATE_DEFAULTS = {
     "notify": {"on_timeout": True},
 }
 
+# Internal project numbers (ASCII P plus three digits as a standalone word),
+# split so that no line of this file contains one.
+PROJECT_LABEL = "internal project number"
+PROJECT_NUMBERS = ("P" + "010", "P" + "002")
+PROJECT_SAMPLES = (
+    *PROJECT_NUMBERS,
+    "p" + "010",
+    "p" + "002",
+    "(" + "P" + "002" + ")",
+    "P" + "010" + "-docs",
+    "P" + "002" + ".",
+)
+# Too few digits, embedded in a longer word, or next to a word character.
+PROJECT_NEAR_MISSES = (
+    "P95",
+    "TP" + "053x",
+    "TP" + "053",
+    "P" + "0101",
+    "x" + "P" + "010",
+    "9" + "P" + "010",
+    "_" + "p" + "002",
+    "P" + "010" + "_x",
+    "P" + "002" + "a",
+)
+
 # Synthetic samples per scanner label, assembled at runtime so that no line of
 # this file matches a pattern. AT is the at sign.
 AT = chr(64)
@@ -200,6 +225,7 @@ SENSITIVE_SAMPLES = {
     "task ID": ("ta" + "sk_" + "C3" * 6, "ta" + "sk-" + "D4" * 6),
     "short task ID": ("t" + "_0123abcd",),
     "local hash ID": ("lo" + "cal-" + "f" * 64,),
+    PROJECT_LABEL: (*PROJECT_NUMBERS, "p" + "010"),
 }
 
 # Unicode case-fold equivalents that ASCII-only regex case folding misses:
@@ -227,6 +253,7 @@ NON_SENSITIVE_SAMPLES = (
     "t" + "_0123abcdz",
     "lo" + "cal-" + "f" * 63,
     "12345678-1234-" + "1234-1234-123456789abg",
+    *PROJECT_NEAR_MISSES,
 )
 
 
@@ -1275,6 +1302,7 @@ class CheckPublicFilesTest(unittest.TestCase):
                 "task ID",
                 "short task ID",
                 "local hash ID",
+                PROJECT_LABEL,
             ],
             list(C.SENSITIVE_PATTERNS),
         )
@@ -1338,10 +1366,71 @@ class CheckPublicFilesTest(unittest.TestCase):
                 C.scan_privacy(rel, f"[repo]({REPO_URL}) by {FOLDED_ACCOUNT}\n"),
             )
 
+    def test_project_numbers_detected_with_word_boundaries(self):
+        for sample in PROJECT_SAMPLES:
+            with self.subTest(sample_index=PROJECT_SAMPLES.index(sample)):
+                for line in (f"{sample}\n", f"see {sample} here\n"):
+                    errors = C.scan_privacy("doc.md", "ok\n" + line)
+                    self.assertEqual([f"doc.md: {PROJECT_LABEL} detected on line(s) 2"], errors)
+                    self.assertNotIn(sample, errors[0])
+
+    def test_project_number_near_misses_pass(self):
+        for sample in PROJECT_NEAR_MISSES:
+            with self.subTest(sample_index=PROJECT_NEAR_MISSES.index(sample)):
+                self.assertEqual([], C.scan_privacy("doc.md", f"{sample}\n"))
+                self.assertEqual([], C.scan_privacy("doc.md", f"see {sample} here\n"))
+
+    # Replaces only the guide read; every other file in FILES is read for real.
+    def run_cli_with_guide_lines(self, rel, lines):
+        self.assertIn(rel, C.FILES)
+        guide = self.repo_text(rel)
+        if not guide.endswith("\n"):
+            guide += "\n"
+        fixture = guide + "".join(f"{line}\n" for line in lines)
+        real_read = C.read_no_follow
+        guide_reads = []
+
+        def read_with_guide_fixture(root, path, errors):
+            if path == rel:
+                guide_reads.append(path)
+                return fixture
+            return real_read(root, path, errors)
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(C, "read_no_follow", read_with_guide_fixture):
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                status = C.main()
+        self.assertEqual([rel], guide_reads)
+        return status, stdout.getvalue(), stderr.getvalue(), len(C.split_lf_lines(guide))
+
+    def test_cli_reports_project_numbers_in_guide_safely(self):
+        rel = "docs/adapters_hermes.md"
+        lines = [f"ref {sample} here" for sample in (*PROJECT_SAMPLES, *PROJECT_NEAR_MISSES)]
+        status, stdout, stderr, offset = self.run_cli_with_guide_lines(rel, lines)
+        hits = ", ".join(str(offset + n) for n in range(1, len(PROJECT_SAMPLES) + 1))
+        self.assertEqual(1, status)
+        self.assertEqual("", stdout)
+        self.assertEqual(
+            f"FAIL: public file check found 1 problem(s):\n  - {rel}: {PROJECT_LABEL} detected on line(s) {hits}\n",
+            stderr,
+        )
+        for sample in (*PROJECT_SAMPLES, *PROJECT_NEAR_MISSES):
+            self.assertNotIn(sample, stderr)
+
+    def test_cli_accepts_project_number_near_misses_in_guide(self):
+        lines = [f"ref {sample} here" for sample in PROJECT_NEAR_MISSES]
+        status, stdout, stderr, _ = self.run_cli_with_guide_lines("docs/adapters_hermes.md", lines)
+        self.assertEqual(0, status)
+        self.assertEqual("", stderr)
+        self.assertEqual(
+            f"OK: public file check passed ({len(C.FILES)} files scanned, template valid)\n", stdout
+        )
+
     def test_test_source_has_no_sensitive_literals(self):
         rel = "tests/check_public_files_test.py"
         text = self.repo_text(rel)
         self.assertNotIn(ACCOUNT, text)
+        self.assertIsNone(re.search(r"\bP\d{3}\b", text, re.ASCII | re.IGNORECASE))
         self.assertEqual([], C.scan_privacy(rel, text))
 
 
