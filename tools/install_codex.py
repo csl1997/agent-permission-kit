@@ -24,24 +24,20 @@ if sys.version_info < (3, 11):
 sys.dont_write_bytecode = True
 
 import argparse
-import datetime as dt
 import difflib
 import os
-import re
-import stat
 import subprocess
-import tempfile
-import unicodedata
-from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import generate_codex as G  # noqa: E402
+# Adapter-neutral file primitives live in _common; every name stays importable from this module.
+from _common import MAX_RULES, check_chain, clean_path, inspect, is_link, readback  # noqa: E402,F401
+import _common as C  # noqa: E402
 
 Failure = G.Failure
 RULES_NAME = G.RULES_NAME
 CONFIG_NAME = "agent-permission-kit.config.toml"
-MAX_RULES = 1 << 20
 NEXT_STEPS = (
     "Next steps (manual, by you): review the rules file, merge the TOML snippet into your own "
     "config.toml (this tool never touches it; avoid duplicate keys), trust the project if you used "
@@ -53,26 +49,6 @@ AUTONOMY_NEXT_STEPS = (
     "--profile <name>) or your config.toml, remove legacy sandbox keys across all layers, trust the project "
     "for the rules file separately, and restart Codex. Runtime behavior is unverified."
 )
-
-
-def is_link(info):
-    flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & flag)
-
-
-def clean_path(raw):
-    """Absolute, unambiguous path text; symlinks are checked later, never resolved. One leading
-    ./ (or .\\ on Windows) is accepted and dropped; any other '.' or '..' component is refused."""
-    nt = os.name == "nt"
-    if raw and re.match(r"\.[\\/](?![\\/])" if nt else r"\./(?!/)", raw):
-        raw = raw[2:]
-    if not raw or G.has_control(raw):
-        raise Failure(["path: empty or contains control characters"])
-    if any(p in (".", "..") for p in re.split(r"[\\/]" if nt else "/", raw)):
-        raise Failure(["path: '.' and '..' components are ambiguous and refused"])
-    if nt and ":" in os.path.splitdrive(raw)[1]:
-        raise Failure(["path: alternate data stream syntax refused"])
-    return raw if os.path.isabs(raw) else os.path.join(os.getcwd(), raw)
 
 
 def git_toplevel():
@@ -100,99 +76,15 @@ def resolve_dir(args):
     return clean_path(os.path.join(base, ".codex", "rules"))
 
 
-def check_chain(directory):
-    """Index of the first missing component, or None; refuses links and non-directories."""
-    parts = Path(directory).parts
-    for i in range(1, len(parts) + 1):
-        try:
-            info = os.lstat(Path(*parts[:i]))
-        except FileNotFoundError:
-            return i
-        if is_link(info):
-            raise Failure([f"refusing symlink or reparse point at path component {i}"])
-        if not stat.S_ISDIR(info.st_mode):
-            raise Failure([f"path component {i} is not a directory"])
-    return None
-
-
-def inspect(path, limit=MAX_RULES, what="existing rules file"):
-    """(bytes, lstat) of a safe regular file, (None, None) if absent; never follows links."""
-    try:
-        info = os.lstat(path)
-    except FileNotFoundError:
-        return None, None
-    if is_link(info) or not stat.S_ISREG(info.st_mode):
-        raise Failure(["refusing symlink, reparse point or non-regular file"])
-    if info.st_nlink > 1:
-        raise Failure(["refusing file with multiple hard links"])
-    flags = os.O_RDONLY | sum(getattr(os, n, 0) for n in ("O_NOFOLLOW", "O_NONBLOCK", "O_CLOEXEC", "O_BINARY"))
-    with os.fdopen(os.open(path, flags), "rb") as handle:
-        opened = os.fstat(handle.fileno())
-        if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino) or not stat.S_ISREG(opened.st_mode):
-            raise Failure(["file changed while being checked"])
-        data = handle.read(limit + 1)
-    if len(data) > limit:
-        raise Failure([f"{what} is too large"])
-    return data, info
-
-
-def readback(path):
-    return inspect(path)[0]
-
-
+# The default reader is this module's readback, looked up at call time, so replacing it here still
+# reaches the backup verification.
 def write_backup(directory, data, name=RULES_NAME, reader=None):
-    reader = reader or readback
-    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    for n in range(100):
-        path = os.path.join(directory, f"{name}.{stamp}{'-%d' % n if n else ''}.bak")
-        try:
-            fd = os.open(path, flags, 0o600)
-        except FileExistsError:
-            continue
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if reader(path) != data:
-            raise Failure(["backup verification failed; target not replaced"])
-        return path
-    raise Failure(["could not create a unique backup name"])
+    return C.write_backup(directory, data, name, reader or readback)
 
 
 def install(directory, target, new, old, info, first_missing, name=RULES_NAME, reader=None, new_mode=0o644):
     """Writes the rules file; returns (backup path or None, created dir count)."""
-    parts = Path(directory).parts
-    for i in range(first_missing or len(parts) + 1, len(parts) + 1):
-        os.mkdir(Path(*parts[:i]))
-        if is_link(os.lstat(Path(*parts[:i]))):
-            raise Failure(["created directory is a link; refusing"])
-    created = 0 if first_missing is None else len(parts) - first_missing + 1
-    backup = write_backup(directory, old, name, reader) if old is not None and old != new else None
-    fd, tmp = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=directory)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(new)
-            handle.flush()
-            if hasattr(os, "fchmod"):
-                os.fchmod(handle.fileno(), stat.S_IMODE(info.st_mode) if info else new_mode)
-            os.fsync(handle.fileno())
-        if check_chain(directory) is not None:
-            raise Failure(["rules directory vanished during install"])
-        _, now_info = inspect(target)
-        if (now_info is None) != (info is None) or (
-            info and (now_info.st_dev, now_info.st_ino) != (info.st_dev, info.st_ino)
-        ):
-            raise Failure(["target changed during install; nothing replaced"])
-        os.replace(tmp, target)
-        tmp = None
-    finally:
-        if tmp:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-    return backup, created
+    return C.install(directory, target, new, old, info, first_missing, name, reader or readback, new_mode)
 
 
 def diff_text(old, new, target):
