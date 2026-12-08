@@ -101,8 +101,12 @@ What the modes do ([approval modes](https://hermes-agent.nousresearch.com/docs/u
 A native Hermes approval prompt and a question the agent asks because of the
 rule text are different mechanisms. When the human has already given direct
 native approval for the same exact operation, and the prompt showed enough
-context for the P010 decision, the agent does not ask again for that
-operation. The agent never attempts gated work just to find out whether
+context for the P010 decision, that approval counts for at most the one
+confirmation round it actually satisfies, so the agent does not repeat that
+round. Any confirmation still missing must be completed. In `strict`, a
+single native prompt cannot provide both required confirmations (intent,
+then a restatement of the exact targets and impact in different words), so
+the other one is still asked. The agent never attempts gated work just to find out whether
 Hermes will prompt, and never skips a P010 or native approval that is
 required. If no native human approval covers a decision that P010 requires,
 the agent asks the human directly before acting. A native refusal is final
