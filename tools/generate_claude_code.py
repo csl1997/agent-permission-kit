@@ -23,18 +23,18 @@ import difflib
 import json
 import os
 import re
-import tomllib
 import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import generate_codex as GC  # noqa: E402
-import install_codex as IC  # noqa: E402  (safe file primitives only)
+import _common as C  # noqa: E402
 import permission_presets as PP  # noqa: E402
 
-Failure = GC.Failure
-block = GC.block
+# Adapter-neutral helpers. GC and IC remain module-visible aliases of the same module for compatibility.
+GC = IC = C
+Failure = C.Failure
+block = C.block
 SETTINGS_NAME = "agent-permission-kit.settings.json"
 LISTS = ("allow", "ask", "deny")
 RANK = {"allow": 0, "ask": 1, "deny": 2}
@@ -203,22 +203,19 @@ ROOT_EFFECT = (
 
 def read_source(path):
     """Parsed TOML of a safe regular .toml file; symlinks, links and special files are refused."""
-    full = IC.clean_path(path)
+    full = C.clean_path(path)
     parts = [p.lower() for p in Path(full).parts]
     if not full.lower().endswith(".toml") or ".claude" in parts or PROTECTED & set(parts):
         raise Failure(["config: must be a .toml file outside any .claude or settings location"])
     try:
-        if IC.check_chain(os.path.dirname(full)) is not None:
+        if C.check_chain(os.path.dirname(full)) is not None:
             raise Failure(["config: unreadable"])
-        raw, _ = IC.inspect(full, limit=GC.MAX_CONFIG, what="config")
+        raw, _ = C.inspect(full, limit=C.MAX_CONFIG, what="config")
     except OSError:
         raise Failure(["config: unreadable"]) from None
     if raw is None:
         raise Failure(["config: unreadable"])
-    try:
-        return tomllib.loads(raw.decode("utf-8"))
-    except (ValueError, RecursionError):
-        raise Failure(["config: malformed TOML (or not UTF-8)"]) from None
+    return C.load_toml(raw)
 
 
 # --- selector translation -------------------------------------------------------
@@ -325,7 +322,7 @@ def entries_for(key, value, anchors, decision="allow"):
         patterns, reason = path_patterns(value, anchors)
         return [f"{tool}({p})" for p in patterns for tool in ("Read", "Edit")], reason
     if key == "domains":
-        host = GC.hosts([value], "domain", [])
+        host = C.hosts([value], "domain", [])
         return ([f"WebFetch(domain:{host[0]})"], None) if host else ([], "not an exact valid DNS domain")
     if key == "tools":
         if decision in ("deny", "ask") and TOOL_GLOB.fullmatch(value):
@@ -356,7 +353,7 @@ def spelling_hint(name):
 def learned_state(entry, now):
     if isinstance(entry, dict) and set(entry) - LEARNED_KEYS:
         return "invalid"
-    return GC.learned_status(entry, now)
+    return C.learned_status(entry, now)
 
 
 def plural(n, one, many):
@@ -417,12 +414,12 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
     used_roots = set()
     drop_allow = autonomy and cfg.mode == "full"
     allows = cfg.allow["command_prefixes"]
-    labels = {cid: cid if cid in GC.BUILTIN else f"custom entry {i}" for i, cid in enumerate(cfg.cats)}
+    labels = {cid: cid if cid in C.BUILTIN else f"custom entry {i}" for i, cid in enumerate(cfg.cats)}
 
     def where(cid):
-        return f"dangerous_categories.{cid}" if cid in GC.BUILTIN else f"dangerous_categories[{labels[cid]}]"
+        return f"dangerous_categories.{cid}" if cid in C.BUILTIN else f"dangerous_categories[{labels[cid]}]"
 
-    # Effective roots (relative ones already resolved by GC.parse), reported by original index.
+    # Effective roots (relative ones already resolved by C.parse), reported by original index.
     anchors, seen = [], set()
     for i, root, kind in cfg.root_info:
         if root in seen:
@@ -459,7 +456,7 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
         return entries
 
     for name, decision, selectors in (("always_deny", "deny", cfg.deny), ("always_allow", "allow", cfg.allow)):
-        for key in GC.SELECTORS:
+        for key in C.SELECTORS:
             for i, value in enumerate(selectors[key]):
                 # Full autonomy drops every allow decision below; a translatable allow selector is then not emitted.
                 if emit(name, key, i, value, decision, name) and drop_allow and decision == "allow":
@@ -474,13 +471,13 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
     if cfg.mode == "full":
         # No category asks in full: every explicit matcher is reported by its category line and not emitted.
         unemitted += [f"{where(cid)}.matchers.{key}[{i}]" for cid, matchers in cfg.cats.items()
-                      for key in GC.MATCHERS for i in range(len(matchers[key]))]
+                      for key in C.MATCHERS for i in range(len(matchers[key]))]
     else:
         # Built-in defaults only for configured categories; a translatable owner allow that covers one wins.
         for cid, matchers in cfg.cats.items():
-            for argv in GC.BUILTIN_PREFIXES.get(cid, ()):
-                shown = f"built-in {cid} prefix {GC.safe(' '.join(argv))}"
-                j = GC.covering(argv, allows, bash_ok)
+            for argv in C.BUILTIN_PREFIXES.get(cid, ()):
+                shown = f"built-in {cid} prefix {C.safe(' '.join(argv))}"
+                j = C.covering(argv, allows, bash_ok)
                 if j is None:
                     wanted.setdefault(bash_entry(argv), {})[f"category {cid}"] = "ask"
                     prompts.setdefault(argv, shown)
@@ -489,7 +486,7 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
                     covered.append(f"conflict: {shown} is covered by always_allow.command_prefixes[{j}]; ask not "
                                    "emitted (owner allow wins; an explicit deny is never skipped)")
                     skipped[cid] = skipped.get(cid, 0) + 1
-            for key in GC.MATCHERS:
+            for key in C.MATCHERS:
                 for i, value in enumerate(matchers[key]):
                     entries = emit(f"{where(cid)}.matchers", key, i, value, "ask", f"category {labels[cid]}")
                     catn.setdefault(cid, {}).update(dict.fromkeys(entries))
@@ -609,15 +606,15 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
             wanted = {e: {s: d for s, d in by.items() if d == "deny"} for e, by in wanted.items()}
 
     final = {entry: max(by.values(), key=RANK.get) for entry, by in wanted.items()}
-    overlap = GC.overlaps(allows, {p: l for p, l in prompts.items() if final[bash_entry(p)] == "ask"}, "ask",
+    overlap = C.overlaps(allows, {p: l for p, l in prompts.items() if final[bash_entry(p)] == "ask"}, "ask",
                           lambda a: bash_ok(a) and final.get(bash_entry(a)) == "allow")
     stricter = [a for a in (*cfg.deny["command_prefixes"], *prompts)
                 if bash_ok(a) and final.get(bash_entry(a)) in ("ask", "deny")]
-    code_exec = GC.code_exec_warning(
+    code_exec = C.code_exec_warning(
         cfg, [(i, a) for i, a in enumerate(allows) if bash_ok(a) and final.get(bash_entry(a)) == "allow"], CODE_EXEC_NOTE,
         stricter)
     # A drive root cannot be anchored, so the anchoring warning would be false for it; it is reported as a gap.
-    root_warning, basis = GC.root_report(cfg, ROOT_EFFECT, anchor)
+    root_warning, basis = C.root_report(cfg, ROOT_EFFECT, anchor)
     conflicts = sorted({
         "conflict: identical entry requested as " + " vs ".join(sorted(f"{d} by {s}" for s, d in by.items()))
         + "; strictest kept"
@@ -635,9 +632,9 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
         n, k = sum(1 for e in catn.get(cid, {}) if final[e] == "ask"), skipped.get(cid, 0)
         if cfg.mode == "full":
             state = "no mode ask in full: no entries emitted; not enforced"
-        elif cid in GC.BUILTIN_PREFIXES:
+        elif cid in C.BUILTIN_PREFIXES:
             state = f"{plural(n, 'ask entry', 'ask entries')} from built-in prefixes and matchers; other effects not enforced"
-        elif cid in GC.BUILTIN:
+        elif cid in C.BUILTIN:
             state = (f"semantic effect not enforced; {plural(n, 'explicit matcher entry', 'explicit matcher entries')} -> ask (partial)"
                      if n else "semantic effect with no explicit matcher: nothing emitted; not enforced")
         elif n:
@@ -713,7 +710,7 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
         report.append(f"workspaces[{i}]: not used by any generated entry or key (no root-relative path selector "
                       "and no autonomy output is built on it); not enforced")
         unemitted.append(f"workspaces[{i}]")
-    full, brief = GC.reports(report, fixed_gaps(cfg.mode, autonomy),
+    full, brief = C.reports(report, fixed_gaps(cfg.mode, autonomy),
                              plural(sum(counts.values()), "permission entry", "permission entries"), len(gaps),
                              len(unemitted))
     return SimpleNamespace(snippet=snippet, report=full, brief=brief, warnings=warnings + warn_out)
@@ -729,16 +726,7 @@ def autonomy_table(data):
                          ("autonomy.defaultMode", table.get("defaultMode") if isinstance(table, dict) else None)):
         if isinstance(value, str) and value.strip().lower() == "auto":
             errs.append(f"{where}: {AUTO_REFUSAL}")
-    if table is not None and not isinstance(table, dict):
-        errs.append("autonomy: must be a table")
-    elif isinstance(table, dict):
-        if set(table) - {"protect_control_plane", "defaultMode"}:
-            errs.append("autonomy: unknown field(s)")
-        if not isinstance(table.get("protect_control_plane", True), bool):
-            errs.append("autonomy.protect_control_plane: must be true or false")
-    if errs:
-        raise Failure(errs)
-    return table.get("protect_control_plane", True) if isinstance(table, dict) else True
+    return C.autonomy_result(table, errs, ("protect_control_plane", "defaultMode"))
 
 
 def build(path, now=None, autonomy=False, destination=None):
@@ -752,7 +740,7 @@ def build(path, now=None, autonomy=False, destination=None):
     protect = autonomy_table(data)
     context = SimpleNamespace(config=os.path.abspath(path).replace("\\", "/"), cwd=os.getcwd().replace("\\", "/"),
                               protect=protect, destination=destination.replace("\\", "/") if destination else None)
-    return translate(GC.parse(data, os.path.dirname(os.path.abspath(path))), now, presets, autonomy=autonomy,
+    return translate(C.parse(data, os.path.dirname(os.path.abspath(path))), now, presets, autonomy=autonomy,
                      context=context)
 
 
@@ -763,10 +751,10 @@ def render(result, verbose=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Print a Claude Code permissions fragment and coverage report.")
-    parser.add_argument("--config", default=GC.DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
+    parser.add_argument("--config", default=C.DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
     parser.add_argument("--autonomy", action="store_true",
                         help="also emit defaultMode and sandbox keys for the config mode (opt-in)")
-    parser.add_argument("--verbose", action="store_true", help=GC.VERBOSE_HELP)
+    parser.add_argument("--verbose", action="store_true", help=C.VERBOSE_HELP)
     args = parser.parse_args(argv)
     try:
         result = build(args.config, autonomy=args.autonomy)

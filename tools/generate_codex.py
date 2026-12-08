@@ -25,16 +25,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import permission_presets as PP  # noqa: E402
 # Adapter-neutral helpers live in _common; every name stays importable from this module.
 from _common import (  # noqa: E402,F401
-    AUTO_KEYS, BROAD_NAMES, BROAD_ROOT, BUILTIN, BUILTIN_PREFIXES, CATEGORY_ID, CODE_EXEC, CODE_EXEC_VERSIONED,
-    DEFAULT_CONFIG, LABEL, MATCHERS, MAX_CONFIG, MODES, SELECTORS, VERBOSE_HELP, Failure, argvs, autonomy_table,
-    block, code_exec_name, code_exec_warning, covering, has_control, hosts, learned_status, overlaps, parse,
-    read_config, reports, root_kind, root_report, safe, selectors, strings, summary_line,
+    BROAD_NAMES, BROAD_ROOT, BUILTIN, BUILTIN_PREFIXES, CATEGORY_ID, CODE_EXEC, CODE_EXEC_VERSIONED,
+    DEFAULT_CONFIG, ESCAPES, LABEL, MATCHERS, MAX_CONFIG, MODES, SELECTORS, VERBOSE_HELP, Failure, argvs,
+    autonomy_result, block, code_exec_name, code_exec_warning, covering, has_control, hosts, learned_status,
+    literal, overlaps, parse, read_config, reports, root_kind, root_report, safe, selectors, strings, summary_line,
 )
 
 PROFILE = "agent_permission_kit"
 RULES_NAME = PROFILE + ".rules"
 RANK = {"allow": 0, "prompt": 1, "forbidden": 2}
-ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+AUTO_KEYS = ("auto_review", "guardian_subagent")
 
 GAP_REASONS = {
     "paths": "path selector: not translated (glob, precedence and per-effect semantics differ); advisory",
@@ -71,8 +71,18 @@ FIXED_GAPS = (
 )
 
 
-def literal(text):
-    return '"' + "".join(ESCAPES.get(c, c) for c in text) + '"'
+def autonomy_table(data):
+    """protect_control_plane flag; rejects auto_review/guardian_subagent and malformed [autonomy] tables."""
+    table = data.get("autonomy")
+    errs = []
+    for where, scope in (("", data), ("autonomy.", table if isinstance(table, dict) else {})):
+        for key in AUTO_KEYS:
+            if key in scope:
+                errs.append(f"{where}{key}: automatic approval review is not supported; approvals stay with the user")
+        reviewer = scope.get("approvals_reviewer")
+        if isinstance(reviewer, str) and reviewer.strip().lower() in AUTO_KEYS:
+            errs.append(f"{where}approvals_reviewer: automatic approval review is not supported")
+    return autonomy_result(table, errs, ("protect_control_plane", *AUTO_KEYS, "approvals_reviewer"))
 
 
 # --- translation --------------------------------------------------------------

@@ -29,10 +29,12 @@ import os
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _common as C  # noqa: E402
 import generate_claude_code as G  # noqa: E402
-import install_codex as IC  # noqa: E402
 
-Failure = G.Failure
+# Adapter-neutral helpers. IC remains a module-visible alias of the same module for compatibility.
+IC = C
+Failure = C.Failure
 SETTINGS_NAME = G.SETTINGS_NAME
 NEXT_STEPS = (
     "Next steps (manual, by you): only you run --apply; an agent must not install or change its own "
@@ -45,20 +47,20 @@ NEXT_STEPS = (
 
 
 def readback(path):
-    return IC.inspect(path)[0]
+    return C.inspect(path)[0]
 
 
 def resolve_dir(args):
     if args.target_dir:
-        directory = IC.clean_path(args.target_dir)
+        directory = C.clean_path(args.target_dir)
     else:
         if args.scope == "user":
             base = os.path.expanduser("~")
             if not os.path.isabs(base):
                 raise Failure(["user scope: home directory is unknown"])
         else:
-            base = IC.git_toplevel()
-        directory = IC.clean_path(os.path.join(base, ".claude"))
+            base = C.git_toplevel()
+        directory = C.clean_path(os.path.join(base, ".claude"))
     if G.PROTECTED & {p.lower() for p in Path(directory).parts}:
         raise Failure(["target: path names a Claude settings or account file; refused"])
     return directory
@@ -70,11 +72,11 @@ def shown(path):
 
 def execute(result, directory, apply, verbose=False):
     new = result.snippet.encode("utf-8")
-    if len(new) > IC.MAX_RULES:
+    if len(new) > C.MAX_RULES:
         raise Failure(["generated fragment is too large to read back for verification; nothing was written"])
     target = os.path.join(directory, SETTINGS_NAME)
-    first_missing = IC.check_chain(directory)
-    old, info = (None, None) if first_missing else IC.inspect(target)
+    first_missing = C.check_chain(directory)
+    old, info = (None, None) if first_missing else C.inspect(target)
     state = "new file" if old is None else "unchanged" if old == new else "differs"
     out = [
         f"mode: {'APPLY' if apply else 'PREVIEW (no files were written; add --apply to install)'}",
@@ -86,7 +88,7 @@ def execute(result, directory, apply, verbose=False):
     if apply:
         backup = None
         if state != "unchanged":
-            backup, created = IC.install(
+            backup, created = C.install(
                 directory, target, new, old, info, first_missing, name=SETTINGS_NAME, reader=readback, new_mode=0o600
             )
             out.append(f"created {created} missing director{'y' if created == 1 else 'ies'}" if created else "")
@@ -101,12 +103,12 @@ def execute(result, directory, apply, verbose=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Preview or install the generated Claude Code settings fragment.")
-    parser.add_argument("--config", default=G.GC.DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
+    parser.add_argument("--config", default=C.DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
     parser.add_argument("--scope", choices=("project", "user"), default="project")
     parser.add_argument("--target-dir", help="exact target directory (overrides --scope)")
     parser.add_argument("--autonomy", action="store_true", help="generate the opt-in autonomy settings for the TOML mode")
     parser.add_argument("--apply", action="store_true", help="write the fragment (default: preview)")
-    parser.add_argument("--verbose", action="store_true", help=G.GC.VERBOSE_HELP)
+    parser.add_argument("--verbose", action="store_true", help=C.VERBOSE_HELP)
     args = parser.parse_args(argv)
     try:
         directory = resolve_dir(args)

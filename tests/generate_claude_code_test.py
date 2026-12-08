@@ -1168,7 +1168,7 @@ class SourcePolicyTest(unittest.TestCase):
 
     NETWORK = {"socket", "ssl", "http", "urllib", "ftplib", "smtplib", "telnetlib", "xmlrpc", "asyncio", "requests", "anthropic"}
     LOCAL = {"generate_codex", "install_codex", "generate_claude_code", "install_claude_code",
-             "permission_presets"}
+             "permission_presets", "_common"}
     PRESETS = ROOT / "tools" / "permission_presets.py"
 
     def test_tools_use_only_stdlib_shared_helpers_and_no_network(self):

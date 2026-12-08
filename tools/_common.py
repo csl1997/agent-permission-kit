@@ -1,9 +1,11 @@
 """Adapter-neutral helpers shared by the generators and installers.
 
-Safe config reading and validation, learned rule status, the [autonomy] table
-check, coverage report helpers and the safe file primitives (path checks,
-no-follow reads, verified backups, atomic replace). Import only; it has no
-command line and knows no platform output format. Standard library only
+Safe config reading and validation, learned rule status, the shared shape of
+the [autonomy] table check, coverage report helpers, quoted string literals,
+the safe file primitives (path checks, no-follow reads, verified backups,
+atomic replace) and the Git work tree lookup for project scope. Import only;
+it has no command line, and platform-specific checks stay in each adapter.
+Standard library only
 (Python 3.11 or newer). Diagnostics name fields and indexes, never raw input
 values.
 """
@@ -19,6 +21,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import tempfile
 import tomllib
 import unicodedata
@@ -50,7 +53,7 @@ LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
 DEFAULT_CONFIG = "agent-permission.toml"
 MAX_CONFIG = 1 << 20
 MAX_RULES = 1 << 20
-AUTO_KEYS = ("auto_review", "guardian_subagent")
+ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
 VERBOSE_HELP = "print the full coverage report with every advisory note (default: one summary line instead)"
 
 
@@ -220,6 +223,11 @@ def read_config(path):
         raise Failure(["config: unreadable"]) from None
     if len(raw) > MAX_CONFIG:
         raise Failure(["config: too large"])
+    return load_toml(raw)
+
+
+def load_toml(raw):
+    """Parsed TOML of config bytes already read safely by the caller; UTF-8 only."""
     try:
         return tomllib.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError):
@@ -241,27 +249,24 @@ def learned_status(entry, now):
     return "expired" if now >= expires else "active"
 
 
-def autonomy_table(data):
-    """protect_control_plane flag; rejects auto_review/guardian_subagent and malformed [autonomy] tables."""
-    table = data.get("autonomy")
-    errs = []
-    for where, scope in (("", data), ("autonomy.", table if isinstance(table, dict) else {})):
-        for key in AUTO_KEYS:
-            if key in scope:
-                errs.append(f"{where}{key}: automatic approval review is not supported; approvals stay with the user")
-        reviewer = scope.get("approvals_reviewer")
-        if isinstance(reviewer, str) and reviewer.strip().lower() in AUTO_KEYS:
-            errs.append(f"{where}approvals_reviewer: automatic approval review is not supported")
+def autonomy_result(table, errs, fields):
+    """protect_control_plane flag of the [autonomy] table. errs holds the adapter's own diagnostics, which keep
+    their place before the shared shape and type checks; fields are the keys that adapter accepts there."""
     if table is not None and not isinstance(table, dict):
         errs.append("autonomy: must be a table")
     elif isinstance(table, dict):
-        if set(table) - {"protect_control_plane", *AUTO_KEYS, "approvals_reviewer"}:
+        if set(table) - set(fields):
             errs.append("autonomy: unknown field(s)")
         if not isinstance(table.get("protect_control_plane", True), bool):
             errs.append("autonomy.protect_control_plane: must be true or false")
     if errs:
         raise Failure(errs)
     return table.get("protect_control_plane", True) if isinstance(table, dict) else True
+
+
+def literal(text):
+    """Double-quoted string with backslash, quote, newline, return and tab escaped."""
+    return '"' + "".join(ESCAPES.get(c, c) for c in text) + '"'
 
 
 # --- shared report helpers --------------------------------------------------------
@@ -348,6 +353,22 @@ def reports(lines, advisories, translated, untranslated, omitted=None):
 
 def block(title, body):
     return f"----- BEGIN {title} -----\n{body}----- END {title} -----\n"
+
+
+# --- project scope ----------------------------------------------------------------
+
+
+def git_toplevel():
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=os.getcwd(), capture_output=True, stdin=subprocess.DEVNULL, timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise Failure(["project scope: git is unavailable"]) from None
+    if proc.returncode != 0:
+        raise Failure(["project scope: not inside a Git work tree (use --scope user or --target-dir)"])
+    return proc.stdout.decode("utf-8", "replace").removesuffix("\n")
 
 
 # --- safe file primitives ---------------------------------------------------------

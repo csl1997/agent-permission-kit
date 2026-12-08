@@ -26,13 +26,14 @@ sys.dont_write_bytecode = True
 import argparse
 import difflib
 import os
-import subprocess
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import generate_codex as G  # noqa: E402
 # Adapter-neutral file primitives live in _common; every name stays importable from this module.
-from _common import MAX_RULES, check_chain, clean_path, inspect, is_link, readback  # noqa: E402,F401
+from _common import (  # noqa: E402,F401
+    MAX_RULES, check_chain, clean_path, git_toplevel, inspect, is_link, readback,
+)
 import _common as C  # noqa: E402
 
 Failure = G.Failure
@@ -49,19 +50,6 @@ AUTONOMY_NEXT_STEPS = (
     "--profile <name>) or your config.toml, remove legacy sandbox keys across all layers, trust the project "
     "for the rules file separately, and restart Codex. Runtime behavior is unverified."
 )
-
-
-def git_toplevel():
-    try:
-        proc = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],
-            cwd=os.getcwd(), capture_output=True, stdin=subprocess.DEVNULL, timeout=15,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        raise Failure(["project scope: git is unavailable"]) from None
-    if proc.returncode != 0:
-        raise Failure(["project scope: not inside a Git work tree (use --scope user or --target-dir)"])
-    return proc.stdout.decode("utf-8", "replace").removesuffix("\n")
 
 
 def resolve_dir(args):
