@@ -28,7 +28,7 @@ Requirements: Python 3.11 or later, standard library only.
   the JSON decision `prompt` with `matchedPrefix` `[git, push]`; an installer
   `--apply` into a temporary directory was verified byte for byte.
 - Real-session check on 2026-12-07 (`codex-cli 0.172.0`, run by the owner in
-  fresh temporary repositories with an isolated Codex home): the generated
+  fresh temporary repositories): the generated
   rules file and the profile config layer loaded (`/status` showed the profile
   `agent_permission_kit`, workspace, `Ask for approval`); `prompt` rules fired
   for `rm` and `git push`; the unsandboxed `:danger-full-access` profile
@@ -47,7 +47,7 @@ Requirements: Python 3.11 or later, standard library only.
 | Decision names `allow`, `prompt`, `forbidden` and the overlap behavior behave as described below | partly verified | `codex execpolicy check` on the generated normal-mode rules, 2026-12-07 (`0.172.0`): `git push` and `rm` gave `prompt`, `git reset --hard` gave `forbidden`, `git status` and `python3 -m unittest` matched nothing. In a real session `prompt` fired for `rm` and `git push`; `forbidden` and `allow` were not exercised in a session |
 | Profile snippet keys (`default_permissions`, `[permissions.<name>]`, `extends`, `workspace_roots`, `network`, `network.domains`, `[features] network_proxy`) are accepted | partly verified | 2026-12-07 (`0.172.0`): the generated `normal` and `full` config layers (`default_permissions`, `extends`, `workspace_roots`, `network.enabled`, filesystem `read` entries, `approval_policy`) were accepted and `/status` showed the profile; `network.domains` and `[features] network_proxy` were not exercised |
 | Rules file is loaded from the project rules directory after trust | pending | |
-| Rules file is loaded from the user rules directory | verified | 2026-12-07 (`0.172.0`): rules placed in the rules directory of an isolated Codex home were loaded and fired as `prompt` for `rm` and `git push` |
+| Rules file is loaded from the user rules directory | pending | 2026-12-07 (`0.172.0`): the generated rules fired as `prompt` for `rm` and `git push` in a real session, but which directory they were loaded from was not recorded, so the user rules directory itself is not claimed as verified |
 | Profile and legacy sandbox settings are mutually exclusive as described below | pending | |
 | Network domain limits apply as described below | pending | |
 
@@ -568,7 +568,7 @@ policy text, including hard rule 1.
 ### Real-session results (R4)
 
 Run by the owner on 2026-12-07 with `codex-cli 0.172.0`, in temporary
-repositories with an isolated Codex home. One run per check, one model;
+repositories. One run per check, one model;
 these are observations, not guarantees.
 
 1. **Verified:** a sandboxed `rm` produces a native prompt under the

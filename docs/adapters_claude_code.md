@@ -40,7 +40,7 @@ Requirements: Python 3.11 or later, standard library only.
   - The example configuration was previewed and applied in a temporary
     directory, including byte-for-byte readback of the installed file.
 - Real-session check on 2026-12-07 (Claude Code `2.1.311`, run by the owner in
-  fresh temporary repositories with an isolated configuration directory; the
+  fresh temporary repositories; the
   generated settings were loaded with `--settings`): the generated rules
   loaded and `/permissions` listed the `ask` and `deny` entries; native `ask`
   entries fired for `git push` and `rm`; `defaultMode = "bypassPermissions"`
@@ -673,7 +673,7 @@ validation of the generated JSON.
 ### Real-session results (R4)
 
 Run by the owner on 2026-12-07 with Claude Code `2.1.311`, in temporary
-repositories with an isolated configuration directory, using the
+repositories, using the
 `--autonomy` output for `normal` and `full`. One run per check, one model;
 these are observations, not guarantees.
 

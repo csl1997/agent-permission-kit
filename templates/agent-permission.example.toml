@@ -100,9 +100,11 @@ learned_rules = []
 
 [network]
 # NOTE: leaving `allowed_domains` empty here (and `always_allow.domains`
-# empty below) is read as an explicit offline policy: with --autonomy the
-# Codex sandbox has no network. If `full` should have network access, delete
-# or comment out both empty keys (and list hosts if you want an allowlist).
+# empty below) counts as an explicit network policy: with --autonomy the
+# Codex generator writes `network.enabled = false` for the profile. That
+# combination was not tested in a real session. If `full` should have network
+# access, delete or comment out both empty keys (and list hosts if you want
+# an allowlist).
 # Exact DNS hostnames only: no wildcards, no implicit subdomains.
 # A listed host authorizes connectivity, not side effects; pushes,
 # messages and payments are still checked as dangerous categories.
