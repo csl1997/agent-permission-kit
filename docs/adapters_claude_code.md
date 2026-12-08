@@ -613,6 +613,27 @@ output is BASE and unchanged, except for presets.
   [permissions: Read and Edit](https://code.claude.com/docs/en/permissions#read-and-edit).
 - **Opt out.** `[autonomy] protect_control_plane = false`; the warning is
   emitted once, to stderr.
+- **Instruction files.** The optional bool
+  `[autonomy] protect_instruction_files` (default `true`) is active only with
+  `--autonomy` in `normal` and `full`. An explicit `false` removes this kit’s
+  generated write protection (`Edit` denies and sandbox `denyWrite`) from
+  `AGENTS.md` and `CLAUDE.md`, including any permission rule block left in
+  them; the other control-plane guards remain. Only then does the generator
+  protect `.claude/rules/agent-permission.md` and `.codex/config.toml` under
+  each base instead. `.claude/rules/agent-permission.md` is the filename this
+  kit chose to protect: Claude Code does not reserve it and nothing creates it
+  automatically, so move the rule block there manually and leave the file
+  without `paths` frontmatter so it loads project-wide. Per the official
+  [memory: organize rules with `.claude/rules/`](https://code.claude.com/docs/en/memory.md#organize-rules-with-claude-rules)
+  page (checked 2026-12-08), Markdown files under the project `.claude/rules/`
+  are discovered recursively, rules without `paths` load alongside and at the
+  same priority as `.claude/CLAUDE.md`, and optional YAML `paths` globs load a
+  rule only when matching files are accessed; this loading is documented, not
+  runtime-tested. `protect_control_plane = false` wins and removes all
+  generated control-plane protection, this file included. Either way, changes
+  to actual permission material still require the owner's live, direct
+  approval (hard rule 1). Keep the defaults, or choose yourself what to
+  protect and where to place the block.
 - **`auto` refused.** The `auto` permission mode is explicitly refused: its
   classifier is not a human.
 - **Scopes combine.** Sandbox scopes combine with `WebFetch` and `Edit` allow
@@ -704,9 +725,10 @@ these are observations, not guarantees.
   settings") even though the owner had approved the diff in chat. The native
   write protection works, but it also stops the agent from updating
   `AGENTS.md` and `CLAUDE.md` on request, which is friction for the usual case.
-  Today the owner makes such writes; moving the rule block into a dedicated
-  rules file, or a separate switch for instruction files, is a possible later
-  improvement and is not implemented.
+  This is a historical baseline with instruction-file protection enabled (the
+  default). The separate switch `[autonomy] protect_instruction_files` now
+  exists (see Instruction files under [Autonomy mode](#autonomy-mode)); the
+  changed runtime behavior with `false` has not been tested.
 
 The prompt counts for the fixed benchmark task are in the README.
 

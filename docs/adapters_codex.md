@@ -528,6 +528,22 @@ policy text, including hard rule 1.
 - `[autonomy] protect_control_plane = false` removes these entries. The report
   warns once and names the consequence: sandboxed commands can then modify
   those files.
+- The optional bool `[autonomy] protect_instruction_files` (default `true`) is
+  active only with `--autonomy` in `normal` and `full`. An explicit `false`
+  removes this kit’s generated write protection (read-only entries) from
+  `AGENTS.md` and `CLAUDE.md`, including any permission rule block left in
+  them; the other control-plane entries remain. Codex has no standalone instruction
+  rules file to protect instead: per the official
+  [AGENTS.md guide](https://developers.openai.com/codex/guides/agents-md) and
+  [rules](https://developers.openai.com/codex/rules) pages (checked
+  2026-12-08), instructions are discovered from `AGENTS.override.md`, then
+  `AGENTS.md`, then configured fallback filenames, and `.codex/rules/` accepts
+  command `.rules` files, not instructions. This is documented, not
+  runtime-tested. Keep the default, or choose yourself which files to protect
+  and where to place the block. `protect_control_plane = false` wins and
+  removes all generated control-plane entries. Either way, changes to actual
+  permission material still require the owner's live, direct approval (hard
+  rule 1).
 
 ### Limits
 
@@ -593,10 +609,11 @@ these are observations, not guarantees.
 6. **Observation:** in `full` (`approval_policy = "never"`, no `prompt` rules
    generated), `rm` ran without any prompt. In `normal`, the control-plane
    protection also stops the agent from updating `AGENTS.md`/`CLAUDE.md` on
-   request, which is friction for the usual case. Today the owner makes such
-   writes; moving the rule block into a dedicated rules file, or a separate
-   switch for instruction files, is a possible later improvement and is not
-   implemented.
+   request, which is friction for the usual case. This is a historical
+   baseline with instruction-file protection enabled (the default). The
+   separate switch `[autonomy] protect_instruction_files` now exists (see
+   [Relation to the core policy](#relation-to-the-core-policy)); the changed
+   runtime behavior with `false` has not been tested.
 
 The prompt counts for the fixed benchmark task are in the README.
 
