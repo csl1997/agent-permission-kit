@@ -147,6 +147,7 @@ and the [rule block](templates/rule_block.md).
   [docs/threat_model.md](docs/threat_model.md).
 - Adapter guides, with platform caveats and pending items: see the platform
   table above.
+- Agent skill for explaining, loosening or tightening permissions: [skills/agent-permission/SKILL.md](skills/agent-permission/SKILL.md).
 - Several targets in one run, preview by default ([docs/sync.md](docs/sync.md)):
 
   ```sh

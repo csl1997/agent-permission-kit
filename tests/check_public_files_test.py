@@ -213,6 +213,82 @@ PROJECT_NEAR_MISSES = (
 # Manual adapter guides exercised by the CLI fixture regression.
 GUIDES = ("docs/adapters_hermes.md", "docs/adapters_antigravity.md")
 
+# The agent skill and its fixtures.
+SKILL = "skills/agent-permission/SKILL.md"
+SKILL_LINK = "](skills/agent-permission/SKILL.md)"
+SKILL_DESCRIPTION = (
+    "Use when the user asks to loosen or tighten the permissions of an AI coding agent, "
+    "to change agent-permission.toml, or to explain the existing permissions."
+)
+SKILL_FRONT = f"name: agent-permission\ndescription: {SKILL_DESCRIPTION}\n"
+SKILL_LINK_TARGETS = (
+    "policy/POLICY.md",
+    "docs/sync.md",
+    "docs/adapters_codex.md",
+    "docs/adapters_claude_code.md",
+    "docs/adapters_hermes.md",
+    "docs/adapters_antigravity.md",
+)
+# Description edit => trigger label it removes.
+SKILL_TRIGGER_EDITS = {
+    "loosening permissions": ("loosen or tighten", "adjust or tighten"),
+    "tightening permissions": ("loosen or tighten", "loosen or adjust"),
+    "AI coding agent": ("an AI coding agent", "a helper"),
+    "changing agent-permission.toml": ("agent-permission.toml", "the file"),
+    "explaining existing permissions": ("explain the existing permissions", "review them"),
+}
+SKILL_REQUIRED_LABELS = {
+    "reads the TOML and the policy and asks for paths when missing",
+    "explain-only requests stay read-only",
+    "full diff, not a summary",
+    "native settings versus rule text only",
+    "no silent narrowing or substitution",
+    "risk explained once",
+    "documented sync_targets key",
+    "documented protect_instruction_files key",
+    "hard rules 1 and 2 in every mode including full",
+    "direct on-the-spot approval of the exact diff",
+    "relayed sources are never approval",
+    "scope or diff change needs fresh approval",
+    "refusal stops with no workaround",
+    "permission change never in always_allow",
+    "write only after approval, then preview without --apply",
+    "illustrative repo-relative sync preview command",
+    "canonical target names",
+    "--target replaces sync_targets",
+    "no targets fails",
+    "no automatic full sync",
+    "manual guides for hermes and antigravity",
+    "Claude Code preview is not a diff",
+    "apply only after approval of generated full diffs and previewed targets and options",
+    "manual changes follow the same rules",
+    "no extra confirmation for unchanged explanation or preview",
+    "failures and partial apply reported per sync docs",
+    "disclosure boundary in the current conversation",
+    "end-of-task list of automatic allows (hard rule 3)",
+    "nothing persisted or sent externally unless explicitly requested",
+}
+# Label => sample lines that must be rejected anywhere in the skill.
+SKILL_FORBIDDEN_SAMPLES = {
+    "MCP": ("Configure MCP servers first.", "Allow every mcp tool."),
+    "--pull": ("Run sync with --pull to read settings back.",),
+    "AI review mode": ("Use `smart` approvals.", "Map normal to auto.", "Set auto_review here."),
+}
+SKILL_ACCEPTED_SAMPLES = (
+    "Every operation allowed automatically is listed.",
+    "The autonomy layer is opt-in.",
+    "A smartly worded request is still a request.",
+    "Changes pulled from a guide are applied by hand.",
+)
+
+
+def skill_doc(front=SKILL_FRONT, body="\n# Skill\n"):
+    return f"---\n{front}---\n{body}"
+
+
+def front_error(message):
+    return f"{SKILL}: frontmatter {message}"
+
 # Synthetic samples per scanner label, assembled at runtime so that no line of
 # this file matches a pattern. AT is the at sign.
 AT = chr(64)
@@ -1636,6 +1712,187 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertNotIn(ACCOUNT, text)
         self.assertIsNone(re.search(r"\bP\d{3}\b", text, re.ASCII | re.IGNORECASE))
         self.assertEqual([], C.scan_privacy(rel, text))
+
+    # --- agent skill -----------------------------------------------------------
+
+    # Splits the repository skill into its frontmatter (with both --- lines)
+    # and its body.
+    def skill_parts(self):
+        text = self.repo_text(SKILL)
+        end = text.index("\n---\n") + len("\n---\n")
+        return text[:end], text[end:]
+
+    def test_skill_is_a_scanned_public_document(self):
+        self.assertEqual(SKILL, C.SKILL)
+        self.assertIn(SKILL, C.FILES)
+        self.assertIn(SKILL, C.DOCS)
+        self.assertEqual(28, len(C.FILES))
+
+    def test_repository_skill_passes(self):
+        self.assertEqual([], C.check_skill(self.repo_text(SKILL)))
+
+    def test_skill_frontmatter_minimal_valid(self):
+        self.assertEqual([], C.check_skill_frontmatter(skill_doc()))
+
+    def test_skill_frontmatter_structure_rejected(self):
+        for text, message in (
+            (SKILL_FRONT + "\n# Skill\n", "must start with a --- line"),
+            ("\n" + skill_doc(), "must start with a --- line"),
+            ("﻿" + skill_doc(), "must start with a --- line"),
+            (skill_doc().replace("\n", "\r\n"), "must start with a --- line"),
+            ("---\n" + SKILL_FRONT + "# Skill\n", "is not closed by a --- line"),
+        ):
+            with self.subTest(message=message, text_index=len(text)):
+                self.assertIn(front_error(message), C.check_skill_frontmatter(text))
+
+    def test_skill_frontmatter_keys_fail_closed(self):
+        for front, message in (
+            (SKILL_FRONT + "name: agent-permission\n", "key name is duplicated"),
+            (SKILL_FRONT + f"description: {SKILL_DESCRIPTION}\n", "key description is duplicated"),
+            (SKILL_FRONT + "license: MIT\n", "has an unknown key"),
+            (SKILL_FRONT + "metadata: extra\n", "has an unknown key"),
+            (SKILL_FRONT + "x-extension: extra\n", "has an unknown key"),
+            (f"description: {SKILL_DESCRIPTION}\n", "missing key name"),
+            ("name: agent-permission\n", "missing key description"),
+            (f"name: agent-permissions\ndescription: {SKILL_DESCRIPTION}\n", "name must be agent-permission"),
+            (f"name: Agent-Permission\ndescription: {SKILL_DESCRIPTION}\n", "name must be agent-permission"),
+            (f"name:\ndescription: {SKILL_DESCRIPTION}\n", "name must be nonempty"),
+            ("name: agent-permission\ndescription:   \n", "description must be nonempty"),
+        ):
+            with self.subTest(message=message, front=front):
+                self.assertIn(front_error(message), C.check_skill_frontmatter(skill_doc(front)))
+
+    def test_skill_frontmatter_rejects_non_plain_lines(self):
+        description = f"description: {SKILL_DESCRIPTION}\n"
+        for front, line in (
+            ('name: "agent-permission"\n' + description, 1),
+            ("name: 'agent-permission'\n" + description, 1),
+            ("name: agent-permission # note\n" + description, 1),
+            ("Name: agent-permission\n" + description, 1),
+            ("  name: agent-permission\n" + description, 1),
+            ("name:agent-permission\n" + description, 1),
+            ("name: agent-permission\ndescription: >\n  folded text\n", 2),
+            ("name: agent-permission\ndescription: |\n  block text\n", 2),
+            ("name: agent-permission\ndescription: [a, b]\n", 2),
+            ("name: agent-permission\ndescription: Loosen: tighten AI coding agent permissions\n", 2),
+            ("name: agent-permission\n" + description + "  nested: value\n", 3),
+            ("name: agent-permission\n\n" + description, 2),
+        ):
+            with self.subTest(front=front):
+                self.assertIn(
+                    front_error(f"line {line} is not a plain top-level key: value pair"),
+                    C.check_skill_frontmatter(skill_doc(front)),
+                )
+
+    def test_skill_frontmatter_diagnostics_omit_values(self):
+        for front in (
+            SKILL_FRONT + "name: secret_marker_value\n",
+            SKILL_FRONT + "secret_marker_key: value\n",
+            f"name: secret_marker_name\ndescription: {SKILL_DESCRIPTION}\n",
+            'name: "secret_marker_quoted"\n',
+        ):
+            errors = C.check_skill_frontmatter(skill_doc(front))
+            self.assertTrue(errors, front)
+            for error in errors:
+                self.assertNotIn("secret_marker", error)
+
+    def test_skill_description_triggers_required(self):
+        self.assertEqual(set(SKILL_TRIGGER_EDITS), set(C.SKILL_TRIGGERS))
+        for label, (old, new) in SKILL_TRIGGER_EDITS.items():
+            self.assertIn(old, SKILL_DESCRIPTION)
+            front = SKILL_FRONT.replace(old, new, 1)
+            self.assertIn(
+                front_error(f"description must trigger on: {label}"),
+                C.check_skill_frontmatter(skill_doc(front)),
+            )
+
+    def test_skill_required_wording_enforced(self):
+        self.assertEqual(SKILL_REQUIRED_LABELS, set(C.SKILL_REQUIRED))
+        head, body = self.skill_parts()
+        prose = C.prose(body)
+        for label, regex in C.SKILL_REQUIRED.items():
+            with self.subTest(label=label):
+                self.assertIsNotNone(regex.search(prose), label)
+                edited = head + regex.sub("removed", prose) + "\n"
+                self.assertIn(f"{SKILL}: missing skill guidance: {label}", C.check_skill(edited))
+
+    def test_skill_required_wording_is_checked_in_body_only(self):
+        head, _ = self.skill_parts()
+        errors = C.check_skill(head + "\n# Skill\n")
+        for label in SKILL_REQUIRED_LABELS:
+            self.assertIn(f"{SKILL}: missing skill guidance: {label}", errors)
+        for target in SKILL_LINK_TARGETS:
+            self.assertIn(f"{SKILL}: missing relative link to {target}", errors)
+
+    def test_skill_weakened_approval_and_disclosure_rejected(self):
+        head, body = self.skill_parts()
+        for old, new, label in (
+            ("direct, on-the-spot approval of the exact diff", "approval of the diff",
+             "direct on-the-spot approval of the exact diff"),
+            ("full diff of `agent-permission.toml`, not a summary", "summary of the change",
+             "full diff, not a summary"),
+            ("never write", "may write",
+             "nothing persisted or sent externally unless explicitly requested"),
+            ("go in the current conversation", "go in the commit message",
+             "disclosure boundary in the current conversation"),
+            ("There is no workaround", "Find a workaround", "refusal stops with no workaround"),
+            ("get fresh approval", "keep going", "scope or diff change needs fresh approval"),
+        ):
+            with self.subTest(label=label):
+                prose = C.prose(body)
+                self.assertIn(old, prose)
+                edited = head + prose.replace(old, new) + "\n"
+                self.assertIn(f"{SKILL}: missing skill guidance: {label}", C.check_skill(edited))
+
+    def test_skill_relative_links_required(self):
+        head, body = self.skill_parts()
+        for target in SKILL_LINK_TARGETS:
+            with self.subTest(target=target):
+                dest = "](" + "../../" + target
+                self.assertIn(dest, body)
+                edited = head + body.replace(dest, "](https://example.org/" + target)
+                self.assertIn(f"{SKILL}: missing relative link to {target}", C.check_skill(edited))
+
+    def test_skill_forbidden_wording_rejected(self):
+        self.assertEqual(set(SKILL_FORBIDDEN_SAMPLES), set(C.SKILL_FORBIDDEN))
+        text = self.repo_text(SKILL)
+        for label, samples in SKILL_FORBIDDEN_SAMPLES.items():
+            for sample in samples:
+                with self.subTest(label=label, sample=sample):
+                    self.assertIn(
+                        f"{SKILL}: forbidden skill wording: {label}", C.check_skill(text + sample + "\n")
+                    )
+        # Forbidden wording in the description is rejected too.
+        front = SKILL_FRONT.replace("existing permissions.", "existing MCP permissions.")
+        self.assertIn(f"{SKILL}: forbidden skill wording: MCP", C.check_skill(skill_doc(front)))
+
+    def test_skill_near_miss_wording_accepted(self):
+        text = self.repo_text(SKILL)
+        for sample in SKILL_ACCEPTED_SAMPLES:
+            with self.subTest(sample=sample):
+                self.assertEqual([], C.check_skill(text + sample + "\n"))
+
+    def test_skill_line_limit(self):
+        text = self.repo_text(SKILL)
+        count = len(C.split_lf_lines(text))
+        self.assertLess(count, 150)
+        self.assertEqual([], C.check_skill(text + "\n" * (149 - count)))
+        self.assertIn(f"{SKILL}: must stay under 150 lines", C.check_skill(text + "\n" * (150 - count)))
+
+    def test_skill_checked_through_guidance(self):
+        contents = self.doc_contents()
+        self.assertIn(SKILL, contents)
+        contents[SKILL] = contents[SKILL].replace("name: agent-permission\n", "name: other\n", 1)
+        self.assertIn(front_error("name must be agent-permission"), C.check_guidance(contents))
+        self.assertEqual([], C.check_guidance({SKILL: self.repo_text(SKILL)}))
+
+    def test_readmes_link_the_skill_once(self):
+        for rel in READMES:
+            with self.subTest(rel=rel):
+                lines = [line for line in self.repo_text(rel).splitlines() if SKILL_LINK in line]
+                self.assertEqual(1, len(lines))
+                self.assertTrue(lines[0].startswith("- "), lines[0])
+                self.assertIn("agent skill link", C.REQUIRED[rel])
 
 
 if __name__ == "__main__":

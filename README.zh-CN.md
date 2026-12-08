@@ -74,6 +74,7 @@ Codex 和 Claude Code 的命令需要 Python 3.11 或更高版本，只用标准
 
 - 策略：[policy/POLICY.md](policy/POLICY.md)；威胁模型：[docs/threat_model.md](docs/threat_model.md)。
 - 适配器指南（英文），含平台注意事项和待验证项：见上方平台表。
+- 用于解释、放宽或收紧权限的 Agent skill（英文）：[skills/agent-permission/SKILL.md](skills/agent-permission/SKILL.md)。
 - 一次运行多个目标，默认只预览（[docs/sync.md](docs/sync.md)，英文）：
 
   ```sh
