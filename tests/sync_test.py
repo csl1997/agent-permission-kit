@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""First-slice CLI tests for tools/sync.py (TDD: written before the implementation).
+"""CLI tests for tools/sync.py (TDD: written before the implementation).
 
 Usage: python3 -m unittest discover -s tests -p "*_test.py"
 Standard library only (Python 3.11 or newer). Every run is a subprocess with
-HOME, USERPROFILE, CODEX_HOME and CLAUDE_CONFIG_DIR inside a temporary directory.
+HOME, USERPROFILE, CODEX_HOME and CLAUDE_CONFIG_DIR inside a temporary directory,
+and with Git isolated from any real configuration.
 
-Contract: sync.py --config FILE [--target T[,T...]]...
+Contract: sync.py --config FILE [--target T[,T...]]... [--scope project|user]
+          [--target-dir DIR] [--autonomy] [--apply] [--verbose]
   Targets: codex, claude_code (automated); antigravity, hermes (manual guides).
   Targets come from --target (repeatable, comma-separated), else from the
   top-level TOML array sync_targets. The shared parser validates the shape of
   sync_targets even when --target is given; the CLI only overrides its names.
   Output: "=== {target} ===" per target, then
   "Summary: N succeeded, N failed, N manual guides".
+  Each automated target runs its installer with the same --scope (default
+  project), --target-dir, --autonomy, --apply and --verbose, and its stdout and
+  stderr pass through unchanged. --target-dir needs exactly one distinct
+  automated target. A failed installer does not stop later targets.
+Most tests pass --scope user (run_sync's default); scope=None omits the flag.
 """
 
 import sys
@@ -20,6 +27,7 @@ if sys.version_info < (3, 11):
     sys.exit("sync_test.py requires Python 3.11 or newer (tomllib)")
 sys.dont_write_bytecode = True
 
+import json
 import os
 import re
 import subprocess
@@ -31,6 +39,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SYNC = ROOT / "tools" / "sync.py"
 TEMPLATE = ROOT / "templates" / "agent-permission.example.toml"
+INSTALLERS = {"codex": ROOT / "tools" / "install_codex.py", "claude_code": ROOT / "tools" / "install_claude_code.py"}
+# File names the installers write (generate_codex.RULES_NAME, generate_claude_code.SETTINGS_NAME).
+OUTPUT_NAMES = {"codex": "agent_permission_kit.rules", "claude_code": "agent-permission-kit.settings.json"}
+FLAG_SETS = ((), ("--autonomy",), ("--verbose",), ("--autonomy", "--verbose"))
 
 CHOICES = ("codex", "claude_code", "antigravity", "hermes")
 MANUAL = "Manual guide only; no files generated."
@@ -56,38 +68,89 @@ class SyncTest(unittest.TestCase):
             "HOME": str(self.home), "USERPROFILE": str(self.home),
             "CODEX_HOME": str(self.tmp / "codex_home"),
             "CLAUDE_CONFIG_DIR": str(self.tmp / "claude_home"),
+            # Git, when an installer calls it (project scope), ignores real configuration and parent repositories.
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CEILING_DIRECTORIES": str(self.tmp.parent),
         }
+        if os.environ.get("SystemRoot"):  # Windows needs it for subprocess startup; nothing else is inherited
+            self.env["SystemRoot"] = os.environ["SystemRoot"]
+        self.config_path = self.tmp / "agent-permission.toml"
 
     def config(self, sync_targets=None):
         """Public example with a temporary workspace; sync_targets is a raw TOML line placed before the first table."""
         text = TEMPLATE.read_text(encoding="utf-8")
         workspace = '  "~/project",\n'
         self.assertEqual(1, text.count(workspace))
-        text = text.replace(workspace, f'  "{self.tmp / "workspace"}",\n')
+        # json.dumps escapes backslashes, so a Windows path stays a valid TOML basic string.
+        text = text.replace(workspace, f'  {json.dumps(str(self.tmp / "workspace"), ensure_ascii=False)},\n')
         if sync_targets is not None:
             self.assertEqual(1, text.count("\n[network]\n"))
             text = text.replace("\n[network]\n", f"\n{sync_targets}\n\n[network]\n")
         tomllib.loads(text)
-        path = self.tmp / "agent-permission.toml"
-        path.write_text(text, encoding="utf-8")
+        self.config_path.write_text(text, encoding="utf-8")
 
-    def run_sync(self, *args):
-        return subprocess.run([sys.executable, "-B", str(SYNC), "--config", str(self.tmp / "agent-permission.toml"), *args],
+    def run_tool(self, script, *args):
+        """Any tool script with the same config, environment and working directory."""
+        return subprocess.run([sys.executable, "-B", str(script), "--config", str(self.config_path), *args],
                               cwd=self.tmp, env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
 
+    def run_sync(self, *args, scope="user"):
+        """sync.py; scope=None leaves --scope out so the tool's own default applies."""
+        return self.run_tool(SYNC, *(() if scope is None else ("--scope", scope)), *args)
+
+    def run_installer(self, target, *args):
+        return self.run_tool(INSTALLERS[target], *args)
+
+    @staticmethod
+    def decoded(data):
+        """Decoded text with CRLF read as LF, for parsing only; byte comparisons use the raw bytes."""
+        return data.decode().replace("\r\n", "\n")
+
+    @staticmethod
+    def peel(out, target, counts):
+        """Installer bytes between exactly one heading and the final summary; all whitespace is kept."""
+        eol = os.linesep
+        heading = f"=== {target} ==={eol}".encode()
+        summary = "Summary: {} succeeded, {} failed, {} manual guides{}".format(*counts, eol).encode()
+        assert out.startswith(heading) and out.endswith(summary) and len(out) >= len(heading) + len(summary), out
+        return out[len(heading):-len(summary)]
+
+    @staticmethod
+    def block_body(text, title):
+        match = re.search(rf"^----- BEGIN {title} -----\n(.*?)^----- END {title} -----$", text, re.M | re.S)
+        assert match, f"no {title} block"
+        return match.group(1)
+
+    def planned_payload(self, target, stdout):
+        """The file bytes a preview or apply plans: the Codex rules text rebuilt from the new-file diff, or the Claude JSON."""
+        text = self.decoded(stdout)
+        if target == "claude_code":
+            payload = self.block_body(text, "JSON SNIPPET")
+            self.assertIn("permissions", json.loads(payload))
+            return payload.encode()
+        lines = self.block_body(text, "DIFF").splitlines(keepends=True)
+        self.assertTrue(lines[0].startswith("--- /dev/null"), lines[:1])
+        self.assertTrue(all(line.startswith("+") for line in lines[1:] if not line.startswith("@@")), "not a new-file diff")
+        return "".join(line[1:] for line in lines[3:]).encode()
+
+    def assert_untouched(self, *dirs):
+        self.assertEqual([], list(self.home.iterdir()))
+        for path in (self.tmp / "codex_home", self.tmp / "claude_home", *dirs):
+            self.assertFalse(path.exists(), path)
+
     def assert_ok(self, proc, headings, counts):
-        out = proc.stdout.decode()
+        out = self.decoded(proc.stdout)
         self.assertEqual(0, proc.returncode, proc.stderr)
         self.assertEqual(headings, re.findall(r"^=== (.+) ===$", out, re.M))
         self.assertEqual("Summary: {} succeeded, {} failed, {} manual guides".format(*counts), out.splitlines()[-1])
 
     def assert_rejected(self, proc, *mentions):
         """Non-zero exit with a diagnostic and nothing dispatched or written."""
-        err = proc.stderr.decode()
+        err = self.decoded(proc.stderr)
         self.assertNotEqual(0, proc.returncode)
         self.assertNotIn("Traceback", err)
-        self.assertNotIn("===", proc.stdout.decode())
-        self.assertNotIn("Summary:", proc.stdout.decode())
+        self.assertNotIn("===", self.decoded(proc.stdout))
+        self.assertNotIn("Summary:", self.decoded(proc.stdout))
         for text in mentions:
             self.assertIn(text, err)
         self.assertEqual([], list(self.home.iterdir()))
@@ -101,7 +164,7 @@ class SyncTest(unittest.TestCase):
         self.config('sync_targets = ["antigravity", "hermes"]')
         proc = self.run_sync()
         self.assert_ok(proc, ["antigravity", "hermes"], (0, 0, 2))
-        out = proc.stdout.decode()
+        out = self.decoded(proc.stdout)
         for target, guide in GUIDES.items():
             section = re.search(rf"^=== {target} ===\n(.*?)(?=^=== |^Summary: )", out, re.M | re.S).group(1)
             self.assertIn(MANUAL, section)
@@ -137,6 +200,148 @@ class SyncTest(unittest.TestCase):
             self.config(line)
             with self.subTest(label):
                 self.assert_rejected(self.run_sync(), "--target", "sync_targets")
+
+    def test_cli_replaces_valid_toml_targets(self):
+        """A real, valid sync_targets list is replaced by --target, not merged with it."""
+        cases = (('sync_targets = ["claude_code"]', "codex", ["codex"], (1, 0, 0)),
+                 ('sync_targets = ["codex", "claude_code"]', "hermes", ["hermes"], (0, 0, 1)),
+                 ('sync_targets = ["hermes"]', "antigravity,codex", ["antigravity", "codex"], (1, 0, 1)))
+        for line, cli, headings, counts in cases:
+            self.config(line)
+            with self.subTest(line=line, cli=cli):
+                self.assert_ok(self.run_sync("--target", cli), headings, counts)
+
+    def test_single_target_output_is_installer_preview_byte_for_byte(self):
+        self.config()
+        for target in INSTALLERS:
+            for flags in FLAG_SETS:
+                with self.subTest(target=target, flags=flags):
+                    direct = self.run_installer(target, "--scope", "user", *flags)
+                    self.assertEqual(0, direct.returncode, direct.stderr)
+                    self.assertIn(b"PREVIEW (no files were written", direct.stdout)
+                    if target == "codex" and "--autonomy" in flags:
+                        self.assertIn(b"config target:", direct.stdout)  # the flag really changes the plan
+                    proc = self.run_sync("--target", target, *flags)
+                    self.assertEqual(0, proc.returncode, proc.stderr)
+                    self.assertEqual(direct.stdout, self.peel(proc.stdout, target, (1, 0, 0)))
+                    self.assertEqual(direct.stderr, proc.stderr)
+                    self.assert_untouched()
+
+    def test_apply_with_target_dir_writes_the_previewed_payload(self):
+        self.config()
+        cases = (("codex", "codex", (1, 0, 0)), ("claude_code", "claude_code", (1, 0, 0)),
+                 ("codex,antigravity", "codex", (1, 0, 1)), ("hermes,claude_code", "claude_code", (1, 0, 1)))
+        for n, (names, auto, counts) in enumerate(cases):
+            out = self.tmp / f"out-{n}"
+            target_file = out / OUTPUT_NAMES[auto]
+            args = ("--target", names, "--target-dir", str(out))
+            with self.subTest(names=names):
+                preview = self.run_sync(*args)
+                self.assert_ok(preview, names.split(","), counts)
+                self.assertIn(b"PREVIEW (no files were written", preview.stdout)
+                self.assertFalse(out.exists())
+                payload = self.planned_payload(auto, preview.stdout)
+                self.assertTrue(payload)
+
+                applied = self.run_sync(*args, "--apply")
+                self.assert_ok(applied, names.split(","), counts)
+                self.assertIn(b"mode: APPLY", applied.stdout)
+                self.assertIn(b"result: installed", applied.stdout)
+                self.assertEqual(payload, target_file.read_bytes())
+                self.assertEqual(payload, self.planned_payload(auto, applied.stdout))
+                self.assertEqual([OUTPUT_NAMES[auto]], sorted(p.name for p in out.iterdir()))
+                self.assert_untouched()
+                if "antigravity" in names or "hermes" in names:
+                    self.assertIn(MANUAL.encode(), applied.stdout)
+
+    def test_target_dir_needs_exactly_one_automated_target(self):
+        self.config()
+        out = self.tmp / "out"
+        rejected = {"two automated": ("--target", "codex,claude_code"),
+                    "two automated and a manual guide": ("--target", "codex,claude_code,hermes"),
+                    "no automated": ("--target", "antigravity,hermes"),
+                    "only a manual guide": ("--target", "hermes")}
+        for label, targets in rejected.items():
+            for extra in ((), ("--apply",)):
+                with self.subTest(label, extra=extra):
+                    self.assert_rejected(self.run_sync(*targets, "--target-dir", str(out), *extra), "--target-dir")
+                    self.assertFalse(out.exists())
+        for label, line in {"two in sync_targets": 'sync_targets = ["claude_code", "codex"]',
+                            "none in sync_targets": 'sync_targets = ["hermes"]'}.items():
+            self.config(line)
+            with self.subTest(label):
+                self.assert_rejected(self.run_sync("--target-dir", str(out), "--apply"), "--target-dir")
+                self.assertFalse(out.exists())
+        self.config()
+        for names, headings, counts in (("codex,codex,hermes", ["codex", "hermes"], (1, 0, 1)),
+                                        ("claude_code,claude_code", ["claude_code"], (1, 0, 0))):
+            with self.subTest(names=names):
+                self.assert_ok(self.run_sync("--target", names, "--target-dir", str(out)), headings, counts)
+                self.assertFalse(out.exists())
+        with self.subTest("repeated --target"):
+            self.assert_ok(self.run_sync("--target", "codex", "--target", "codex", "--target-dir", str(out)), ["codex"], (1, 0, 0))
+            self.assertFalse(out.exists())
+
+    def test_empty_target_dir_is_rejected_before_dispatch(self):
+        """--target-dir= is not 'absent': it must fail with a --target-dir diagnostic and write nothing under HOME."""
+        self.config()
+        proc = self.run_sync("--target", "codex", "--target-dir=", "--apply")
+        self.assert_rejected(proc, "--target-dir")
+        self.assert_untouched()
+
+    def check_first_installer_failure(self, apply):
+        """Codex fails first (a regular file sits where its rules directory must be); the rest still run."""
+        self.config()
+        blocker = self.home / ".codex" / "rules"
+        blocker.parent.mkdir()
+        blocker.write_bytes(b"not a directory\n")
+        proc = self.run_sync("--target", "codex,claude_code,hermes", *(("--apply",) if apply else ()))
+        out, err = self.decoded(proc.stdout), self.decoded(proc.stderr)
+        self.assertNotEqual(0, proc.returncode)
+        self.assertNotIn("Traceback", err)
+        self.assertIn("not a directory", err)
+        self.assertEqual(["codex", "claude_code", "hermes"], re.findall(r"^=== (.+) ===$", out, re.M))
+        self.assertEqual("Summary: 1 succeeded, 1 failed, 1 manual guides", out.splitlines()[-1])
+        self.assertEqual(1, out.count("Summary:"))
+        claude = re.search(r"^=== claude_code ===\n(.*?)(?=^=== )", out, re.M | re.S).group(1)
+        self.assertIn("mode: APPLY" if apply else "PREVIEW (no files were written", claude)
+        self.assertIn(MANUAL, out)
+        self.assertEqual(b"not a directory\n", blocker.read_bytes())
+        self.assertEqual(["rules"], [p.name for p in (self.home / ".codex").iterdir()])
+        settings = self.home / ".claude" / OUTPUT_NAMES["claude_code"]
+        if apply:
+            self.assertEqual(self.planned_payload("claude_code", proc.stdout), settings.read_bytes())
+        else:
+            self.assertFalse((self.home / ".claude").exists())
+        self.assertFalse((self.tmp / "codex_home").exists() or (self.tmp / "claude_home").exists())
+
+    def test_first_installer_failure_continues_in_preview(self):
+        self.check_first_installer_failure(apply=False)
+
+    def test_first_installer_failure_continues_and_later_files_need_apply(self):
+        self.check_first_installer_failure(apply=True)
+
+    def test_default_scope_is_project_not_user(self):
+        """Without --scope the installers need a Git work tree; the temporary directory has none (or git is missing)."""
+        self.config()
+        proc = self.run_sync("--target", "codex,claude_code", scope=None)
+        out = self.decoded(proc.stdout)
+        self.assertNotEqual(0, proc.returncode)
+        err = self.decoded(proc.stderr)
+        # tools/_common.git_toplevel reports a missing git binary differently from a non-repository.
+        self.assertTrue("not inside a Git work tree" in err or "project scope: git is unavailable" in err, err)
+        self.assertEqual(["codex", "claude_code"], re.findall(r"^=== (.+) ===$", out, re.M))
+        self.assertEqual("Summary: 0 succeeded, 2 failed, 0 manual guides", out.splitlines()[-1])
+        self.assert_untouched()
+
+    def test_help_tells_to_apply_only_after_human_approval(self):
+        proc = subprocess.run([sys.executable, "-B", str(SYNC), "--help"], cwd=self.tmp, env=self.env,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        text = " ".join(proc.stdout.decode().split()).lower()
+        self.assertRegex(text, r"only run --apply after (?:the )?human approval of (?:the )?exact changes")
+        for flag in ("--scope", "--target-dir", "--autonomy", "--apply", "--verbose"):
+            self.assertIn(flag, text)
 
 
 if __name__ == "__main__":

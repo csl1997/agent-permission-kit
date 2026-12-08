@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
-"""Preview the generated permissions for several targets in one run.
+"""Preview or apply the generated permissions for several targets in one run.
 
 Usage: python3 -B tools/sync.py [--config agent-permission.toml] [--target NAME[,NAME...]]...
+           [--scope project|user] [--target-dir DIR] [--autonomy] [--apply] [--verbose]
 (--config defaults to ./agent-permission.toml.)
 
-Targets: codex and claude_code run their installer as a preview (nothing is
-written); antigravity and hermes are manual guides only and generate nothing.
+Targets: codex and claude_code run their installer, a preview unless --apply is
+given; antigravity and hermes are manual guides only and generate nothing.
 Names come from --target (repeatable, comma-separated, first-seen order, which
 replaces the list) or else from the top-level sync_targets array of the config;
-there are no default targets. Each target prints a "=== name ===" heading, then
-its own output unchanged; the run ends with a one-line summary and exits
-non-zero if any automated target failed. Standard library only (Python 3.11 or
-newer).
+there are no default targets. --scope (default project), --target-dir,
+--autonomy, --apply and --verbose are forwarded unchanged to every automated
+installer. --target-dir is accepted only with exactly one automated target
+after deduplication (manual guides may accompany it); otherwise the run fails
+before anything is dispatched. Each target prints a "=== name ===" heading,
+then its own output unchanged; the run ends with a one-line summary and exits
+non-zero if any automated target failed, after all targets have run. Standard
+library only (Python 3.11 or newer).
 """
 
 import sys
@@ -57,10 +62,13 @@ def resolve(args, data):
     return names
 
 
-def run_automated(target, config):
+def run_automated(target, args):
     script = str(TOOLS / AUTOMATED[target])
-    # The preview reads the user scope so the run does not depend on the working directory being a Git work tree.
-    command = [sys.executable, "-B", script, "--config", config, "--scope", "user"]
+    command = [sys.executable, "-B", script, f"--config={args.config}", "--scope", args.scope]
+    if args.target_dir is not None:
+        command.append(f"--target-dir={args.target_dir}")
+    command += [flag for flag, on in (("--autonomy", args.autonomy), ("--apply", args.apply),
+                                      ("--verbose", args.verbose)) if on]
     sys.stdout.flush()
     sys.stderr.flush()
     try:
@@ -74,14 +82,31 @@ def run_automated(target, config):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Preview the generated permissions for several targets in one run.")
+    parser = argparse.ArgumentParser(description="Preview or apply the generated permissions for several targets in one run.")
     parser.add_argument("--config", default=C.DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
     parser.add_argument("--target", action="append",
                         help="target name or comma-separated names, repeatable; replaces sync_targets "
                              "(allowed: " + ", ".join(CHOICES) + ")")
+    parser.add_argument("--scope", choices=("project", "user"), default="project",
+                        help="installer scope (default: %(default)s)")
+    parser.add_argument("--target-dir",
+                        help="exact output directory (overrides --scope); allowed only with exactly one "
+                             "automated target after deduplication, manual guides may accompany it")
+    parser.add_argument("--autonomy", action="store_true", help="forward --autonomy to the installers")
+    parser.add_argument("--apply", action="store_true",
+                        help="write the files (default: preview). Only run --apply after human approval of the "
+                             "exact changes. The human reviews the complete diff and directly approves it before "
+                             "running --apply or directing an authorized agent to run it.")
+    parser.add_argument("--verbose", action="store_true", help="forward --verbose (full coverage report) to the installers")
     args = parser.parse_args(argv)
     try:
+        if args.target_dir == "":
+            raise Failure(["--target-dir must not be empty; omit it to use --scope, or give a directory"])
         names = resolve(args, C.read_config(args.config))
+        automated = [name for name in names if name in AUTOMATED]
+        if args.target_dir is not None and len(automated) != 1:
+            raise Failure([f"--target-dir needs exactly one automated target (codex or claude_code) after "
+                           f"deduplication; got {len(automated)}"])
     except Failure as exc:
         for error in exc.errors:
             print(f"error: {error}", file=sys.stderr)
@@ -92,7 +117,7 @@ def main(argv=None):
         if name in MANUAL_GUIDES:
             print(f"{MANUAL_NOTE} See {MANUAL_GUIDES[name]}.")
             manual += 1
-        elif run_automated(name, args.config):
+        elif run_automated(name, args):
             done += 1
         else:
             failed += 1
