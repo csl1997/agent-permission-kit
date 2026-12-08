@@ -1028,7 +1028,7 @@ class CodexInstructionFilesTest(Base):
                     lines = self.explanation(report)
                     self.assertEqual(1, len(lines), report)
                     line = lines[0]
-                    for phrase in ("AGENTS.md", "CLAUDE.md", "editable", "rule block"):
+                    for phrase in ("AGENTS.md", "CLAUDE.md", "editable", "rule block", "live, direct approval", "already merged"):
                         self.assertIn(phrase, line, phrase)
                     self.assertRegex(line, r"no (standalone|separate) (instruction )?rules? file")
                     self.assertIn(f"{self.KEY} = true", line)

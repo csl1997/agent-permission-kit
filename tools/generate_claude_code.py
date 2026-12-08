@@ -568,9 +568,11 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
                                   "one elsewhere is covered only when the installer generates the file)"))
             if not instructions:
                 auto_report.append("autonomy: [autonomy] protect_instruction_files = false: the generated control-plane "
-                                   "rules no longer write-protect AGENTS.md or CLAUDE.md, so both are editable and a "
-                                   "user request can change them, including any permission rule block left there; "
-                                   f"manually move that block into {RULE_FILE}")
+                                   "rules no longer write-protect AGENTS.md or CLAUDE.md, so a user request for ordinary "
+                                   "notes can edit them; changing a permission rule block left there still needs the "
+                                   "owner's live, direct approval of the full diff (hard rule 1); a settings file you "
+                                   "already merged keeps any deny entries it has, so remove the ones this kit "
+                                   f"generated yourself if you want them editable; manually move that block into {RULE_FILE}")
             auto_report.append("autonomy: write protection is partial: Edit deny entries cover the built-in file "
                                "tools and recognizable Bash file commands only; the sandbox denyWrite does not apply "
                                "when the sandbox is unavailable or a command is excluded from it, and MCP tools and "

@@ -117,8 +117,10 @@ OPT_OUT = ("autonomy: control-plane protection disabled by [autonomy] protect_co
 # instruction rules file to protect instead (.codex/rules holds command rules only).
 INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md")
 INSTRUCTION_OPT_OUT = ("autonomy: [autonomy] protect_instruction_files = false: the generated control-plane protection "
-                       "no longer marks AGENTS.md or CLAUDE.md read-only, so both are editable and a user request can "
-                       "change them, including any permission rule block left there; Codex has no standalone "
+                       "no longer marks AGENTS.md or CLAUDE.md read-only, so a user request for ordinary notes can edit "
+                       "them; changing a permission rule block left there still needs the owner's live, direct approval "
+                       "of the full diff (hard rule 1); a config.toml you already merged keeps any read-only entries it "
+                       "has, so remove the ones this kit generated yourself if you want them editable; Codex has no standalone "
                        "instruction rules file to protect instead; keep the protection with "
                        "protect_instruction_files = true or add read-only entries for them manually")
 INSTRUCTION_NO_EFFECT = ("autonomy: [autonomy] protect_instruction_files = false has no effect: "

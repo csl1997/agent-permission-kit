@@ -542,8 +542,12 @@ policy text, including hard rule 1.
   runtime-tested. Keep the default, or choose yourself which files to protect
   and where to place the block. `protect_control_plane = false` wins and
   removes all generated control-plane entries. Either way, changes to actual
-  permission material still require the owner's live, direct approval (hard
-  rule 1).
+  permission material, including a permission rule block that stays in
+  `AGENTS.md` or `CLAUDE.md`, still require the owner's live, direct approval
+  of the full diff (hard rule 1). The new snippet only omits the two `read`
+  entries: if you merged an earlier snippet into `config.toml`, merging by key
+  keeps the entries already there, so remove the ones this kit generated
+  yourself; leave read-only entries you added on your own.
 
 ### Limits
 

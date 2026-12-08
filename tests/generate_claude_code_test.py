@@ -1271,7 +1271,7 @@ class InstructionFilesTest(Base):
                     lines = self.explanation(self.run_gen(*flags, mode=mode, instruction=False))
                     self.assertEqual(1, len(lines), lines)
                     line = lines[0].lower()
-                    for phrase in ("agents.md", "claude.md", "editable", "user request", "rule block", self.RULE):
+                    for phrase in ("agents.md", "claude.md", "editable", "user request", "rule block", self.RULE, "live, direct approval", "already merged"):
                         self.assertIn(phrase, line, phrase)
                     self.assertRegex(line, r"manual(ly)? mov")
                     for instruction in (None, True):

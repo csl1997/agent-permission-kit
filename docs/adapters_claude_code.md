@@ -631,8 +631,13 @@ output is BASE and unchanged, except for presets.
   rule only when matching files are accessed; this loading is documented, not
   runtime-tested. `protect_control_plane = false` wins and removes all
   generated control-plane protection, this file included. Either way, changes
-  to actual permission material still require the owner's live, direct
-  approval (hard rule 1). Keep the defaults, or choose yourself what to
+  to actual permission material, including a permission rule block that stays
+  in `AGENTS.md` or `CLAUDE.md`, still require the owner's live, direct
+  approval of the full diff (hard rule 1). The new fragment only omits the
+  generated `Edit` deny and `denyWrite` entries for those two files: if you
+  already merged an earlier fragment into your settings, merging the arrays
+  keeps the entries that are there, so remove the ones this kit generated
+  yourself and leave deny entries you added on your own. Keep the defaults, or choose yourself what to
   protect and where to place the block.
 - **`auto` refused.** The `auto` permission mode is explicitly refused: its
   classifier is not a human.
