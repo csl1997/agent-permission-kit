@@ -98,6 +98,11 @@ approval_timeout_seconds = 120
 #   expires = 2026-12-31T23:59:59+08:00
 learned_rules = []
 
+# Optional targets for tools/sync.py (see docs/sync.md): codex, claude_code,
+# antigravity, hermes. There is no default, and --target on the command line
+# replaces this list. Inactive example:
+# sync_targets = ["codex", "claude_code"]
+
 [network]
 # NOTE: leaving `allowed_domains` empty here (and `always_allow.domains`
 # empty below) counts as an explicit network policy: with --autonomy the

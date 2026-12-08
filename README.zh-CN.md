@@ -74,6 +74,12 @@ Codex 和 Claude Code 的命令需要 Python 3.11 或更高版本，只用标准
 
 - 策略：[policy/POLICY.md](policy/POLICY.md)；威胁模型：[docs/threat_model.md](docs/threat_model.md)。
 - 适配器指南（英文），含平台注意事项和待验证项：见上方平台表。
+- 一次运行多个目标，默认只预览（[docs/sync.md](docs/sync.md)，英文）：
+
+  ```sh
+  python3 -B <kit>/tools/sync.py --config agent-permission.toml --target codex,claude_code
+  ```
+
 - 自检（针对公开文档和示例配置，不测试运行时执行）：
 
   ```sh

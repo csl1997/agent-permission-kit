@@ -45,12 +45,15 @@ FILES = (
     "tools/install_claude_code.py",
     "tools/permission_presets.py",
     "tools/_common.py",
+    "tools/sync.py",
+    "docs/sync.md",
     "tests/check_public_files.py",
     "tests/check_public_files_test.py",
     "tests/generate_codex_test.py",
     "tests/generate_claude_code_test.py",
     "tests/autonomy_revision_test.py",
     "tests/report_summary_test.py",
+    "tests/sync_test.py",
 )
 
 # ASCII-only scanning: \s, \w, \d and \b match ASCII characters only, and

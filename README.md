@@ -147,6 +147,12 @@ and the [rule block](templates/rule_block.md).
   [docs/threat_model.md](docs/threat_model.md).
 - Adapter guides, with platform caveats and pending items: see the platform
   table above.
+- Several targets in one run, preview by default ([docs/sync.md](docs/sync.md)):
+
+  ```sh
+  python3 -B <kit>/tools/sync.py --config agent-permission.toml --target codex,claude_code
+  ```
+
 - Self-checks (public documents and the example configuration; not runtime
   enforcement):
 
