@@ -441,7 +441,7 @@ not reported.
 ### Interpreter and code-execution prefixes
 
 This adapter uses the same list as the Codex adapter (`CODE_EXEC` in
-`tools/generate_codex.py`, one shared copy): `python`, `python3` (and
+`tools/_common.py`, one shared copy): `python`, `python3` (and
 versioned `python3.N`), `py`, `node`, `bash`, `sh`, `zsh`, `npx`, `uv run`,
 `make`, `perl`, `ruby`, `deno`, `bun`, `pwsh`, `powershell`, `php`, `lua` and
 `env`. The first token is compared by its base name, case-insensitively and

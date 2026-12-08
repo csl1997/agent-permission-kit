@@ -256,7 +256,7 @@ and overlaps among paths, tools or domains, are not reported.
 
 ### Interpreter and code-execution prefixes
 
-Both generators share one list (`CODE_EXEC` in `tools/generate_codex.py`) of
+Both generators share one list (`CODE_EXEC` in `tools/_common.py`) of
 leading command names that can run arbitrary code: `python`, `python3` (and
 versioned `python3.N`), `py`, `node`, `bash`, `sh`, `zsh`, `npx`, `uv run`,
 `make`, `perl`, `ruby`, `deno`, `bun`, `pwsh`, `powershell`, `php`, `lua` and
