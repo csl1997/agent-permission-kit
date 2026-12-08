@@ -32,6 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _common as C  # noqa: E402
+import generate_claude_code as GCC  # noqa: E402  (read_source: protected-path and link checks)
 
 Failure = C.Failure
 TOOLS = Path(__file__).resolve().parent
@@ -46,12 +47,15 @@ def cli_names(values):
     return list(dict.fromkeys(name.strip() for value in values for name in value.split(",")))
 
 
-def resolve(args, data):
-    """Validated target names: the CLI list replaces sync_targets; unknown names are refused."""
+def resolve(args):
+    """Validated target names: the CLI list replaces sync_targets; unknown names are refused.
+
+    The config is opened here only when no --target is given, and then through the strictest source
+    reader of the two installers, so selecting targets never reads a path an installer would refuse."""
     if args.target:
         names, source = cli_names(args.target), "--target"
     else:
-        names, source = data.get("sync_targets", []), "sync_targets"
+        names, source = GCC.read_source(args.config).get("sync_targets", []), "sync_targets"
     if not names:
         raise Failure(["no targets: pass --target NAME[,NAME...] or set sync_targets in the config; "
                        "allowed values: " + ", ".join(CHOICES)])
@@ -102,7 +106,7 @@ def main(argv=None):
     try:
         if args.target_dir == "":
             raise Failure(["--target-dir must not be empty; omit it to use --scope, or give a directory"])
-        names = resolve(args, C.read_config(args.config))
+        names = resolve(args)
         automated = [name for name in names if name in AUTOMATED]
         if args.target_dir is not None and len(automated) != 1:
             raise Failure([f"--target-dir needs exactly one automated target (codex or claude_code) after "

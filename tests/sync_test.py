@@ -180,12 +180,35 @@ class SyncTest(unittest.TestCase):
         self.config('sync_targets = ["bogus"]')
         self.assert_ok(self.run_sync("--target", "codex"), ["codex"], (1, 0, 0))
 
-    def test_malformed_sync_targets_are_rejected_with_or_without_cli(self):
+    def test_malformed_sync_targets_are_rejected_before_dispatch_without_cli(self):
         for label, line in BAD_SHAPES.items():
             self.config(line)
-            for args in ((), ("--target", "codex")):
-                with self.subTest(label, args=args):
-                    self.assert_rejected(self.run_sync(*args), "sync_targets")
+            with self.subTest(label):
+                self.assert_rejected(self.run_sync(), "sync_targets")
+
+    def test_malformed_sync_targets_still_fail_the_installer_with_cli(self):
+        """With --target, sync does not open the config itself; each installer still validates it."""
+        for label, line in BAD_SHAPES.items():
+            self.config(line)
+            with self.subTest(label):
+                proc = self.run_sync("--target", "codex")
+                self.assertNotEqual(0, proc.returncode)
+                self.assertIn("sync_targets", self.decoded(proc.stderr))
+                self.assertIn("1 failed", self.decoded(proc.stdout))
+
+    def test_target_selection_applies_the_strict_source_checks(self):
+        """Reading sync_targets uses the strictest installer source rules; --target does not read at all."""
+        hidden = self.tmp / ".claude"
+        hidden.mkdir()
+        cfg = hidden / "agent-permission.toml"
+        cfg.write_text('sync_targets = ["hermes"]\n')
+        proc = self.run_tool(SYNC, "--scope", "user", "--config", str(cfg))
+        self.assertNotEqual(0, proc.returncode)
+        self.assertIn("outside any .claude", self.decoded(proc.stderr))
+        self.assertNotIn("===", self.decoded(proc.stdout))
+        proc = self.run_tool(SYNC, "--scope", "user", "--config", str(cfg), "--target", "hermes")
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        self.assertIn("Summary: 0 succeeded, 0 failed, 1 manual guides", self.decoded(proc.stdout))
 
     def test_unknown_names_fail_before_dispatch_and_list_choices(self):
         cases = {"toml": ('sync_targets = ["codex", "bogus"]', (), "bogus"),

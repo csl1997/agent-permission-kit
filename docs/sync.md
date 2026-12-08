@@ -61,7 +61,11 @@ such as `Summary: 2 succeeded, 0 failed, 1 manual guides`.
 
 `--apply` writes permission settings, so hard rule 1
 ([README](../README.md#hard-rules)) applies. Review the complete diff of every
-target from the preview and approve the exact changes directly, on the spot.
+target and approve the exact changes directly, on the spot. The preview of a
+target that already has a generated file is not always a diff: the Claude Code
+preview reports `differs` and prints only the new JSON. Before `--apply`,
+compare that JSON with the existing file yourself (or have the agent show the
+full difference), and approve only after seeing it.
 Only then do you run `--apply` yourself, or direct an authorized agent to run
 it. The command line cannot check that approval happened; the check is yours.
 Approval for one target or one earlier preview does not cover changes you have
