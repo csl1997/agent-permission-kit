@@ -271,18 +271,21 @@ def learned_status(entry, now):
 
 
 def autonomy_result(table, errs, fields):
-    """protect_control_plane flag of the [autonomy] table. errs holds the adapter's own diagnostics, which keep
-    their place before the shared shape and type checks; fields are the keys that adapter accepts there."""
+    """(protect_control_plane, protect_instruction_files) flags of the [autonomy] table, both true by default.
+    errs holds the adapter's own diagnostics, which keep their place before the shared shape and type checks;
+    fields are the keys that adapter accepts there, and both shared flags are accepted for every adapter."""
+    flags = ("protect_control_plane", "protect_instruction_files")
     if table is not None and not isinstance(table, dict):
         errs.append("autonomy: must be a table")
     elif isinstance(table, dict):
-        if set(table) - set(fields):
+        if set(table) - {*fields, *flags}:
             errs.append("autonomy: unknown field(s)")
-        if not isinstance(table.get("protect_control_plane", True), bool):
-            errs.append("autonomy.protect_control_plane: must be true or false")
+        for key in flags:
+            if not isinstance(table.get(key, True), bool):
+                errs.append(f"autonomy.{key}: must be true or false")
     if errs:
         raise Failure(errs)
-    return table.get("protect_control_plane", True) if isinstance(table, dict) else True
+    return tuple(table.get(key, True) if isinstance(table, dict) else True for key in flags)
 
 
 def literal(text):

@@ -132,6 +132,15 @@ PROTECTED_FILES = ("agent-permission.toml", "AGENTS.md", "CLAUDE.md", ".claude/s
 # Anchored literal sandbox denyWrite names per base directory (settings files are handled per platform).
 SANDBOX_LITERALS = ("agent-permission.toml", "AGENTS.md", "CLAUDE.md", SETTINGS_NAME, f".claude/{SETTINGS_NAME}",
                     ".codex/rules")
+RULE_FILE = ".claude/rules/agent-permission.md"
+# Protected per base instead of AGENTS.md and CLAUDE.md under [autonomy] protect_instruction_files = false.
+INSTRUCTION_SWAP = (RULE_FILE, ".codex/config.toml")
+
+
+def without_instructions(names):
+    return (*(n for n in names if n not in ("AGENTS.md", "CLAUDE.md")), *INSTRUCTION_SWAP)
+
+
 # Sandbox path wildcards on macOS (official settings reference); no literal encoding is documented for them.
 # A paired [...] is a character class there as well (see sandbox_glob); braces stay literal. The one documented
 # exception: a whole component such as [user-id], whose hyphen range is descending, is literal in sandbox lists.
@@ -407,6 +416,7 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
     # Protection and its opt-out exist only where autonomy changes behavior: normal and full.
     active = autonomy and cfg.mode in ("normal", "full")
     protect = active and context.protect
+    instructions = getattr(context, "instructions", True)
     extra, sandbox, warn_out, auto_report = {}, {}, [], []
     wanted, gaps, catn, skipped, covered, prompts, custom, trees, servers = {}, [], {}, {}, [], {}, [], [], []
     # Explicitly requested items that produce no entry or key; built-in protections and conflicts are not counted.
@@ -527,7 +537,7 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
                                         *([context.cwd] if context.cwd else [])]))
             denied = set()
             for base in bases:
-                for name in PROTECTED_FILES:
+                for name in PROTECTED_FILES if instructions else without_instructions(PROTECTED_FILES):
                     patterns, reason = path_patterns(join_path(base, name), [])
                     if patterns and any(base == r for _, r, _ in cfg.root_info):
                         used_roots.add(base)
@@ -550,17 +560,24 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
             for entry in denied:
                 wanted.setdefault(entry, {})["control plane"] = "deny"
             auto_report.append(f"autonomy: control-plane protection adds {len(denied)} Edit deny entries (config, "
-                               "AGENTS.md, CLAUDE.md, .claude/settings*.json, .codex/rules/*, and the generated "
+                               + ("AGENTS.md, CLAUDE.md" if instructions else ", ".join(INSTRUCTION_SWAP))
+                               + ", .claude/settings*.json, .codex/rules/*, and the generated "
                                f"file at ./{SETTINGS_NAME} and .claude/{SETTINGS_NAME}"
                                + ("; plus the exact installer destination where representable)" if destination else
                                   "; the standalone generator cannot know an installer --target-dir destination, so "
                                   "one elsewhere is covered only when the installer generates the file)"))
+            if not instructions:
+                auto_report.append("autonomy: [autonomy] protect_instruction_files = false: the generated control-plane "
+                                   "rules no longer write-protect AGENTS.md or CLAUDE.md, so both are editable and a "
+                                   "user request can change them, including any permission rule block left there; "
+                                   f"manually move that block into {RULE_FILE}")
             auto_report.append("autonomy: write protection is partial: Edit deny entries cover the built-in file "
                                "tools and recognizable Bash file commands only; the sandbox denyWrite does not apply "
                                "when the sandbox is unavailable or a command is excluded from it, and MCP tools and "
                                "hooks are not checked by either")
             if True:
-                literals = {join_path(b, n) for b in bases for n in SANDBOX_LITERALS}
+                literals = {join_path(b, n) for b in bases
+                            for n in (SANDBOX_LITERALS if instructions else without_instructions(SANDBOX_LITERALS))}
                 if context.config:
                     literals.add(context.config)
                 if destination:
@@ -588,6 +605,11 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
             warn_out.append("autonomy: control plane protection disabled by [autonomy] protect_control_plane = "
                             "false; the agent may edit its own permission files")
             auto_report.append("autonomy: control-plane protection is off")
+            if active and not instructions:
+                auto_report.append("autonomy: [autonomy] protect_instruction_files = false has no effect: "
+                                   "protect_control_plane = false wins, so this generated config leaves "
+                                   f"{RULE_FILE} not protected, like AGENTS.md, CLAUDE.md and every other "
+                                   "control-plane file")
         if cfg.mode == "full":
             if protect:
                 sandbox = {"enabled": True, "failIfUnavailable": True, **sandbox}
@@ -717,7 +739,8 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
 
 
 def autonomy_table(data):
-    """protect_control_plane flag; rejects auto requests and malformed [autonomy] tables."""
+    """(protect_control_plane, protect_instruction_files) flags; rejects auto requests and malformed [autonomy]
+    tables."""
     table = data.get("autonomy")
     perms = data.get("permissions")
     errs = []
@@ -737,9 +760,9 @@ def build(path, now=None, autonomy=False, destination=None):
         presets = PP.validate_presets(data.get("presets"))
     except ValueError as exc:
         raise Failure([str(exc)]) from None
-    protect = autonomy_table(data)
+    protect, instructions = autonomy_table(data)
     context = SimpleNamespace(config=os.path.abspath(path).replace("\\", "/"), cwd=os.getcwd().replace("\\", "/"),
-                              protect=protect, destination=destination.replace("\\", "/") if destination else None)
+                              protect=protect, instructions=instructions, destination=destination.replace("\\", "/") if destination else None)
     return translate(C.parse(data, os.path.dirname(os.path.abspath(path))), now, presets, autonomy=autonomy,
                      context=context)
 

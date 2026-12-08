@@ -1163,6 +1163,208 @@ class AutonomyInstallerTest(Base):
                 self.assertIn(phrase, text)
 
 
+class InstructionFilesTest(Base):
+    """[autonomy] protect_instruction_files: an optional boolean, true by default. False, under --autonomy with
+    control-plane protection, leaves AGENTS.md and CLAUDE.md editable and protects the standalone Claude rule file
+    .claude/rules/agent-permission.md and .codex/config.toml at each base instead; protect_control_plane = false
+    still wins."""
+
+    KEY = "protect_instruction_files"
+    RULE = ".claude/rules/agent-permission.md"
+    CODEX = ".codex/config.toml"
+    FREED = ("AGENTS.md", "CLAUDE.md")
+
+    def toml(self, mode="normal", instruction=None, control=None, **kw):
+        keys = [f"{k} = {str(v).lower()}\n" for k, v in (("protect_control_plane", control), (self.KEY, instruction))
+                if v is not None]
+        return config(mode=mode, **kw) + ("[autonomy]\n" + "".join(keys) if keys else "")
+
+    def run_gen(self, *flags, **kw):
+        result = self.run_tool(GENERATE, "--config", self.cfg(self.toml(**kw)), *flags)
+        self.assertEqual(0, result.rc, result)
+        return result
+
+    def shifted(self, entries, end):
+        # The false-case list derived from the true-case one: each base's AGENTS.md becomes its rule file plus its
+        # .codex/config.toml and CLAUDE.md is dropped; every other entry (platform settings files, destination) is
+        # kept as is.
+        out = []
+        for entry in entries:
+            if entry.endswith(f"/AGENTS.md{end}"):
+                base = entry[:-len(f"AGENTS.md{end}")]
+                out += [base + self.RULE + end, base + self.CODEX + end]
+            elif not entry.endswith(f"/CLAUDE.md{end}"):
+                out.append(entry)
+        return sorted(out)
+
+    def expected_off(self, snippet):
+        data = json.loads(snippet)
+        deny, write = data["permissions"]["deny"], data["sandbox"]["filesystem"]["denyWrite"]
+        for name in self.FREED:
+            self.assertTrue([e for e in deny if e.startswith("Edit(") and e.endswith(f"/{name})")], name)
+            self.assertTrue([p for p in write if p.endswith(f"/{name}")], name)
+        self.assertNotIn(self.RULE, snippet, "the default protects the instruction files, not the rule file")
+        self.assertNotIn(self.CODEX, snippet, "the default Claude output does not protect the Codex config")
+        data["permissions"]["deny"] = self.shifted(deny, ")")
+        data["sandbox"]["filesystem"]["denyWrite"] = self.shifted(write, "")
+        return json.dumps(data, indent=2, ensure_ascii=True) + "\n"
+
+    def explanation(self, result):
+        return [l for l in section(result.out, "COVERAGE REPORT").splitlines() if self.KEY in l]
+
+    def test_instruction_files_false_moves_protection_to_the_standalone_rule(self):
+        work = str(self.work)
+        for mode in ("normal", "full"):
+            with self.subTest(mode):
+                on = section(self.run_gen("--autonomy", mode=mode).out, "JSON SNIPPET")
+                off = section(self.run_gen("--autonomy", mode=mode, instruction=False).out, "JSON SNIPPET")
+                self.assertEqual(self.expected_off(on), off, "exact ordered delta from the default output")
+                data = json.loads(off)
+                deny, write = data["permissions"]["deny"], data["sandbox"]["filesystem"]["denyWrite"]
+                for name in (self.RULE, self.CODEX):
+                    for entry in (f"Edit(~/project/{name})", f"Edit(//{work.lstrip('/')}/{name})"):
+                        self.assertIn(entry, deny)
+                    for path in (f"~/project/{name}", f"{work}/{name}"):
+                        self.assertIn(path, write)
+                self.assertEqual([], [e for e in deny + write if re.search(r"/(AGENTS|CLAUDE)\.md\)?$", e)])
+                on_data = json.loads(on)
+                self.assertEqual([p for p in on_data["sandbox"]["filesystem"]["denyWrite"] if ".claude/settings" in p],
+                                 [p for p in write if ".claude/settings" in p], "platform settings files are kept")
+                self.assertEqual([], [e for e in deny + write if e.startswith("Write(")])
+
+    def test_toggle_matrix_for_normal_and_full(self):
+        for mode in ("normal", "full"):
+            for control in (None, True, False):
+                for instruction in (None, True, False):
+                    with self.subTest(mode=mode, control=control, instruction=instruction):
+                        result = self.run_gen("--autonomy", mode=mode, control=control, instruction=instruction)
+                        data = json.loads(section(result.out, "JSON SNIPPET"))
+                        every = data["permissions"]["deny"] + data.get("sandbox", {}).get("filesystem", {}).get(
+                            "denyWrite", [])
+                        protected = control is not False
+                        rule = [e for e in every if self.RULE in e]
+                        codex = [e for e in every if self.CODEX in e]
+                        freed = [e for e in every if re.search(r"/(AGENTS|CLAUDE)\.md\)?$", e)]
+                        self.assertEqual(protected and instruction is False, bool(rule), every)
+                        self.assertEqual(protected and instruction is False, bool(codex), every)
+                        self.assertEqual(protected and instruction is not False, bool(freed), every)
+
+    def test_protect_control_plane_false_wins_with_no_standalone_protection(self):
+        for mode in ("normal", "full"):
+            with self.subTest(mode):
+                alone = self.run_gen("--autonomy", mode=mode, control=False)
+                both = self.run_gen("--autonomy", mode=mode, control=False, instruction=False)
+                self.assertEqual(section(alone.out, "JSON SNIPPET"), section(both.out, "JSON SNIPPET"))
+                self.assertNotIn(self.RULE, section(both.out, "JSON SNIPPET"))
+                warnings = [l for l in both.err.splitlines() if l.startswith("WARNING:") and "control plane" in l]
+                self.assertEqual(1, len(warnings), both.err)
+                self.assertEqual([], self.explanation(alone))
+                lines = self.explanation(both)
+                self.assertEqual(1, len(lines), lines)
+                for phrase in ("protect_control_plane = false wins", f"{self.RULE} not protected"):
+                    self.assertIn(phrase, lines[0])
+
+    def test_explicit_false_has_one_report_explanation(self):
+        for mode in ("normal", "full"):
+            for flags in (("--autonomy",), ("--autonomy", "--verbose")):
+                with self.subTest(mode=mode, flags=flags):
+                    lines = self.explanation(self.run_gen(*flags, mode=mode, instruction=False))
+                    self.assertEqual(1, len(lines), lines)
+                    line = lines[0].lower()
+                    for phrase in ("agents.md", "claude.md", "editable", "user request", "rule block", self.RULE):
+                        self.assertIn(phrase, line, phrase)
+                    self.assertRegex(line, r"manual(ly)? mov")
+                    for instruction in (None, True):
+                        self.assertEqual([], self.explanation(self.run_gen(*flags, mode=mode, instruction=instruction)))
+
+    def test_explicit_false_reports_the_left_behind_rule_block_once(self):
+        def block_lines(result):
+            return [l for l in section(result.out, "COVERAGE REPORT").splitlines() if "rule block" in l.lower()]
+
+        for mode in ("normal", "full"):
+            for flags in (("--autonomy",), ("--autonomy", "--verbose")):
+                with self.subTest(mode=mode, flags=flags):
+                    lines = block_lines(self.run_gen(*flags, mode=mode, instruction=False))
+                    self.assertEqual(1, len(lines), lines)
+                    line = lines[0].lower()
+                    for phrase in ("no longer write-protect", "rule block left there",
+                                   f"manually move that block into {self.RULE}"):
+                        self.assertIn(phrase, line, phrase)
+                    # The protection inventory and the partial/runtime caveat have their own lines.
+                    for repeated in (self.CODEX, "denywrite", "partial", "runtime"):
+                        self.assertNotIn(repeated, line, repeated)
+                    for instruction in (None, True):
+                        self.assertEqual([], block_lines(self.run_gen(*flags, mode=mode, instruction=instruction)))
+                    both = self.run_gen(*flags, mode=mode, control=False, instruction=False)
+                    self.assertEqual([], block_lines(both), "the global opt-out leaves no block to move into protection")
+                    notice = self.explanation(both)
+                    self.assertEqual(1, len(notice), notice)
+                    for phrase in ("protect_control_plane = false wins", f"{self.RULE} not protected"):
+                        self.assertIn(phrase, notice[0])
+
+    def test_explicit_true_is_byte_identical_to_absence(self):
+        for mode in ("strict", "normal", "full"):
+            for control in (None, False):
+                for flags in ((), ("--verbose",), ("--autonomy",), ("--autonomy", "--verbose")):
+                    with self.subTest(mode=mode, control=control, flags=flags):
+                        absent = self.run_gen(*flags, mode=mode, control=control)
+                        explicit = self.run_gen(*flags, mode=mode, control=control, instruction=True)
+                        self.assertEqual((absent.out, absent.err), (explicit.out, explicit.err))
+        self.cfg(self.toml())
+        absent = self.install("--target-dir", self.target, "--autonomy")
+        self.cfg(self.toml(instruction=True))
+        explicit = self.install("--target-dir", self.target, "--autonomy")
+        self.assertEqual(0, absent.rc, absent)
+        self.assertEqual((absent.out, absent.err), (explicit.out, explicit.err))
+
+    def test_without_autonomy_false_leaves_native_output_unchanged(self):
+        for mode in ("strict", "normal", "full"):
+            for flags in ((), ("--verbose",)):
+                with self.subTest(mode=mode, flags=flags):
+                    absent = self.run_gen(*flags, mode=mode)
+                    off = self.run_gen(*flags, mode=mode, instruction=False)
+                    self.assertEqual(section(absent.out, "JSON SNIPPET"), section(off.out, "JSON SNIPPET"))
+                    self.assertEqual(absent.err, off.err)
+                    self.assertNotIn(self.RULE, section(off.out, "JSON SNIPPET"))
+                    self.assertNotIn("sandbox", json.loads(section(off.out, "JSON SNIPPET")))
+
+    def test_non_boolean_values_are_rejected_like_protect_control_plane(self):
+        for value in ('"secret_marker_value"', '"false"', "1", "0", "[]", "{}"):
+            text = config(mode="normal") + f"[autonomy]\n{self.KEY} = {value}\n"
+            for flags in ((), ("--autonomy",)):
+                with self.subTest(value=value, flags=flags):
+                    result = self.run_tool(GENERATE, "--config", self.cfg(text), *flags)
+                    self.assert_clean_failure(result, secret="secret_marker")
+                    self.assertIn(f"autonomy.{self.KEY}: must be true or false", result.err)
+            with self.subTest(value=value, installer=True):
+                before = tree(self.tmp)
+                self.assert_clean_failure(self.install("--target-dir", self.target, "--autonomy", "--apply"),
+                                          secret="secret_marker")
+                self.assertEqual(before, tree(self.tmp), "an invalid value writes nothing")
+
+    def test_installer_keeps_its_destination_and_applies_the_previewed_delta(self):
+        dest = str(self.target / SETTINGS_NAME)
+        for mode in ("normal", "full"):
+            with self.subTest(mode):
+                self.cfg(self.toml(mode=mode))
+                on = self.install("--target-dir", self.target, "--autonomy")
+                self.assertEqual(0, on.rc, on)
+                self.cfg(self.toml(mode=mode, instruction=False))
+                before = tree(self.tmp)
+                off = self.install("--target-dir", self.target, "--autonomy")
+                self.assertEqual(0, off.rc, off)
+                self.assertEqual(before, tree(self.tmp), "preview writes nothing")
+                snippet = section(off.out, "JSON SNIPPET")
+                self.assertEqual(self.expected_off(section(on.out, "JSON SNIPPET")), snippet)
+                data = json.loads(snippet)
+                self.assertIn("Edit(/" + dest + ")", data["permissions"]["deny"])
+                self.assertIn(dest, data["sandbox"]["filesystem"]["denyWrite"])
+                self.assertIn(str(Path(dest)), off.out, "the install destination is unchanged")
+                applied = self.install("--target-dir", self.target, "--autonomy", "--apply")
+                self.assertEqual(0, applied.rc, applied)
+                self.assertEqual(snippet.encode("utf-8"), (self.target / SETTINGS_NAME).read_bytes())
+
+
 class SourcePolicyTest(unittest.TestCase):
     """Static checks: standard library only, no network, no model or Claude CLI."""
 

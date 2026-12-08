@@ -72,7 +72,7 @@ FIXED_GAPS = (
 
 
 def autonomy_table(data):
-    """protect_control_plane flag; rejects auto_review/guardian_subagent and malformed [autonomy] tables."""
+    """(protect_control_plane, protect_instruction_files) flags; rejects auto_review/guardian_subagent and malformed [autonomy] tables."""
     table = data.get("autonomy")
     errs = []
     for where, scope in (("", data), ("autonomy.", table if isinstance(table, dict) else {})):
@@ -380,7 +380,7 @@ def build(path, now=None, autonomy=False, destinations=()):
     data = read_config(path)
     auto = None
     if autonomy:
-        protect = autonomy_table(data)
+        protect, _ = autonomy_table(data)
         try:
             presets = PP.validate_presets(data.get("presets"))
         except ValueError as exc:
