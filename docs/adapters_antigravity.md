@@ -110,6 +110,8 @@ does not load it from this repository:
   an auto mode.
 - `toolPermission` set to `"strict"` still asks on matches of `allow` rules
   and keeps `deny` rules.
+  This native `strict` is not the kit's `strict` mode and not a recommended
+  baseline: it also asks for reads that match an `allow` rule.
 - `permissions.allow`, `permissions.ask` and `permissions.deny` are arrays
   of `action(target)` strings. The target must not be empty, and there is
   no space before the opening parenthesis. Replace the example entries with
@@ -118,7 +120,15 @@ does not load it from this repository:
 If you want it, treat it as a merge proposal into your effective settings
 file, reviewed by you. Hard rule 1 applies to the merge itself:
 
-- Merge per key. Keep unrelated entries, and review the full diff.
+- Merge entry by entry, in the single settings scope you chose. Add your
+  new `permissions.allow`, `permissions.ask` and `permissions.deny` entries
+  to the arrays that are already there, and keep every existing entry;
+  replacing the whole `permissions` object or a whole array can silently
+  drop existing `deny` rules even though the result still passes schema
+  validation. Remove an existing entry only after you have seen the full
+  diff and directly approved that specific removal (hard rule 1). How
+  entries from different scopes combine is pending.
+- Review the full diff before you save it.
 - Check that the result is strict JSON (RFC 8259) without duplicate keys,
   and validate it against the official
   [schema](https://antigravity.google/schemas/v1/settings.json).

@@ -193,6 +193,8 @@ PROJECT_SAMPLES = (
     "(" + "P" + "002" + ")",
     "P" + "010" + "-docs",
     "P" + "002" + ".",
+    "P" + "010" + "_" + "ProjectName",
+    "Projects/" + "P" + "010" + "_" + "SomeKit/docs",
 )
 # Too few digits, embedded in a longer word, or next to a word character.
 PROJECT_NEAR_MISSES = (
@@ -204,6 +206,7 @@ PROJECT_NEAR_MISSES = (
     "9" + "P" + "010",
     "_" + "p" + "002",
     "P" + "010" + "_x",
+    "P" + "0101" + "_" + "Name",
     "P" + "002" + "a",
 )
 
