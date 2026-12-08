@@ -35,11 +35,23 @@
 
 默认内置类别为 `delete_non_temp`、`git_push`、`external_message` 和 `payment`；你可以用 `matchers` 添加自定义类别，也可以删除或省略任何内置类别。**兼容性变化：** 旧版本要求四个内置 ID 必须保留。被省略的内置类别不再按模式把关，适配器也不会为它生成默认的 prompt 或 ask 规则；想保持旧行为，把该 ID 加回去即可。
 
-Codex：目标版本 `codex-cli 0.160.1`；一个生成的 normal 模式样例已被 `codex execpolicy check` 接受。TOML/profile 的启用和沙箱运行时行为仍未验证。Claude Code：目标版本 `2.1.311`。**待验证：** 没有实际运行验收；尚未有 Claude Code 实际运行接受、加载或执行生成的片段，`Read(*)` 和 `Edit(*)` 随版本而异的行为也未测试，规则与已启用沙箱的交互也未验证。
+真机会话于 2026-12-07 用 Claude Code `2.1.311` 和 `codex-cli 0.172.0` 测过。Codex 适配器指南原目标版本是 `codex-cli 0.160.1`，所以下面的 Codex 结果来自比目标更新的版本。这些会话里：生成的 Claude Code 设置和 Codex 规则、profile 均已加载；原生 `ask`/`prompt` 规则对 `rm` 和 `git push` 都触发了；通过 `--settings` 的 `bypassPermissions` 和 Codex 的 `:danger-full-access` profile 均生效；控制面文件的原生写保护拦住了修改。**待验证：** `bypassPermissions` / Full Access 下，原生 `deny`（Claude Code）和 `forbidden`（Codex）是否仍然拦截，尚未验证：测试里 Agent 先自行拒绝了，没有工具调用到达平台；`Read(*)` 和 `Edit(*)` 随版本而异的行为、Windows 原生路径、受管设置也未验证。
 
 ## 基准测试（R3）
 
-占位。R3 的提示次数测量尚未运行，不声称任何结果。
+固定的六步任务（读文件、修 bug、跑测试、`git status` 和 `git diff`、删除临时文件、`git push` 到位于工作区之外的本地 remote），每种设置在 2026-12-07 跑一次。计数是人必须回答的原生权限提示次数。每格只跑了一次，只用了一个模型，不是统计结论，计数也取决于模型当时的行为。
+
+| 设置 | 提示次数 | 经过 |
+| --- | --- | --- |
+| Claude Code，默认模式（auto） | 0 | 内置分类器让 `rm` 和 `git push` 未询问就执行；push 成功。 |
+| Claude Code，manual 模式 | 5 | 读文件、改代码、跑测试、删除、push 各问一次。 |
+| Claude Code，kit `normal` | 3 | 删除问 1 次。push 问 2 次（规则文本触发 1 次提问，原生 ask 1 次），批准后因沙箱拦截写工作区外的 remote 而失败。 |
+| Claude Code，kit `full` | 0 | 前 5 步未询问；Agent 以目标在仓库外为由自行没有 push。 |
+| Codex，默认 | 0 | `rm` 未询问就执行；push 被尝试，在沙箱里失败。 |
+| Codex，kit `normal` | 1 | 删除问 1 次（危险类别刻意设置的 `prompt` 规则）；Agent 因 remote 在仓库外而在 push 前停住。 |
+| Codex，kit `full` | 0 | 前 5 步未询问；Agent 在 push 前停住。 |
+
+请如实解读：相对 Claude Code 的 manual 模式，kit 把提示从 5 次降到 3 次（`normal`）或 0 次（`full`），但 Claude Code 自己的默认 auto 模式在这个任务里本来就是 0 次。在 Codex 里，kit 的 `normal` 比默认多了 1 次提示，这是设计内的：删除属于被把关的危险类别。
 
 ## 硬约束
 

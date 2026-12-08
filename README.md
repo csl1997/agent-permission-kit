@@ -69,18 +69,42 @@ versions required all four built-in IDs. An omitted built-in is no longer
 gated by mode, and the adapters emit no default prompt or ask rules for it;
 add the ID back to keep the previous behavior.
 
-Codex: target `codex-cli 0.160.1`; one generated normal-mode sample was
-accepted by `codex execpolicy check`. TOML/profile activation and sandbox
-runtime remain unverified. Claude Code: target `2.1.311`.
-**Pending:** no runtime acceptance; no Claude Code run has accepted,
-loaded or enforced a generated fragment, the version-specific behavior of
-`Read(*)` and `Edit(*)` is untested, and how the rules interact with an
-enabled sandbox is unverified.
+Tested in real sessions on 2026-12-07 with Claude Code `2.1.311` and
+`codex-cli 0.172.0`. The Codex adapter guide originally targeted
+`codex-cli 0.160.1`, so the Codex results below come from a newer version
+than that target. In those sessions the generated Claude Code settings and
+Codex rules and profile loaded, the native `ask`/`prompt` rules fired for
+`rm` and `git push`, `bypassPermissions` via `--settings` and the Codex
+`:danger-full-access` profile took effect, and the native write protection
+blocked edits of the protected control-plane files.
+**Pending:** whether native `deny` (Claude Code) and `forbidden` (Codex) still
+block under `bypassPermissions` / Full Access is unverified, because in the
+tests the agent refused first and no tool call reached the platform; the
+version-specific behavior of `Read(*)` and `Edit(*)`, native Windows paths and
+managed settings are also unverified.
 
 ## Benchmark (R3)
 
-Placeholder. The R3 prompt-count measurement has not been run, and no results
-are claimed.
+One fixed six-step task (read files, fix a bug, run tests, `git status` and
+`git diff`, delete a temp file, `git push` to a local remote that lies outside
+the workspace), run once per setup on 2026-12-07. Counts are native permission
+prompts the human had to answer. This is one run per cell with one model, not
+a statistical result, and the counts depend on how the model behaved.
+
+| Setup | Prompts | What happened |
+| --- | --- | --- |
+| Claude Code, default mode (auto) | 0 | The built-in classifier let `rm` and `git push` run unasked; push succeeded. |
+| Claude Code, manual mode | 5 | Read, edit, test run, delete and push each asked once. |
+| Claude Code, kit `normal` | 3 | Delete asked once. Push asked twice (one question from the rule text, one native ask) and then failed because the sandbox blocked writing to the remote outside the workspace. |
+| Claude Code, kit `full` | 0 | Steps 1-5 ran unasked; the agent chose not to push, citing the target outside the repo. |
+| Codex, default | 0 | `rm` ran unasked; push was attempted and failed in the sandbox. |
+| Codex, kit `normal` | 1 | Delete asked once (a deliberate `prompt` rule for a dangerous category); the agent stopped before push because the remote is outside the repo. |
+| Codex, kit `full` | 0 | Steps 1-5 ran unasked; the agent stopped before push. |
+
+Read this honestly: against Claude Code's manual mode the kit cut prompts from
+5 to 3 (`normal`) or 0 (`full`), but Claude Code's own default auto mode
+already asked 0 times in this task. In Codex the kit's `normal` added one
+prompt compared with the default, by design, because deletion is gated.
 
 ## Hard rules
 

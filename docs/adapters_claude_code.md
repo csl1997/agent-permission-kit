@@ -39,17 +39,26 @@ Requirements: Python 3.11 or later, standard library only.
     or network; they are not Claude Code runtime validation.
   - The example configuration was previewed and applied in a temporary
     directory, including byte-for-byte readback of the installed file.
-- **Still unverified:** no runtime acceptance. No Claude Code run has accepted,
-  loaded or enforced a generated fragment, and the version-specific behavior of
-  `Read(*)` and `Edit(*)` has not been tested. The rows below are **pending**; the owner
-  updates the table with evidence (command, date, output) after checking
-  against a real install.
+- Real-session check on 2026-12-07 (Claude Code `2.1.311`, run by the owner in
+  fresh temporary repositories with an isolated configuration directory; the
+  generated settings were loaded with `--settings`): the generated rules
+  loaded and `/permissions` listed the `ask` and `deny` entries; native `ask`
+  entries fired for `git push` and `rm`; `defaultMode = "bypassPermissions"`
+  took effect; the native `Edit` deny blocked edits of protected control-plane
+  files. Details are in the table and in [Real-session results
+  (R4)](#real-session-results-r4).
+- **Still unverified:** whether native `deny` still blocks under
+  `bypassPermissions` (in the tests the agent refused first, so no tool call
+  reached Claude Code), the version-specific behavior of `Read(*)` and
+  `Edit(*)`, native Windows paths, and managed settings. Rows marked
+  **pending** below are not yet checked; the owner updates the table with
+  evidence (command, date, output).
 
 | Item | Status | Evidence |
 | --- | --- | --- |
 | `claude --help` documents `--settings <file-or-json>` | verified | `claude --help` on `2.1.311 (Claude Code)` |
-| A generated fragment is accepted when loaded with `--settings` | pending | |
-| Entries from the fragment are enforced as described below | pending | |
+| A generated fragment is accepted when loaded with `--settings` | verified | 2026-12-07, `2.1.311`: loaded with `--settings`; `/permissions` listed the `ask` entries (`git clean`, `git push`, `git rm`, `rm`, `rmdir`, `unlink`) and the `deny` entries (`Bash(git reset --hard *)`, control-plane `Edit`) |
+| Entries from the fragment are enforced as described below | partly verified | 2026-12-07: native `ask` fired for `git push` and `rm`; native `Edit` deny blocked edits of `AGENTS.md` although the owner had approved the diff in chat. A native `Bash` deny was not exercised (the agent refused `git reset --hard` first) |
 | Precedence `deny` > `ask` > `allow` across overlapping entries | pending (documented upstream) | |
 | Path anchors `//`, `~/` and `/` resolve as described below | pending (documented upstream) | |
 | `Read(*)` and `Edit(*)` behavior by version (the generator never emits them) | pending | |
@@ -58,9 +67,9 @@ Requirements: Python 3.11 or later, standard library only.
 | Parenthesized MCP rules are skipped in settings | pending (documented upstream) | |
 | Loaded permission rules feed an enabled sandbox as described in [Sandbox](#sandbox-dontask-and-expiry) | pending (documented upstream) | |
 | Universal expiry (TTL) of the interactive human approval prompt | not verified | |
-| R4: scoped `git push` and `rm` still ask under sandbox auto-allow | pending | |
-| R4: `bypassPermissions` applied via `--settings` | pending | |
-| R4: `deny` enforcement under `bypassPermissions` | pending | |
+| R4: scoped `git push` and `rm` still ask under sandbox auto-allow | verified | 2026-12-07, `normal` with `autoAllowBashIfSandboxed = true`: native ask fired for `git push origin main`, `rm data/keep.txt` and `rm scratch/notes.tmp`; `git status` did not ask |
+| R4: `bypassPermissions` applied via `--settings` | verified | 2026-12-07, `full`: official startup confirmation, then `Bypass permissions on`, 0 prompts for the whole task |
+| R4: `deny` enforcement under `bypassPermissions` | pending | `git reset --hard` and an edit of `agent-permission.toml` were refused by the agent from rule text before any tool call, so native enforcement was not reached |
 | `sandbox.failIfUnavailable` refuses to start without a working sandbox (`full` with protection) | pending (documented upstream since `2.1.83`) | |
 | `autoAllowBashIfSandboxed: false` keeps a whole-tool `Bash` ask prompting under the sandbox | pending (documented upstream) | |
 | Installer destination `Edit` deny and `denyWrite` block edits of the installed file | pending | |
@@ -661,24 +670,45 @@ a JSON string to load additional settings from". The documented schema values
 also include `default` and the alias `manual`. There is no native runtime
 validation of the generated JSON.
 
-### Pending (R4)
+### Real-session results (R4)
 
-Three required items remain unverified; see the status table:
+Run by the owner on 2026-12-07 with Claude Code `2.1.311`, in temporary
+repositories with an isolated configuration directory, using the
+`--autonomy` output for `normal` and `full`. One run per check, one model;
+these are observations, not guarantees.
 
-1. Scoped `git push` and `rm` still ask under sandbox auto-allow.
-2. `bypassPermissions` applied via `--settings`.
-3. `deny` enforcement under `bypassPermissions`.
+- **Verified:** two of the three required checks.
+  - Scoped native `ask` entries for `git push` and `rm` still prompt while
+    `sandbox.autoAllowBashIfSandboxed = true`.
+  - `defaultMode = "bypassPermissions"` loaded with `--settings` took effect.
+- **Still unverified:** native `deny` under `bypassPermissions`. The agent
+  read the rule text and refused `git reset --hard` and edits of
+  `agent-permission.toml` before calling a tool, so the platform never had to
+  block anything.
+- **Soft rule versus native rule.** In `normal`, `git push` asked twice: once
+  as a question from the agent following `templates/rule_block.md`, once as the
+  native `Bash(git push *)` ask. A `python3 -c` script that deleted a file
+  (`python3` was not in `always_allow`) ran after the agent's own question
+  without any native prompt, so sandbox auto-allow does not stop a script from
+  deleting a file inside the workspace.
+- **Observation (not pass/fail):** `allowUnsandboxedCommands = false`. A
+  `git push` to a local remote outside the workspace, once approved, failed
+  because the sandbox blocked the write; Claude Code did not offer an
+  unsandboxed retry. A generated fragment with an empty `network.allowed_domains`
+  writes no `sandbox.network` keys, and `curl -sI` to an external host
+  returned HTTP 200, so the sandbox did not block outbound network in that
+  setup. Whether to change the defaults is left open.
+- **Observation (not pass/fail):** control-plane protection and instruction
+  files. With `normal --autonomy`, an edit of `AGENTS.md` was blocked by the
+  native deny ("File is in a directory that is denied by your permission
+  settings") even though the owner had approved the diff in chat. The native
+  write protection works, but it also stops the agent from updating
+  `AGENTS.md` and `CLAUDE.md` on request, which is friction for the usual case.
+  Today the owner makes such writes; moving the rule block into a dedicated
+  rules file, or a separate switch for instruction files, is a possible later
+  improvement and is not implemented.
 
-Besides the three pass/fail items, one thing is to be observed in the same
-real session (not a pass/fail item): with `--autonomy`, `normal` and `full`
-write `sandbox.allowUnsandboxedCommands=false`, and `full` also writes
-`sandbox.failIfUnavailable=true`. Watch whether this hard-refuses ordinary
-commands that need to run outside the sandbox, such as `git push`, instead of
-asking. If it hurts normal use, the defaults will be adjusted together.
-
-The real-session runtime check for R4 is pending, and no prompt count is
-claimed. The synthetic runtime check is pending too, also with no prompt
-count.
+The prompt counts for the fixed benchmark task are in the README.
 
 ## Non-enforcement gaps
 
@@ -805,11 +835,12 @@ documented, not fixed:
   standalone file and the recommended path is to load it with one
   `--settings`. Both describe the same keys; merging by hand is optional and
   the report wording is not adjusted for the installer.
-- **Unverified runtime behavior.** Native Windows path matching, whether
-  Claude Code actually loads and enforces a generated fragment, and how many
-  prompts a normal session shows with it are unverified. The runtime check
-  and the prompt-count benchmark are left for the owner to run in a real
-  terminal session; until then the status rows above stay pending.
+- **Unverified runtime behavior.** Native Windows path matching, native `deny`
+  under `bypassPermissions`, `Read(*)` and `Edit(*)` by version, and managed
+  settings are unverified. The 2026-12-07 real-session results are in
+  [Real-session results (R4)](#real-session-results-r4); the status rows above
+  stay pending only where that section says so. The benchmark prompt counts
+  are in the README.
 
 ## Troubleshooting
 

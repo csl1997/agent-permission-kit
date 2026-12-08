@@ -859,6 +859,30 @@ class CheckPublicFilesTest(unittest.TestCase):
             "independently of always_allow and full mode",
         )
 
+    def test_disclosure_boundary_required_in_policy_and_rule_block(self):
+        for rel in (C.POLICY, C.RULE_BLOCK):
+            contents = self.guidance_contents()
+            original = contents[rel]
+            contents[rel] = without_sentence(original, C.DISCLOSURE_SENTENCE)
+            self.assertNotEqual(original, contents[rel], f"sentence not found in {rel}")
+            self.assertIn(
+                f"{rel}: missing guidance: disclosure boundary (risk warnings and approvals stay in the conversation)",
+                C.check_guidance(contents),
+            )
+
+    def test_disclosure_boundary_weakened_wording_is_rejected(self):
+        contents = self.guidance_contents()
+        original = contents[C.RULE_BLOCK]
+        contents[C.RULE_BLOCK] = re.sub(r"never\s+writes", "may write", original, count=1)
+        self.assertNotEqual(original, contents[C.RULE_BLOCK], "wording not found")
+        self.assertIn(
+            f"{C.RULE_BLOCK}: missing guidance: disclosure boundary (risk warnings and approvals stay in the conversation)",
+            C.check_guidance(contents),
+        )
+
+    def test_report_summary_test_is_a_scanned_public_file(self):
+        self.assertIn("tests/report_summary_test.py", C.FILES)
+
     # --- hard rules, defaults and documentation wording -----------------------
 
     def doc_contents(self):

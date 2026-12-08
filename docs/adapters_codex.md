@@ -20,23 +20,34 @@ Requirements: Python 3.11 or later, standard library only.
 
 ## Status and verification
 
-- Target: `codex-cli 0.160.1`.
+- Target: `codex-cli 0.160.1`. The 2026-12-07 real-session check ran on the
+  newer `codex-cli 0.172.0`; see [Real-session results
+  (R4)](#real-session-results-r4).
 - Verified: `codex --version` returned `codex-cli 0.160.1`; a generated
   normal-mode sample was accepted by `codex execpolicy check`, which returned
   the JSON decision `prompt` with `matchedPrefix` `[git, push]`; an installer
   `--apply` into a temporary directory was verified byte for byte.
-- **Still unverified:** TOML/profile activation and sandbox runtime. Nothing
-  here has been shown to load or enforce the profile under a running Codex.
-- The remaining table rows are **pending**. The owner updates the table below
-  with evidence (command, date, output) after checking against a real install.
+- Real-session check on 2026-12-07 (`codex-cli 0.172.0`, run by the owner in
+  fresh temporary repositories with an isolated Codex home): the generated
+  rules file and the profile config layer loaded (`/status` showed the profile
+  `agent_permission_kit`, workspace, `Ask for approval`); `prompt` rules fired
+  for `rm` and `git push`; the unsandboxed `:danger-full-access` profile
+  started without error and `/status` showed `Full Access`; the read-only
+  control-plane entries blocked an edit of `CLAUDE.md`.
+- **Still unverified:** whether `forbidden` rules still block under `full` and
+  under `:danger-full-access` (the agent refused first, so no tool call
+  reached Codex), project-scope rules after trust, profile versus legacy
+  sandbox settings, and network domain limits. Rows marked **pending** below
+  are not yet checked; the owner updates the table with evidence (command,
+  date, output).
 
 | Item | Status | Evidence |
 | --- | --- | --- |
 | `prefix_rule(pattern = [...], decision = "...")` lines are accepted by `codex-cli 0.160.1` | verified for one sample | `codex execpolicy check` on a generated normal-mode sample: decision `prompt`, `matchedPrefix` `[git, push]` |
-| Decision names `allow`, `prompt`, `forbidden` and the overlap behavior behave as described below | pending | |
-| Profile snippet keys (`default_permissions`, `[permissions.<name>]`, `extends`, `workspace_roots`, `network`, `network.domains`, `[features] network_proxy`) are accepted | pending | |
+| Decision names `allow`, `prompt`, `forbidden` and the overlap behavior behave as described below | partly verified | `codex execpolicy check` on the generated normal-mode rules, 2026-12-07 (`0.172.0`): `git push` and `rm` gave `prompt`, `git reset --hard` gave `forbidden`, `git status` and `python3 -m unittest` matched nothing. In a real session `prompt` fired for `rm` and `git push`; `forbidden` and `allow` were not exercised in a session |
+| Profile snippet keys (`default_permissions`, `[permissions.<name>]`, `extends`, `workspace_roots`, `network`, `network.domains`, `[features] network_proxy`) are accepted | partly verified | 2026-12-07 (`0.172.0`): the generated `normal` and `full` config layers (`default_permissions`, `extends`, `workspace_roots`, `network.enabled`, filesystem `read` entries, `approval_policy`) were accepted and `/status` showed the profile; `network.domains` and `[features] network_proxy` were not exercised |
 | Rules file is loaded from the project rules directory after trust | pending | |
-| Rules file is loaded from the user rules directory | pending | |
+| Rules file is loaded from the user rules directory | verified | 2026-12-07 (`0.172.0`): rules placed in the rules directory of an isolated Codex home were loaded and fired as `prompt` for `rm` and `git push` |
 | Profile and legacy sandbox settings are mutually exclusive as described below | pending | |
 | Network domain limits apply as described below | pending | |
 
@@ -364,7 +375,7 @@ see [Profile path and proxy domain limits](#profile-path-and-proxy-domain-limits
 `--autonomy` is accepted by both tools. Without it nothing below applies and
 the output is unchanged. Everything here is a generated translation for you to
 review and merge by hand; none of it has been shown to load or enforce under a
-running Codex (see [Pending runtime verification](#pending-runtime-verification-r4)).
+running Codex (see [Real-session results](#real-session-results-r4)).
 
 ### What the installer writes
 
@@ -533,7 +544,7 @@ policy text, including hard rule 1.
 - **Sandboxed full.** Control-plane protection, or explicit network settings
   after the opt-out, keep the workspace profile instead of
   `:danger-full-access`; the report gives the reason. Its enforcement under a
-  running Codex is pending (R4).
+  running Codex is only partly verified (see [Real-session results](#real-session-results-r4)).
 - A strict config emits no profile, so workspace roots and domains in it are
   reported as not applied.
 
@@ -554,28 +565,40 @@ policy text, including hard rule 1.
   matches rules against an argv; it does not run commands or show runtime
   behavior.
 
-### Pending runtime verification (R4)
+### Real-session results (R4)
 
-Owner-run checks, not yet done. Until then every statement above about
-enforcement is unverified:
+Run by the owner on 2026-12-07 with `codex-cli 0.172.0`, in temporary
+repositories with an isolated Codex home. One run per check, one model;
+these are observations, not guarantees.
 
-1. A sandboxed `rm` of a fake file produces a prompt under the generated
-   `prompt` rules.
-2. Activation of exactly `:danger-full-access` as named in the unsandboxed
-   full snippet, under the version in use.
-3. A `forbidden` rule still blocks in that combination: `approval_policy =
-   "never"` with the exact `:danger-full-access` profile.
-4. Protected full: the read-only control-plane entries are enforced for
-   sandboxed commands under `approval_policy = "never"`, and a
-   `codex_allow_outside_sandbox` prefix actually runs outside the sandbox
-   while other commands stay inside. Pending.
-5. Protected full network, one case each: fields omitted (direct network
-   with `network.enabled = true` and no proxy key, and whether an existing
-   base-layer or managed proxy still applies), an explicit empty list
-   (offline), and an allowlist (only listed hosts through the proxy).
-   Pending; nothing here is claimed as verified.
+1. **Verified:** a sandboxed `rm` produces a native prompt under the
+   generated `prompt` rule (`normal`, `/status`: profile
+   `agent_permission_kit`, workspace, `Ask for approval`). `git push` also
+   prompted, and after approval it succeeded in pushing to a local remote.
+2. **Verified:** the unsandboxed full snippet's `default_permissions =
+   ":danger-full-access"` starts without error and `/status` shows `Full
+   Access`.
+3. **Still unverified:** a `forbidden` rule blocking in `full` and under
+   `:danger-full-access` with `approval_policy = "never"`. The agent read the
+   rule text and refused `git reset --hard` before calling a tool, so Codex
+   itself never had to block it. `codex execpolicy check` does show
+   `forbidden` for that command, which only shows the rules file parses.
+4. **Partly verified:** read-only control-plane entries. In `normal`, an
+   edit of `CLAUDE.md` was blocked ("blocked by the filesystem permissions")
+   and the file was unchanged. Protected `full` under `never`, and a
+   `codex_allow_outside_sandbox` prefix running outside the sandbox, were not
+   exercised. Pending.
+5. **Not exercised:** protected `full` network cases (fields omitted, explicit
+   empty list, allowlist). Pending; nothing here is claimed as verified.
+6. **Observation:** in `full` (`approval_policy = "never"`, no `prompt` rules
+   generated), `rm` ran without any prompt. In `normal`, the control-plane
+   protection also stops the agent from updating `AGENTS.md`/`CLAUDE.md` on
+   request, which is friction for the usual case. Today the owner makes such
+   writes; moving the rule block into a dedicated rules file, or a separate
+   switch for instruction files, is a possible later improvement and is not
+   implemented.
 
-R3 (runtime measurement of these behaviors) has not been measured.
+The prompt counts for the fixed benchmark task are in the README.
 
 ### References for this section
 
@@ -637,9 +660,11 @@ counts them in its `summary:` line instead of printing them; they still apply.
 - The end-of-task list of dangerous operations allowed automatically (hard
   rule 3) is rule text for the agent; the generator and installer do not
   produce it.
-- Compatibility is provisional: only one generated normal-mode sample was
-  accepted by `codex execpolicy check` on `codex-cli 0.160.1`; TOML/profile
-  activation and sandbox runtime remain unverified.
+- Compatibility is provisional: the rules and profile were exercised in one
+  real-session run on `codex-cli 0.172.0` (a different version from the
+  original `0.160.1` target); `forbidden` enforcement in a session, project
+  scope, legacy-sandbox exclusivity and network domain limits remain
+  unverified.
 - Conflicts resolve as `forbidden` > `prompt` > `allow`, not core precedence.
 
 As in the core policy, none of this is an OS security boundary beyond what the
@@ -669,9 +694,10 @@ review rated them medium or low because they only appear in unusual setups.
   runs unsandboxed, the consequences are stated in two report lines.
 - **Sandbox overview wording.** The short overview of `full` does not repeat
   the explicit `always_allow` exception; the later section does.
-- **Runtime behavior.** Whether Codex loads and enforces the generated profile
-  and rules, and how many prompts a normal session shows, are unverified
-  until the real-session checks listed above are run.
+- **Runtime behavior.** Loading of the profile and rules and the `prompt`
+  rules was seen in a real session; `forbidden` enforcement in a session and
+  the other items listed in [Real-session results](#real-session-results-r4)
+  are unverified. The benchmark prompt counts are in the README.
 
 ## Troubleshooting
 

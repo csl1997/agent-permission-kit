@@ -95,6 +95,14 @@ beyond it needs a new approval. Hard rule 2 is detailed in section 8. Hard
 rule 3 covers every dangerous effect allowed without a confirmation in the
 task; one list in the final task report is enough.
 
+Disclosure boundary (not a hard rule): risk warnings and the end-of-task
+list required by hard rule 3 are for the human only and go in the current
+conversation. Unless the human explicitly asks for it, the agent never
+writes the human's permission configuration, approval records, decisions to
+accept a risk, or any disclaimer into code comments, commit messages, pull
+requests, issues, project documents, or any other persisted or externally
+sent output.
+
 ## 4. Baseline inside workspace roots
 
 Allowed by default inside a workspace root: reading, creating and modifying

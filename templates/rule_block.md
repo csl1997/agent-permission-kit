@@ -37,6 +37,14 @@ owner can change, including by deleting categories, widening workspace roots
 or choosing `full`.
 <!-- shared:hard-rules:end -->
 
+Disclosure boundary (not a hard rule): risk warnings and the end-of-task
+list required by hard rule 3 are for the human only and go in the current
+conversation. Unless the human explicitly asks for it, the agent never
+writes the human's permission configuration, approval records, decisions to
+accept a risk, or any disclaimer into code comments, commit messages, pull
+requests, issues, project documents, or any other persisted or externally
+sent output.
+
 Defaults the owner can change:
 
 - Work freely inside the workspace roots: read, write, build, test, and

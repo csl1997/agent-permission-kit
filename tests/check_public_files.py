@@ -47,6 +47,7 @@ FILES = (
     "tests/generate_codex_test.py",
     "tests/generate_claude_code_test.py",
     "tests/autonomy_revision_test.py",
+    "tests/report_summary_test.py",
 )
 
 # ASCII-only scanning: \s, \w, \d and \b match ASCII characters only, and
@@ -138,6 +139,17 @@ RULE_BLOCK_GUIDANCE = {
         "`always_allow` and `full` mode and can still yield `ask`."
     ),
 }
+
+# Disclosure boundary: exact sentence required in POLICY.md and rule_block.md
+# (compared after whitespace normalization). It is not a hard rule.
+DISCLOSURE_SENTENCE = (
+    "Disclosure boundary (not a hard rule): risk warnings and the end-of-task list "
+    "required by hard rule 3 are for the human only and go in the current conversation. "
+    "Unless the human explicitly asks for it, the agent never writes the human's permission "
+    "configuration, approval records, decisions to accept a risk, or any disclaimer into code "
+    "comments, commit messages, pull requests, issues, project documents, or any other persisted "
+    "or externally sent output."
+)
 
 # Public documents whose wording is checked below.
 DOCS = (
@@ -859,6 +871,10 @@ def check_guidance(contents):
         for label, sentence in RULE_BLOCK_GUIDANCE.items():
             if sentence not in normalized:
                 errors.append(f"{RULE_BLOCK}: missing guidance: {label}")
+    for rel in (POLICY, RULE_BLOCK):
+        text = contents.get(rel)
+        if text is not None and DISCLOSURE_SENTENCE not in normalize_space(text):
+            errors.append(f"{rel}: missing guidance: disclosure boundary (risk warnings and approvals stay in the conversation)")
     check_shared(contents, SHARED_START, SHARED_END, "native-prompt", errors)
     check_hard_rules(contents, errors)
     check_documents(contents, errors)
