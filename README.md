@@ -34,12 +34,14 @@ paying, and deleting files that are not temporary. At the end of the task the
 agent lists every dangerous operation that was allowed automatically. Fewer
 questions means each one is worth reading.
 
-"On their own" means routine work is not interrupted. In `normal` the four
-dangerous kinds still stop and ask; in `full` they are allowed and listed at
-the end of the task. Pushes and deletions can be stopped by command rules
-directly; for messages and payments, list the MCP tools you actually connect
-in the category's `matchers`, otherwise only the rule text applies and no
-platform blocks them natively.
+"On their own" is the goal, not a guarantee: the kit's rules do not
+interrupt routine work, but a platform may still prompt on its own (see the
+[benchmark](#benchmark-r3)). In `normal` the four dangerous kinds still stop
+and ask; in `full` they are allowed and listed at the end of the task. Pushes
+and deletions can be stopped by command rules. For messages and payments,
+list the MCP tools you actually connect in the category's `matchers`: today
+only Claude Code turns these into native ask rules; on Codex, and when nothing
+is listed, only the rule text applies.
 
 ## Quick start (30 seconds)
 
