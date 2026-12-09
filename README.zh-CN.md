@@ -3,7 +3,7 @@
 [English](README.md) | 简体中文
 
 
-用一份 `agent-permission.toml` 描述 AI 编程 Agent 可以自主做多少事；少弹权限提示是目标，并非已在各平台验证的结果。
+一份 `agent-permission.toml`，在多 Agent 环境下实现统一、可审计、危险操作可控的权限策略。相对平台的手动审批模式，它可以减少日常确认，但并非所有设置下都如此；见[基准测试](#基准测试r3)。
 
 | 平台 | 支持方式 | 指南（英文） |
 | --- | --- | --- |
@@ -14,24 +14,24 @@
 
 ## 快速开始（30 秒）
 
-Codex 和 Claude Code 的命令需要 Python 3.11 或更高版本，只用标准库。在你想保护的仓库中运行，`<kit>` 为本工具包的路径。
+需要 Python 3.11 或更高版本，只用标准库。在你想管理的仓库中运行，`<kit>` 为本工具包的路径。Hermes Agent 和 Antigravity：完成第 1 步后，按上表中该平台的指南操作。
 
-第 1-4 步适用于 Codex 和 Claude Code。Hermes Agent 和 Antigravity：完成第 1 步后，第 2-4 步按上表中该平台的手动指南操作。
-
-1. 将 [templates/agent-permission.example.toml](templates/agent-permission.example.toml) 复制为 `agent-permission.toml`，编辑工作区根目录、模式以及允许和拒绝名单。该文件是描述性的，平台不会加载它。
-2. 将[规则块](templates/rule_block.md)粘贴到你自己的 `AGENTS.md` 或 `CLAUDE.md`，并告诉 Agent 你的 `agent-permission.toml` 在哪里。
-3. 预览。这是默认行为，不写入任何文件：
+1. 将 [templates/agent-permission.example.toml](templates/agent-permission.example.toml) 复制为 `agent-permission.toml`，编辑工作区根目录、模式以及允许和拒绝名单。平台不会直接加载这个文件。
+2. 将[规则块](templates/rule_block.md)粘贴到你的 `AGENTS.md` 或 `CLAUDE.md`。
+3. 预览（不写入任何文件）：
 
    ```sh
    python3 -B <kit>/tools/install_codex.py --config agent-permission.toml
    python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml
    ```
 
-4. 审阅完整 diff 和覆盖报告后，再显式加 `--apply` 应用。它会修改权限设置，因此适用硬约束 1。Codex：将打印出的 profile 片段合并进 `config.toml`，按需信任项目并重启。Claude Code：预览显示的是 JSON 片段而不是 diff，应用前先与目标文件对比，再用 `claude --settings <file>` 加载或合并其数组。规则文件的预览不等于之后合并 `config.toml` 的 diff；如果由 Agent 代为合并，完整 diff 和你的当场批准仍单独适用（硬约束 1）。
+4. 审阅完整 diff 和覆盖报告后，再加 `--apply` 运行（适用硬约束 1）。Codex：把打印出的 profile 片段合并进 `config.toml` 并重启；如果由 Agent 代为合并，这次合并的完整 diff 同样需要你批准。Claude Code：预览显示的是 JSON 片段而不是 diff，先与目标文件对比，再用 `claude --settings <file>` 加载或合并其数组。
 
-应用之前有两点值得知道。Codex 的默认片段已包含基础 profile 设置（`:workspace`、工作区根、网络），Claude Code 的默认输出只是基础权限条目；额外的平台原生自主度层（沙箱键以及按模式追加或替换的内容）需用 `--autonomy` 显式开启，单独选 `full` 不会触发这一层。见 [Codex](docs/adapters_codex.md#autonomy-mode-opt-in) 和 [Claude Code](docs/adapters_claude_code.md#autonomy-mode) 指南（英文）。对 Codex，权限 profile 与旧的沙箱设置（如 `sandbox_mode`）互斥，只能用其一；决定为 `allow` 的规则会在沙箱外无提示运行，因此每个 `always_allow` 命令前缀都是一项重要授权（[详情](docs/adapters_codex.md#warning-allow-runs-outside-the-sandbox)）。
+说明：
 
-覆盖报告统计的是生成的条目（Codex 规则和 TOML 设置、Claude Code 权限条目），不是已转换的用户选择器，也不是运行时已验证生效的规则。默认摘要保留所有 `WARNING:`、`conflict:` 和 `not translated:` 行；`--verbose` 打印完整的提示说明。
+- 平台原生自主度层（沙箱键、按模式生成的设置）需用 `--autonomy` 显式开启，单独选 `full` 不会开启（[Codex](docs/adapters_codex.md#autonomy-mode-opt-in)、[Claude Code](docs/adapters_claude_code.md#autonomy-mode) 指南，英文）。
+- Codex：权限 profile 与旧的沙箱设置（如 `sandbox_mode`）互斥；决定为 `allow` 的规则会在沙箱外无提示运行，因此每个 `always_allow` 命令前缀都是一项重要授权（[详情](docs/adapters_codex.md#warning-allow-runs-outside-the-sandbox)）。
+- 覆盖报告统计的是生成的条目，不是运行时已验证生效的规则；`--verbose` 打印全部提示说明。
 
 ## 能做与不能做
 
@@ -48,7 +48,7 @@ Codex 和 Claude Code 的命令需要 Python 3.11 或更高版本，只用标准
 
 ## 基准测试（R3）
 
-固定的六步任务（读文件、修 bug、跑测试、`git status` 和 `git diff`、删除临时文件、`git push` 到位于工作区之外的本地 remote），每种设置在 2026-12-07 跑一次。计数是任务期间人必须回答的全部提示次数，不论是平台弹的还是 Agent 按规则文本问的（表里会注明）；启动时的确认界面不计入。每格只跑了一次，只用了一个模型，不是统计结论，计数也取决于模型当时的行为。
+固定的六步任务（读文件、修 bug、跑测试、`git status` 和 `git diff`、删除临时文件、`git push` 到位于工作区之外的本地 remote），每种设置在 2026-12-07 跑一次。计数是任务期间人必须回答的全部提示次数，不论是平台弹的还是 Agent 按规则文本问的（表里会注明）；启动时的确认界面不计入。每格只跑了一次，只用了一个模型，不是统计结论，计数也取决于模型当时的行为。基于 v0.1.0 规则块测得。
 
 | 设置 | 提示次数 | 经过 |
 | --- | --- | --- |

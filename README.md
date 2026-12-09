@@ -3,9 +3,10 @@
 English | [简体中文](README.zh-CN.md)
 
 
-One `agent-permission.toml` describes how much your AI coding agent may do on
-its own; fewer permission prompts is the goal, not a verified result across
-platforms.
+One `agent-permission.toml` gives the AI coding agents you use a unified,
+auditable permission policy, with dangerous operations under your control.
+Compared with a platform's manual approval mode it can reduce routine
+confirmations, but not in every setup; see the [benchmark](#benchmark-r3).
 
 | Platform | Support | Guide |
 | --- | --- | --- |
@@ -16,53 +17,41 @@ platforms.
 
 ## Quick start (30 seconds)
 
-The Codex and Claude Code commands require Python 3.11 or later, standard
-library only. Run from the repository you want to protect; `<kit>` is the
-path to this kit.
-
-Steps 1-4 are for Codex and Claude Code. For Hermes Agent and Antigravity,
-do step 1, then follow that platform's manual guide from the table above for
-steps 2-4.
+Python 3.11 or later, standard library only. Run from the repository you want
+to manage; `<kit>` is the path to this kit. For Hermes Agent and Antigravity,
+do step 1, then follow that platform's guide from the table above.
 
 1. Copy [templates/agent-permission.example.toml](templates/agent-permission.example.toml)
    to `agent-permission.toml` and edit the workspace roots, mode and allow and
-   deny lists. The file is descriptive; no platform loads it.
-2. Paste the [rule block](templates/rule_block.md) into your own `AGENTS.md`
-   or `CLAUDE.md` and point the agent to your `agent-permission.toml`.
-3. Preview. This is the default and writes nothing:
+   deny lists. No platform loads this file directly.
+2. Paste the [rule block](templates/rule_block.md) into your `AGENTS.md` or
+   `CLAUDE.md`.
+3. Preview (writes nothing):
 
    ```sh
    python3 -B <kit>/tools/install_codex.py --config agent-permission.toml
    python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml
    ```
 
-4. Review the full diff and the coverage report, then apply explicitly with
-   `--apply`. It changes permission settings, so hard rule 1 applies.
-   For Codex, merge the printed profile snippet into `config.toml`, trust
-   the project if needed and restart. For Claude Code, the preview shows
-   the JSON fragment rather than a diff: compare it with the target file
-   before applying, then load it with `claude --settings <file>` or merge
-   its arrays. The rules-file preview is not the diff of a later `config.toml`
-   merge; if an agent does that merge, the full diff and your on-the-spot
-   approval apply to it separately (hard rule 1).
+4. Review the full diff and the coverage report, then rerun with `--apply`
+   (hard rule 1 applies). Codex: merge the printed profile snippet into
+   `config.toml` and restart; if an agent does that merge, its own full diff
+   needs your approval too. Claude Code: the preview is the JSON fragment,
+   not a diff; compare it with the target file, then load it with
+   `claude --settings <file>` or merge its arrays.
 
-Before you apply, two things worth knowing. The Codex default snippet already
-contains the base profile settings (`:workspace`, workspace roots, network),
-and the Claude Code default is the base permission entries only. The extra
-platform-native autonomy layer (sandbox keys and mode-specific additions or
-replacements) is opt-in via `--autonomy`; `full` alone does not turn it on. See the
-[Codex](docs/adapters_codex.md#autonomy-mode-opt-in) and
-[Claude Code](docs/adapters_claude_code.md#autonomy-mode) guides. For Codex,
-the profile and legacy sandbox settings such as `sandbox_mode` are mutually
-exclusive (use one, not both), and a rule with decision `allow` runs outside
-the sandbox without a prompt, so each `always_allow` command prefix is a
-significant grant ([details](docs/adapters_codex.md#warning-allow-runs-outside-the-sandbox)).
+Notes:
 
-Coverage reports count generated entries (Codex rules and TOML settings,
-Claude Code permission entries), not converted user selectors, and not rules
-verified active at runtime. The default summary keeps every `WARNING:`,
-`conflict:` and `not translated:` line; `--verbose` prints the full advisory
-notes.
+- The platform-native autonomy layer (sandbox keys, mode-specific settings)
+  is opt-in via `--autonomy`; `full` alone does not turn it on
+  ([Codex](docs/adapters_codex.md#autonomy-mode-opt-in),
+  [Claude Code](docs/adapters_claude_code.md#autonomy-mode)).
+- Codex: the profile and legacy sandbox settings such as `sandbox_mode` are
+  mutually exclusive, and a rule with decision `allow` runs outside the
+  sandbox without a prompt, so each `always_allow` command prefix is a
+  significant grant ([details](docs/adapters_codex.md#warning-allow-runs-outside-the-sandbox)).
+- Coverage reports count generated entries, not rules verified active at
+  runtime; `--verbose` prints every advisory note.
 
 ## What it can and cannot do
 
@@ -103,6 +92,7 @@ human had to answer during the task, whether the platform asked or the agent
 asked following the rule text (the table says which); startup confirmation
 screens are not counted. This is one run per cell with one model, not
 a statistical result, and the counts depend on how the model behaved.
+Measured with the v0.1.0 rule block.
 
 | Setup | Prompts | What happened |
 | --- | --- | --- |
