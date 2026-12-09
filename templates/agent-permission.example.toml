@@ -183,10 +183,17 @@ matchers = {}
 [dangerous_categories.external_message]
 description = "Sending content to a person or outside service."
 matchers = {}
+# Sending messages and paying mostly go through MCP tools, not shell
+# commands. List the MCP tools you actually connect in matchers; otherwise
+# only the rule text applies. Claude Code turns them into native ask rules;
+# Codex rules match commands only. Example:
+#   matchers = { tools = ["mcp__mail__send_email"] }
 
 [dangerous_categories.payment]
 description = "Spending money or committing to charges."
 matchers = {}
+# Same as above, for example every tool of a payment server:
+#   matchers = { tools = ["mcp__payments__*"] }
 
 # Inactive custom example:
 #   [dangerous_categories.deploy_config]

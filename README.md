@@ -3,10 +3,10 @@
 English | [简体中文](README.zh-CN.md)
 
 
-One `agent-permission.toml` gives the AI coding agents you use a unified,
-auditable permission policy, with dangerous operations under your control.
-Compared with a platform's manual approval mode it can reduce routine
-confirmations, but not in every setup; see the [benchmark](#benchmark-r3).
+Let AI agents work through a task smoothly on their own, while dangerous
+operations keep a floor and leave a record. A cross-platform permission
+governance tool for AI agents: one `agent-permission.toml` manages several
+agent platforms.
 
 | Platform | Support | Guide |
 | --- | --- | --- |
@@ -14,6 +14,32 @@ confirmations, but not in every setup; see the [benchmark](#benchmark-r3).
 | Claude Code | Generator + installer | [Claude Code guide](docs/adapters_claude_code.md) |
 | Hermes Agent | Rule block + manual guide (static review only; not runtime-tested) | [Hermes guide](docs/adapters_hermes.md) |
 | Antigravity | Rule block + manual guide (static review only; not runtime-tested) | [Antigravity guide](docs/adapters_antigravity.md) |
+
+Claude Code can turn MCP tool names listed in a category's `matchers` into
+native ask rules. Codex rules match commands only, so on Codex sending
+messages and payments through MCP tools are covered by the rule text alone.
+
+## Why
+
+Most permission prompts are not really read. Once they pile up, people glance
+at the start of a command and click "allow"; at that point the prompt no
+longer adds safety, it only interrupts. Turning every permission on is no
+better: the agent might upload something it should not, send messages, spend
+money or delete important files.
+
+So this kit asks only about the operations that are actually scary. Everyday
+reading, writing, building and testing are allowed. Four kinds of operation
+are stopped for you to decide: pushing code, sending messages to the outside,
+paying, and deleting files that are not temporary. At the end of the task the
+agent lists every dangerous operation that was allowed automatically. Fewer
+questions means each one is worth reading.
+
+"On their own" means routine work is not interrupted. In `normal` the four
+dangerous kinds still stop and ask; in `full` they are allowed and listed at
+the end of the task. Pushes and deletions can be stopped by command rules
+directly; for messages and payments, list the MCP tools you actually connect
+in the category's `matchers`, otherwise only the rule text applies and no
+platform blocks them natively.
 
 ## Quick start (30 seconds)
 
@@ -108,10 +134,14 @@ Measured with the v0.1.0 rule block.
 | Codex, kit `normal` | 1 | Delete asked once (a deliberate `prompt` rule for a dangerous category); the agent stopped before push because the remote is outside the repo. |
 | Codex, kit `full` | 0 | Steps 1-5 ran unasked; the agent stopped before push. |
 
-Read this honestly: against Claude Code's manual mode the kit cut prompts from
-5 to 3 (`normal`) or 0 (`full`), but Claude Code's own default auto mode
-already asked 0 times in this task. In Codex the kit's `normal` added one
-prompt compared with the default, by design, because deletion is gated.
+How to read this: the kit's value is not asking even less than an
+auto mode. Claude Code's default auto mode already asked 0 times here, and
+let `rm` and `git push` through unasked. The kit stays close to fully
+automatic for routine steps while keeping the dangerous kinds as a question
+or a block: in `normal` every prompt was a deletion or a push (3 on Claude
+Code, 1 on Codex, which is one more than Codex's default, by design), and
+`full` asked 0 times. Against Claude Code's manual mode, which asked 5 times
+including routine reads, edits and tests, `normal` asked 3 times.
 
 ## Hard rules
 

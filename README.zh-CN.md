@@ -3,7 +3,7 @@
 [English](README.md) | 简体中文
 
 
-一份 `agent-permission.toml`，在多 Agent 环境下实现统一、可审计、危险操作可控的权限策略。相对平台的手动审批模式，它可以减少日常确认，但并非所有设置下都如此；见[基准测试](#基准测试r3)。
+让 AI Agent 顺畅自主地跑完任务，同时危险操作有底线、有记录。一个面向 AI Agent 的跨平台权限治理工具：一份 `agent-permission.toml` 统一管理多个 Agent 平台。
 
 | 平台 | 支持方式 | 指南（英文） |
 | --- | --- | --- |
@@ -11,6 +11,16 @@
 | Claude Code | 生成器 + 安装器 | [Claude Code 指南](docs/adapters_claude_code.md) |
 | Hermes Agent | 规则块 + 手动指南（仅静态审阅，未经运行时测试） | [Hermes 指南](docs/adapters_hermes.md) |
 | Antigravity | 规则块 + 手动指南（仅静态审阅，未经运行时测试） | [Antigravity 指南](docs/adapters_antigravity.md) |
+
+Claude Code 可以把类别 `matchers` 里列出的 MCP 工具名生成为原生 ask 规则；Codex 规则目前只能按命令匹配，因此在 Codex 上，通过 MCP 工具发消息和付款只靠规则文本约束。
+
+## 为什么做这个项目
+
+大部分权限提示没有人认真看。弹窗一多，人们只扫一眼命令开头就点"同意"，这时提示已经不再提供安全，只剩打断。可真要开全部权限，又怕 Agent 上传了不该上传的东西、乱发消息、花钱，或者删掉重要文件。
+
+这个项目的思路是：与其每件事都问，不如只问真正可怕的那几件。日常读写、构建、测试全部放行；推送代码、对外发消息、付款、删除非临时文件这四类拦下来问你，并且任务结束时列出哪些危险操作被自动放行了。问得少，每一次才值得认真看。
+
+"顺畅自主"指日常操作不打断：`normal` 下四类危险操作仍会停下问你，`full` 下放行，但任务结束时列出。推送和删除可由命令规则直接拦截；发消息和付款需要你在类别的 `matchers` 里列出实际连接的 MCP 工具，平台才会原生拦截，否则只有规则文本约束。
 
 ## 快速开始（30 秒）
 
@@ -60,7 +70,7 @@
 | Codex，kit `normal` | 1 | 删除问 1 次（危险类别刻意设置的 `prompt` 规则）；Agent 因 remote 在仓库外而在 push 前停住。 |
 | Codex，kit `full` | 0 | 前 5 步未询问；Agent 在 push 前停住。 |
 
-请如实解读：相对 Claude Code 的 manual 模式，kit 把提示从 5 次降到 3 次（`normal`）或 0 次（`full`），但 Claude Code 自己的默认 auto 模式在这个任务里本来就是 0 次。在 Codex 里，kit 的 `normal` 比默认多了 1 次提示，这是设计内的：删除属于被把关的危险类别。
+怎么解读：kit 的价值不是在 auto 模式之上再少问。Claude Code 的默认 auto 模式在这里本来就是 0 次，而且 `rm` 和 `git push` 都没问就执行了。kit 让日常步骤接近全自动，同时把危险类别保留为提问或禁止：`normal` 下每一次提示都是删除或推送（Claude Code 3 次；Codex 1 次，比 Codex 默认多 1 次，这是设计内的），`full` 为 0 次。相对 Claude Code 的 manual 模式（连日常的读、改、测试也问，共 5 次），`normal` 问了 3 次。
 
 ## 硬约束
 
