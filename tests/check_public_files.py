@@ -119,8 +119,8 @@ TIME_LITERAL = re.compile(
     re.ASCII,
 )
 
-# Text shared verbatim (after whitespace normalization) by POLICY.md and
-# rule_block.md.
+# Native-prompt block in POLICY.md (the full rule; rule_block.md carries only a
+# short summary, see RULE_BLOCK_GUIDANCE).
 SHARED_START = "<!-- shared:native-prompts:start -->"
 SHARED_END = "<!-- shared:native-prompts:end -->"
 
@@ -178,8 +178,7 @@ NATIVE_PROMPT_RULES = {
 }
 
 # Cross-references in the per-operation and upfront-batch sections: label =>
-# exact sentence required in POLICY.md and rule_block.md outside the shared
-# native-prompts block.
+# exact sentence required in POLICY.md outside the native-prompts block.
 NATIVE_PROMPT_REFERENCES = {
     "per-operation confirmations defer to the native-prompt block": (
         "A native prompt supplies a per-operation confirmation only as the native-prompt block allows; "
@@ -232,14 +231,13 @@ GUIDANCE_FILES = (POLICY, TEMPLATE)
 # Rule-block sentences: label => exact sentence, compared after whitespace
 # normalization.
 RULE_BLOCK_GUIDANCE = {
-    "never suggest an override for a denied or refused action": (
-        "Never suggest an override for a denied or refused action."
+    "ask outside the workspace, toward unlisted hosts or when unsure": (
+        "Ask before acting outside the workspace roots, toward unlisted hosts, or when unsure."
     ),
-    "out-of-workspace paths and unlisted hosts can still require an ask "
-    "independently of always_allow and full mode": (
-        "Out-of-workspace path and unlisted host checks are independent of "
-        "`always_allow` and `full` mode and can still yield `ask`."
+    "normal does not repeat a native prompt in chat first": (
+        "In `normal`, if the platform shows a native prompt for the same operation, do not ask in chat first."
     ),
+    "never click, suppress or bypass a native prompt": "Never click, suppress or bypass a native prompt.",
 }
 
 # Disclosure boundary: exact sentence required in POLICY.md and rule_block.md
@@ -335,6 +333,9 @@ ONLY_THREE = re.compile(r"These three are the only hard rules\b", re.IGNORECASE)
 _DOC = re.ASCII | re.IGNORECASE
 REQUIRED = {
     POLICY: {
+        "never suggest an override for a denied or refused action": re.compile(
+            r"\bNever suggest an override for a denied or refused action\.", _DOC
+        ),
         "any built-in category may be deleted or omitted": re.compile(
             r"\bdelete or omit any built-in categor", _DOC
         ),
@@ -1124,6 +1125,11 @@ def check_native_prompts(contents, errors):
         text = contents.get(rel)
         if text is None:
             continue
+        for label in weakened_native_prompt(prose(text)):
+            errors.append(f"{rel}: {WEAKENED_LABEL}: {label}")
+    text = contents.get(POLICY)
+    if text is not None:
+        rel = POLICY
         outside = text
         block = shared_block(text)
         if block is not None:
@@ -1137,8 +1143,6 @@ def check_native_prompts(contents, errors):
         for label, sentence in NATIVE_PROMPT_REFERENCES.items():
             if sentence not in outside:
                 errors.append(f"{rel}: missing guidance: {label}")
-        for label in weakened_native_prompt(prose(text)):
-            errors.append(f"{rel}: {WEAKENED_LABEL}: {label}")
 
 
 def misleading_claim(text):
@@ -1279,7 +1283,8 @@ def check_guidance(contents):
         text = contents.get(rel)
         if text is not None and DISCLOSURE_SENTENCE not in normalize_space(text):
             errors.append(f"{rel}: missing guidance: disclosure boundary (risk warnings and approvals stay in the conversation)")
-    check_shared(contents, SHARED_START, SHARED_END, "native-prompt", errors)
+    if contents.get(POLICY) is not None and shared_block(contents[POLICY]) is None:
+        errors.append(f"{POLICY}: missing native-prompt block")
     check_native_prompts(contents, errors)
     check_hard_rules(contents, errors)
     check_documents(contents, errors)

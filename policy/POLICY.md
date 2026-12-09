@@ -197,8 +197,8 @@ controls, and separate resource-scope checks (out-of-workspace paths, unlisted
 hosts) still apply. `full` removes only the mode gate; the owner widens the
 other checks through the lists, `workspaces` and `allowed_domains`.
 
-Native prompts. The block below appears with identical wording in
-`templates/rule_block.md`; keep the two copies in sync.
+Native prompts. This section is the full rule; `templates/rule_block.md`
+carries only a two-sentence summary of it.
 
 <!-- shared:native-prompts:start -->
 In `strict` and `normal`, the platform's native ask for dangerous effects is

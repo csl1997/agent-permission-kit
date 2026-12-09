@@ -1134,18 +1134,13 @@ class CheckPublicFilesTest(unittest.TestCase):
                 C.check_guidance(contents),
             )
 
-    def test_shared_native_prompt_block_must_match(self):
+    # The full native-prompt rule lives only in POLICY.md; the rule block has a
+    # short summary (RULE_BLOCK_GUIDANCE) and no copy of the block.
+    def test_native_prompt_block_required_in_policy(self):
         contents = self.guidance_contents()
-        contents[C.RULE_BLOCK] = re.sub(
-            r"never\s+suppresses", "may suppress", contents[C.RULE_BLOCK], count=1
-        )
-        self.assertIn(
-            f"{C.POLICY} and {C.RULE_BLOCK}: shared native-prompt block wording differs",
-            C.check_guidance(contents),
-        )
-        contents = self.guidance_contents()
+        self.assertIsNone(C.shared_block(contents[C.RULE_BLOCK]))
         contents[C.POLICY] = contents[C.POLICY].replace(C.SHARED_START, "", 1)
-        self.assertIn(f"{C.POLICY}: missing shared native-prompt block", C.check_guidance(contents))
+        self.assertIn(f"{C.POLICY}: missing native-prompt block", C.check_guidance(contents))
 
     def assert_rule_block_sentence_required(self, sentence, label):
         contents = self.guidance_contents()
@@ -1154,18 +1149,18 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertIn(f"{C.RULE_BLOCK}: missing guidance: {label}", C.check_guidance(contents))
         self.assertNotEqual(original, contents[C.RULE_BLOCK], f"sentence not found in {C.RULE_BLOCK}")
 
-    def test_no_override_after_denial_guidance_required_in_rule_block(self):
-        self.assert_rule_block_sentence_required(
-            "Never suggest an override for a denied or refused action.",
-            "never suggest an override for a denied or refused action",
-        )
+    def test_rule_block_summary_sentences_required(self):
+        for label, sentence in C.RULE_BLOCK_GUIDANCE.items():
+            self.assert_rule_block_sentence_required(sentence, label)
 
-    def test_scope_checks_independent_guidance_required_in_rule_block(self):
-        self.assert_rule_block_sentence_required(
-            "Out-of-workspace path and unlisted host checks are independent of `always_allow` "
-            "and `full` mode and can still yield `ask`.",
-            "out-of-workspace paths and unlisted hosts can still require an ask "
-            "independently of always_allow and full mode",
+    def test_no_override_after_denial_guidance_required_in_policy(self):
+        contents = self.guidance_contents()
+        original = contents[C.POLICY]
+        contents[C.POLICY] = without_sentence(original, "Never suggest an override for a denied or refused action.")
+        self.assertNotEqual(original, contents[C.POLICY])
+        self.assertIn(
+            f"{C.POLICY}: missing guidance: never suggest an override for a denied or refused action",
+            C.check_guidance(contents),
         )
 
     def test_disclosure_boundary_required_in_policy_and_rule_block(self):
@@ -1507,59 +1502,56 @@ class CheckPublicFilesTest(unittest.TestCase):
     def native_block(self, rel, contents):
         return contents[rel][contents[rel].index(C.SHARED_START) : contents[rel].index(C.SHARED_END)]
 
-    # Applies the same substitution inside the native-prompts block of both
-    # POLICY.md and rule_block.md, so the shared-wording check cannot catch it.
+    # Applies a substitution inside the native-prompts block of POLICY.md.
     def edit_native_blocks(self, contents, pattern, repl):
-        for rel in (C.POLICY, C.RULE_BLOCK):
+        for rel in (C.POLICY,):
             block = self.native_block(rel, contents)
             edited = re.sub(pattern, repl, block, count=1)
             self.assertNotEqual(block, edited, f"pattern not found in the {rel} native-prompts block: {pattern}")
             contents[rel] = contents[rel].replace(block, edited, 1)
 
     def identical_block_errors(self, contents):
-        errors = C.check_guidance(contents)
-        self.assertNotIn(f"{C.POLICY} and {C.RULE_BLOCK}: shared native-prompt block wording differs", errors)
-        return errors
+        return C.check_guidance(contents)
 
     def test_native_prompt_rule_labels(self):
         self.assertEqual(NATIVE_LABELS, set(C.NATIVE_PROMPT_RULES))
         self.assertEqual({REFERENCE_PER_OPERATION, REFERENCE_UPFRONT}, set(C.NATIVE_PROMPT_REFERENCES))
 
-    def test_native_prompt_rules_present_in_both_copies(self):
+    def test_native_prompt_rules_present_in_policy(self):
         contents = self.doc_contents()
-        for rel in (C.POLICY, C.RULE_BLOCK):
+        for rel in (C.POLICY,):
             block = C.shared_block(contents[rel])
             for label, sentence in C.NATIVE_PROMPT_RULES.items():
                 self.assertIn(sentence, block, f"{rel}: {label}")
 
-    def test_native_prompt_rule_removed_from_both_copies_reported(self):
+    def test_native_prompt_rule_removed_from_policy_reported(self):
         for label, sentence in C.NATIVE_PROMPT_RULES.items():
             contents = self.doc_contents()
             self.edit_native_blocks(contents, words(sentence), "")
             errors = self.identical_block_errors(contents)
-            for rel in (C.POLICY, C.RULE_BLOCK):
+            for rel in (C.POLICY,):
                 self.assertIn(f"{rel}: native-prompt rule missing or weakened: {label}", errors)
 
-    def test_native_prompt_rule_weakened_in_both_copies_reported(self):
+    def test_native_prompt_rule_weakened_in_policy_reported(self):
         for text, repl, label in NATIVE_WEAKENINGS:
             contents = self.doc_contents()
             self.edit_native_blocks(contents, words(text), repl)
             errors = self.identical_block_errors(contents)
-            for rel in (C.POLICY, C.RULE_BLOCK):
+            for rel in (C.POLICY,):
                 self.assertIn(
                     f"{rel}: native-prompt rule missing or weakened: {label}",
                     errors,
                     f"{text!r} -> {repl!r} not rejected in {rel}",
                 )
 
-    def test_chat_first_and_probe_wording_rejected_in_both_copies(self):
+    def test_chat_first_and_probe_wording_rejected_in_policy_block(self):
         for label, samples in WEAKENING_SAMPLES.items():
             for sample in samples:
                 contents = self.doc_contents()
-                for rel in (C.POLICY, C.RULE_BLOCK):
+                for rel in (C.POLICY,):
                     contents[rel] = contents[rel].replace(C.SHARED_END, sample + "\n" + C.SHARED_END, 1)
                 errors = self.identical_block_errors(contents)
-                for rel in (C.POLICY, C.RULE_BLOCK):
+                for rel in (C.POLICY,):
                     self.assertIn(
                         f"{rel}: weakened native-prompt wording: {label}", errors, f"{sample!r} not flagged in {rel}"
                     )
@@ -1581,7 +1573,7 @@ class CheckPublicFilesTest(unittest.TestCase):
 
     def test_native_prompt_references_required_outside_block(self):
         for label, sentence in C.NATIVE_PROMPT_REFERENCES.items():
-            for rel in (C.POLICY, C.RULE_BLOCK):
+            for rel in (C.POLICY,):
                 contents = self.doc_contents()
                 original = contents[rel]
                 contents[rel] = without_sentence(original, sentence)
@@ -1596,7 +1588,7 @@ class CheckPublicFilesTest(unittest.TestCase):
             ("is not asked in chat beforehand", "is also asked in chat beforehand"),
             ("; independent asks for scope and for unresolved or uncertain effects stay in the request", ""),
         ):
-            for rel in (C.POLICY, C.RULE_BLOCK):
+            for rel in (C.POLICY,):
                 contents = self.doc_contents()
                 original = contents[rel]
                 contents[rel] = re.sub(words(text), repl, original)
