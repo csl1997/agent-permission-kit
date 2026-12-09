@@ -232,11 +232,15 @@ GUIDANCE_FILES = (POLICY, TEMPLATE)
 # Rule-block sentences: label => exact sentence, compared after whitespace
 # normalization.
 RULE_BLOCK_GUIDANCE = {
-    "ask outside the workspace, toward unlisted hosts or when unsure": (
-        "Ask before acting outside the workspace roots, toward unlisted hosts, or when unsure."
+    "mode asks apply only to dangerous operations still gated by mode": (
+        "Only for dangerous operations still gated by mode:"
     ),
-    "normal does not repeat a native prompt in chat first": (
-        "In `normal`, if the platform shows a native prompt for the same operation, do not ask in chat first."
+    "ask outside the workspace, toward unlisted hosts or when unsure, in every mode": (
+        "In every mode, ask before acting outside the workspace roots, toward unlisted hosts, or when unsure."
+    ),
+    "normal skips the chat ask only for a known qualifying native prompt": (
+        "In `normal`, skip the chat ask only when you know the platform's native prompt gates that exact "
+        "operation and shows its target and impact."
     ),
     "never click, suppress or bypass a native prompt": "Never click, suppress or bypass a native prompt.",
 }

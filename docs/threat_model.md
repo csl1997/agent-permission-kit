@@ -71,6 +71,12 @@ Policy text, skills and the TOML file guide behavior but enforce nothing.
 - Mitigation: documented clearly; owners are pointed to actual controls.
 - Residual: any lapse in agent compliance goes unblocked unless an
   independent control exists.
+- Native deny rules are not a boundary either. Claude Code documents that
+  deny rules still apply under `bypassPermissions`, but a deny rule matches
+  the command text, not the program, so a rewritten command (for example
+  `bash -c '…'` or a different argument order) can slip past a prefix match.
+  The generated deny and `forbidden` rules are guardrails for a cooperative
+  agent, not a defense against deliberately crafted commands.
 
 ### 6. Silent automatic allows
 

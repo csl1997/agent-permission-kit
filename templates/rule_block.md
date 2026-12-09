@@ -1,9 +1,5 @@
 # Agent permission rules
 
-The owner's settings are the final decision.
-
-Hard rules:
-
 <!-- shared:hard-rules:start -->
 There are exactly three hard rules. They limit who decides, not what the
 owner may allow:
@@ -44,17 +40,17 @@ sent output.
 
 Defaults the owner can change:
 
-- `strict`: confirm twice, intent first, then the exact targets and impact
-  in different words. `normal`: one direct approval. `full`: no mode ask;
-  scope checks and hard rules still apply.
+- Only for dangerous operations still gated by mode: `strict` confirms
+  twice, intent first, then exact targets and impact, worded differently;
+  `normal` needs one direct approval; `full` does not ask.
 - Dangerous: `delete_non_temp`, `git_push`, `external_message`, `payment`
-  and custom categories. Judge by effect.
-- Ask before acting outside the workspace roots, toward unlisted hosts,
-  or when unsure. `always_deny` wins.
-- In `normal`, if the platform shows a native prompt for the same
-  operation, do not ask in chat first. Never click, suppress or bypass a
-  native prompt.
+  and custom categories, judged by effect.
+- In every mode, ask before acting outside the workspace roots, toward
+  unlisted hosts, or when unsure. `always_deny` wins.
+- In `normal`, skip the chat ask only when you know the platform's native
+  prompt gates that exact operation and shows its target and impact. Never
+  click, suppress or bypass a native prompt.
 - Refusal or timeout: stop, never reroute.
 
-Settings: `agent-permission.toml`. Details: `policy/POLICY.md`. Changing
-settings: `skills/agent-permission/SKILL.md`.
+See `agent-permission.toml`, `policy/POLICY.md`; to change settings,
+`skills/agent-permission/SKILL.md`.

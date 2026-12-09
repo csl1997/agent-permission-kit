@@ -81,7 +81,11 @@ blocked edits of the protected control-plane files.
 block under `bypassPermissions` / Full Access is unverified, because in the
 tests the agent refused first and no tool call reached the platform; the
 version-specific behavior of `Read(*)` and `Edit(*)`, native Windows paths and
-managed settings are also unverified.
+managed settings are also unverified. Claude Code documents that deny rules
+still apply under `bypassPermissions`, but a deny rule is not a security
+boundary against deliberately crafted commands: prefix matching can be
+sidestepped by rewriting the command. This kit's deny rules are likewise only
+guardrails for a cooperative agent ([threat model](docs/threat_model.md)).
 
 ## Benchmark (R3)
 
