@@ -31,6 +31,7 @@ SKILL = "skills/agent-permission/SKILL.md"
 
 FILES = (
     ".gitignore",
+    ".github/workflows/ci.yml",
     *READMES,
     LICENSE,
     POLICY,

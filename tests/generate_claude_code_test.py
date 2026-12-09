@@ -771,7 +771,7 @@ class InstallerTest(Base):
     def test_next_steps_name_owner_apply_settings_file_and_arrays(self):
         self.cfg()
         text = self.install("--target-dir", self.target).out
-        for phrase in ("only you run --apply", "settings.json", "permissions.allow", "permissions.ask", "permissions.deny"):
+        for phrase in ("--apply is off by default", "settings.json", "permissions.allow", "permissions.ask", "permissions.deny"):
             self.assertIn(phrase, text)
 
     def test_unsafe_targets_are_refused_without_disclosure(self):
@@ -1158,7 +1158,7 @@ class AutonomyInstallerTest(Base):
         self.assertIn("sandbox", section(autonomous.out, "JSON SNIPPET"))
         for text in (plain.out, autonomous.out):
             self.assertIn("--settings", text)
-            for phrase in ("only you run --apply", "settings.json", "permissions.allow", "permissions.ask",
+            for phrase in ("--apply is off by default", "settings.json", "permissions.allow", "permissions.ask",
                            "permissions.deny"):
                 self.assertIn(phrase, text)
 

@@ -617,6 +617,7 @@ class CheckPublicFilesTest(unittest.TestCase):
     def test_test_file_is_scanned(self):
         self.assertIn("tests/check_public_files_test.py", C.FILES)
         self.assertIn("tests/check_public_files.py", C.FILES)
+        self.assertIn(".github/workflows/ci.yml", C.FILES)
         self.assertIn("LICENSE", C.FILES)
 
     def test_template_is_toml(self):
@@ -1830,7 +1831,7 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertEqual(SKILL, C.SKILL)
         self.assertIn(SKILL, C.FILES)
         self.assertIn(SKILL, C.DOCS)
-        self.assertEqual(28, len(C.FILES))
+        self.assertEqual(29, len(C.FILES))
 
     def test_repository_skill_passes(self):
         self.assertEqual([], C.check_skill(self.repo_text(SKILL)))

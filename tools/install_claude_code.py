@@ -37,8 +37,9 @@ IC = C
 Failure = C.Failure
 SETTINGS_NAME = G.SETTINGS_NAME
 NEXT_STEPS = (
-    "Next steps (manual, by you): only you run --apply; an agent must not install or change its own "
-    "permissions. Review the fragment (new files are owner-only), then prefer loading the whole JSON file "
+    "Next steps: --apply is off by default; run it, or let an agent run it, only after you directly "
+    "approve this exact change on the spot (hard rule 1). Review the fragment (new files are owner-only), "
+    "then prefer loading the whole JSON file "
     "explicitly with one Claude Code --settings option (the fragment is not loaded automatically from this "
     "file name). Or merge it by hand: its permissions.allow, permissions.ask and permissions.deny arrays "
     "(and any sandbox or other keys) into your own settings.json (this tool never reads or writes it; keep "
