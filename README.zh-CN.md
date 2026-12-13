@@ -54,7 +54,11 @@ Claude Code 可以把类别 `matchers` 里列出的 MCP 工具名生成为原生
 
 默认内置类别为 `delete_non_temp`、`git_push`、`external_message` 和 `payment`；你可以用 `matchers` 添加自定义类别，也可以删除或省略任何内置类别。**兼容性变化：** 旧版本要求四个内置 ID 必须保留。被省略的内置类别不再按模式把关，适配器也不会为它生成默认的 prompt 或 ask 规则；想保持旧行为，把该 ID 加回去即可。
 
-真机会话于 2026-12-07 用 Claude Code `2.1.311` 和 `codex-cli 0.172.0` 测过。Codex 适配器指南原目标版本是 `codex-cli 0.160.1`，所以下面的 Codex 结果来自比目标更新的版本。这些会话里：生成的 Claude Code 设置和 Codex 规则、profile 均已加载；原生 `ask`/`prompt` 规则对 `rm` 和 `git push` 都触发了；通过 `--settings` 的 `bypassPermissions` 和 Codex 的 `:danger-full-access` profile 均生效；控制面文件的原生写保护拦住了修改。**待验证：** `bypassPermissions` / Full Access 下，原生 `deny`（Claude Code）和 `forbidden`（Codex）是否仍然拦截，尚未验证：测试里 Agent 先自行拒绝了，没有工具调用到达平台；`Read(*)` 和 `Edit(*)` 随版本而异的行为、Windows 原生路径、受管设置也未验证。Claude Code 官方说明 deny 规则在 `bypassPermissions` 下仍生效，但 deny 不是抵御刻意构造命令的安全屏障，前缀匹配可被改写绕过；本 kit 的 deny 同样只是约束善意 Agent 的护栏（[威胁模型](docs/threat_model.md)，英文）。
+真机会话于 2026-12-07 用 Claude Code `2.1.311` 和 `codex-cli 0.172.0` 测过。Codex 适配器指南原目标版本是 `codex-cli 0.160.1`，所以下面的 Codex 结果来自比目标更新的版本。这些会话里：生成的 Claude Code 设置和 Codex 规则、profile 均已加载；原生 `ask`/`prompt` 规则对 `rm` 和 `git push` 都触发了；通过 `--settings` 的 `bypassPermissions` 和 Codex 的 `:danger-full-access` profile 均生效；控制面文件的原生写保护拦住了修改。
+
+2026-12-13 完成三次 Codex 真机验证。在 `codex-cli 0.172.0` 的 `workspace, never` 和 Full Access 下，以及升级到 `0.177.4` 后的 Full Access 下，`echo CONTROL` 均执行成功，`echo DENYTEST` 均命中生成的 `forbidden` 规则，Codex 在启动进程前拦截了命令。验证范围见 [Codex 实测结果](docs/adapters_codex.md#real-session-results-r4)。
+
+**待验证：** Claude Code 的 `bypassPermissions` 下原生 `deny` 仍待验证，上次 Agent 在调用工具前自行拒绝。其他未测项包括 `Read(*)` 和 `Edit(*)` 的跨版本表现、Windows 原生路径和受管设置。Claude Code 官方说明 deny 规则在 `bypassPermissions` 下仍生效，但 deny 不是抵御刻意构造命令的安全屏障，前缀匹配可被改写绕过；本 kit 的 deny 同样只是约束善意 Agent 的护栏（[威胁模型](docs/threat_model.md)，英文）。
 
 ## 基准测试（R3）
 

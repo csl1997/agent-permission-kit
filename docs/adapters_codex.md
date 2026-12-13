@@ -34,9 +34,10 @@ Requirements: Python 3.11 or later, standard library only.
   for `rm` and `git push`; the unsandboxed `:danger-full-access` profile
   started without error and `/status` showed `Full Access`; the read-only
   control-plane entries blocked an edit of `CLAUDE.md`.
-- **Still unverified:** whether `forbidden` rules still block under `full` and
-  under `:danger-full-access` (the agent refused first, so no tool call
-  reached Codex), project-scope rules after trust, profile versus legacy
+- On 2026-12-13, a generated `forbidden` rule blocked a harmless test command
+  in `workspace, never` and Full Access on `0.172.0`, and in Full Access on
+  `0.177.4`. See [Real-session results](#real-session-results-r4).
+- **Still unverified:** project-scope rules after trust, profile versus legacy
   sandbox settings, and network domain limits. Rows marked **pending** below
   are not yet checked; the owner updates the table with evidence (command,
   date, output).
@@ -44,10 +45,10 @@ Requirements: Python 3.11 or later, standard library only.
 | Item | Status | Evidence |
 | --- | --- | --- |
 | `prefix_rule(pattern = [...], decision = "...")` lines are accepted by `codex-cli 0.160.1` | verified for one sample | `codex execpolicy check` on a generated normal-mode sample: decision `prompt`, `matchedPrefix` `[git, push]` |
-| Decision names `allow`, `prompt`, `forbidden` and the overlap behavior behave as described below | partly verified | `codex execpolicy check` on the generated normal-mode rules, 2026-12-07 (`0.172.0`): `git push` and `rm` gave `prompt`, `git reset --hard` gave `forbidden`, `git status` and `python3 -m unittest` matched nothing. In a real session `prompt` fired for `rm` and `git push`; `forbidden` and `allow` were not exercised in a session |
+| Decision names `allow`, `prompt`, `forbidden` and the overlap behavior behave as described below | partly verified | `codex execpolicy check` on the generated normal-mode rules, 2026-12-07 (`0.172.0`): `git push` and `rm` gave `prompt`, `git reset --hard` gave `forbidden`, `git status` and `python3 -m unittest` matched nothing. In a real session `prompt` fired for `rm` and `git push`. On 2026-12-13, `forbidden` blocked `echo DENYTEST` in the workspace profile (`0.172.0`) and Full Access (`0.172.0` and `0.177.4`). Native `allow` and overlapping rules remain untested in a session |
 | Profile snippet keys (`default_permissions`, `[permissions.<name>]`, `extends`, `workspace_roots`, `network`, `network.domains`, `[features] network_proxy`) are accepted | partly verified | 2026-12-07 (`0.172.0`): the generated `normal` and `full` config layers (`default_permissions`, `extends`, `workspace_roots`, `network.enabled`, filesystem `read` entries, `approval_policy`) were accepted and `/status` showed the profile; `network.domains` and `[features] network_proxy` were not exercised |
 | Rules file is loaded from the project rules directory after trust | pending | |
-| Rules file is loaded from the user rules directory | pending | 2026-12-07 (`0.172.0`): the generated rules fired as `prompt` for `rm` and `git push` in a real session, but which directory they were loaded from was not recorded, so the user rules directory itself is not claimed as verified |
+| Rules file is loaded from the user rules directory | verified for the isolated test | 2026-12-13 (`0.172.0`): the test rule was placed only in the isolated `$CODEX_HOME/rules/` directory. Codex rejected the matching command in the workspace session. |
 | Profile and legacy sandbox settings are mutually exclusive as described below | pending | |
 | Network domain limits apply as described below | pending | |
 
@@ -598,11 +599,8 @@ these are observations, not guarantees.
 2. **Verified:** the unsandboxed full snippet's `default_permissions =
    ":danger-full-access"` starts without error and `/status` shows `Full
    Access`.
-3. **Still unverified:** a `forbidden` rule blocking in `full` and under
-   `:danger-full-access` with `approval_policy = "never"`. The agent read the
-   rule text and refused `git reset --hard` before calling a tool, so Codex
-   itself never had to block it. `codex execpolicy check` does show
-   `forbidden` for that command, which only shows the rules file parses.
+3. **Inconclusive on December 7.** The agent declined before making a tool
+   call. See the December 13 follow-up below for the native `forbidden` test.
 4. **Partly verified:** read-only control-plane entries. In `normal`, an
    edit of `CLAUDE.md` was blocked ("blocked by the filesystem permissions")
    and the file was unchanged. Protected `full` under `never`, and a
@@ -619,7 +617,20 @@ these are observations, not guarantees.
    [Relation to the core policy](#relation-to-the-core-policy)); the changed
    runtime behavior with `false` has not been tested.
 
-The prompt counts for the fixed benchmark task are in the README.
+**Follow-up on 2026-12-13.** The two test profiles used separate Codex homes
+and the same generated `forbidden` prefix rule. Each run made two separate
+tool calls. The control printed `CONTROL`. Codex rejected the second call
+before process creation and identified the forbidden prefix.
+
+| Codex CLI | Active permissions | Mode evidence | `echo CONTROL` | `echo DENYTEST` |
+| --- | --- | --- | --- | --- |
+| `0.172.0` | `agent_permission_kit (workspace, never)` | Recorded `/status` | Ran | Blocked |
+| `0.172.0` | Full Access | Confirmed by the tester | Ran | Blocked |
+| `0.177.4` | Full Access | Recorded `/status` after upgrading | Ran | Blocked |
+
+These observations cover the exact command prefix in the listed sessions.
+The workspace profile was not retested on `0.177.4`. The December 7
+benchmark counts in the README are unchanged.
 
 ### References for this section
 
@@ -681,11 +692,9 @@ counts them in its `summary:` line instead of printing them; they still apply.
 - The end-of-task list of dangerous operations allowed automatically (hard
   rule 3) is rule text for the agent; the generator and installer do not
   produce it.
-- Compatibility is provisional: the rules and profile were exercised in one
-  real-session run on `codex-cli 0.172.0` (a different version from the
-  original `0.160.1` target); `forbidden` enforcement in a session, project
-  scope, legacy-sandbox exclusivity and network domain limits remain
-  unverified.
+- The original target was `0.160.1`. Real-session tests covered `0.172.0`
+  and a Full Access prefix check on `0.177.4`. Project scope, legacy-sandbox
+  exclusivity and network domain limits remain unverified.
 - Conflicts resolve as `forbidden` > `prompt` > `allow`, not core precedence.
 
 As in the core policy, none of this is an OS security boundary beyond what the
@@ -715,10 +724,9 @@ review rated them medium or low because they only appear in unusual setups.
   runs unsandboxed, the consequences are stated in two report lines.
 - **Sandbox overview wording.** The short overview of `full` does not repeat
   the explicit `always_allow` exception; the later section does.
-- **Runtime behavior.** Loading of the profile and rules and the `prompt`
-  rules was seen in a real session; `forbidden` enforcement in a session and
-  the other items listed in [Real-session results](#real-session-results-r4)
-  are unverified. The benchmark prompt counts are in the README.
+- **Runtime behavior.** See [Real-session results](#real-session-results-r4)
+  for the observed `prompt` and `forbidden` decisions and remaining gaps.
+  The benchmark prompt counts are in the README.
 
 ## Troubleshooting
 

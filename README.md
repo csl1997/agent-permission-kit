@@ -105,11 +105,17 @@ Codex rules and profile loaded, the native `ask`/`prompt` rules fired for
 `rm` and `git push`, `bypassPermissions` via `--settings` and the Codex
 `:danger-full-access` profile took effect, and the native write protection
 blocked edits of the protected control-plane files.
-**Pending:** whether native `deny` (Claude Code) and `forbidden` (Codex) still
-block under `bypassPermissions` / Full Access is unverified, because in the
-tests the agent refused first and no tool call reached the platform; the
-version-specific behavior of `Read(*)` and `Edit(*)`, native Windows paths and
-managed settings are also unverified. Claude Code documents that deny rules
+
+On 2026-12-13, Codex ran `echo CONTROL` and blocked `echo DENYTEST` before
+process creation in all three checks. The generated `forbidden` rule matched
+in both `workspace, never` and Full Access on `codex-cli 0.172.0`, and again
+in Full Access on `0.177.4`. See the [Codex results](docs/adapters_codex.md#real-session-results-r4)
+for the exact scope of these checks.
+
+**Pending:** Claude Code `deny` under `bypassPermissions` (the agent declined
+before calling the tool),
+version-specific `Read(*)` and `Edit(*)` behavior, native Windows paths and
+managed settings. Claude Code documents that deny rules
 still apply under `bypassPermissions`, but a deny rule is not a security
 boundary against deliberately crafted commands: prefix matching can be
 sidestepped by rewriting the command. This kit's deny rules are likewise only
