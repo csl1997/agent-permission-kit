@@ -1,6 +1,7 @@
 # Local-only: workspace entry, private notes and progress. Never publish.
 AGENTS.md
 private/
+.archify/
 .DS_Store
 __pycache__/
 *.pyc

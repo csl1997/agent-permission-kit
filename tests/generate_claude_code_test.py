@@ -107,6 +107,14 @@ class Base(unittest.TestCase):
 
 
 class GeneratorTest(Base):
+    def test_template_mcp_examples_can_be_enabled_together(self):
+        template = (ROOT / "templates" / "agent-permission.example.toml").read_text(encoding="utf-8")
+        tools = {"mcp__mail__send_email", "mcp__payments__*"}
+        self.assertTrue(tools.isdisjoint(self.perms(text=template)["ask"]))
+        enabled = "".join(line.removeprefix("#").lstrip() if line.startswith("#") and "mcp__" in line
+                          else line for line in template.splitlines(keepends=True))
+        self.assertTrue(tools.issubset(self.perms(text=enabled)["ask"]))
+
     def test_blocks_json_shape_and_determinism(self):
         first = self.gen()
         for title in ("JSON SNIPPET", "COVERAGE REPORT"):
