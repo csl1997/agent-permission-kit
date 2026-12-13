@@ -160,6 +160,44 @@ class SyncTest(unittest.TestCase):
         self.config('sync_targets = ["claude_code", "hermes", "codex"]')
         self.assert_ok(self.run_sync(), ["claude_code", "hermes", "codex"], (2, 0, 1))
 
+    def test_invalid_policy_fails_both_installers_before_writing(self):
+        base = 'mode = "normal"\nworkspaces = ["."]\n'
+        cases = {
+            "category typo": (base + '[dangerous_category.git_push]\n', "dangerous_categories"),
+            "deny typo": (base + '[always_denyy]\ncommand_prefixes = [["fakecli"]]\n', "always_deny"),
+            "unknown": (base + 'private_marker = "private_value"\n', "top-level"),
+            "empty roots": ('mode = "normal"\nworkspaces = []\n', "workspaces"),
+            "network typo": (base + '[network]\nallowed_domain = []\n', "network"),
+        }
+        for value in ("-1", "0", "1.5", "true", '"120"'):
+            cases[f"timeout {value}"] = (base + f"approval_timeout_seconds = {value}\n", "approval_timeout_seconds")
+        for label, (config, field) in cases.items():
+            with self.subTest(label):
+                self.config_path.write_text(config, encoding="utf-8")
+                proc = self.run_sync("--target", "codex,claude_code", "--apply")
+                self.assertNotEqual(0, proc.returncode)
+                self.assertIn(b"0 succeeded, 2 failed", proc.stdout)
+                self.assertIn(field, self.decoded(proc.stderr))
+                self.assertNotIn(b"private_marker", proc.stderr)
+                self.assertNotIn(b"private_value", proc.stderr)
+                self.assertNotIn(b"Traceback", proc.stderr)
+                self.assert_untouched()
+
+    def test_omitted_builtins_stay_omitted_and_custom_categories_work(self):
+        base = ('mode = "normal"\nworkspaces = ["."]\napproval_timeout_seconds = 1\n'
+                'sync_targets = ["codex", "claude_code"]\npresets = []\ncodex_allow_outside_sandbox = []\n')
+        custom = '[dangerous_categories.deploy]\nmatchers = { command_prefixes = [["fakecli"]] }\n'
+        for categories in ("", custom, custom + "[dangerous_categories.git_push]\n"):
+            with self.subTest(categories=categories):
+                self.config_path.write_text(base + categories, encoding="utf-8")
+                proc = self.run_sync("--autonomy")
+                self.assert_ok(proc, ["codex", "claude_code"], (2, 0, 0))
+                for marker in (b'pattern = ["git", "push"]', b'Bash(git push *)'):
+                    self.assertEqual("git_push" in categories, marker in proc.stdout)
+                for marker in (b'pattern = ["fakecli"]', b'Bash(fakecli *)'):
+                    self.assertEqual(bool(categories), marker in proc.stdout)
+                self.assert_untouched()
+
     def test_manual_targets_name_guide_and_generate_nothing(self):
         self.config('sync_targets = ["antigravity", "hermes"]')
         proc = self.run_sync()

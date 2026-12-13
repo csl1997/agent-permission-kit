@@ -17,6 +17,7 @@ if sys.version_info < (3, 11):
 sys.dont_write_bytecode = True
 
 import datetime as dt
+import difflib
 import json
 import os
 import re
@@ -29,6 +30,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 MODES = ("strict", "normal", "full")
+# Include advisory settings and both adapters' options: a single file can target either.
+TOP_LEVEL_FIELDS = frozenset({
+    "mode", "workspaces", "presets", "temp_file_patterns", "acknowledge_code_exec",
+    "approval_timeout_seconds", "learned_rules", "sync_targets", "network",
+    "always_allow", "always_deny", "dangerous_categories", "learning", "notify",
+    "autonomy", "codex_allow_outside_sandbox",
+})
 BUILTIN = ("delete_non_temp", "git_push", "external_message", "payment")
 SELECTORS = ("command_prefixes", "paths", "domains", "tools", "categories")
 MATCHERS = SELECTORS[:4]
@@ -158,6 +166,12 @@ def parse(data, base):
     """Returns a validated settings namespace, or raises Failure. Relative roots are joined
     lexically to base (the config file's directory); nothing is resolved on disk."""
     errs = []
+    # Report the position and only known schema names, never arbitrary input keys or values.
+    for index, key in enumerate(data):
+        if key not in TOP_LEVEL_FIELDS:
+            matches = difflib.get_close_matches(key, TOP_LEVEL_FIELDS, n=1, cutoff=0.8)
+            hint = f"; did you mean {matches[0]}?" if matches else ""
+            errs.append(f"config: unknown top-level field at index {index}{hint}")
     mode = data.get("mode")
     if mode not in MODES:
         errs.append("mode: must be strict, normal or full")
@@ -166,6 +180,12 @@ def parse(data, base):
         errs.append("acknowledge_code_exec: must be true or false")
     if "workspaces" not in data:
         errs.append("workspaces: required")
+    elif data["workspaces"] == []:
+        errs.append("workspaces: must contain at least one root")
+    if "approval_timeout_seconds" in data:
+        timeout = data["approval_timeout_seconds"]
+        if type(timeout) is not int or timeout <= 0:
+            errs.append("approval_timeout_seconds: must be a positive integer")
     roots, root_info = [], []
     for i, root in enumerate(strings(data.get("workspaces"), "workspaces", errs)):
         kind, parts = root_kind(root)
@@ -179,6 +199,8 @@ def parse(data, base):
     if network is not None and not isinstance(network, dict):
         errs.append("network: must be a table")
         network = {}
+    if network and network.keys() - {"allowed_domains"}:
+        errs.append("network: unknown field(s); expected allowed_domains")
     domains = hosts((network or {}).get("allowed_domains"), "network.allowed_domains", errs)
     allow = selectors(data.get("always_allow"), "always_allow", SELECTORS, errs)
     deny = selectors(data.get("always_deny"), "always_deny", SELECTORS, errs)
