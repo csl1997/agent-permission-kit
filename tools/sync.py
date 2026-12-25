@@ -5,8 +5,8 @@ Usage: python3 -B tools/sync.py [--config agent-permission.toml] [--target NAME[
            [--scope project|user] [--target-dir DIR] [--autonomy] [--apply] [--verbose]
 (--config defaults to ./agent-permission.toml.)
 
-Targets: codex and claude_code run their installer, a preview unless --apply is
-given; antigravity and hermes are manual guides only and generate nothing.
+Targets: codex, claude_code and antigravity run their installer, a preview unless --apply is
+given; hermes is a manual guide only and generates nothing.
 Names come from --target (repeatable, comma-separated, first-seen order, which
 replaces the list) or else from the top-level sync_targets array of the config;
 there are no default targets. --scope (default project), --target-dir,
@@ -36,8 +36,12 @@ import generate_claude_code as GCC  # noqa: E402  (read_source: protected-path a
 
 Failure = C.Failure
 TOOLS = Path(__file__).resolve().parent
-AUTOMATED = {"codex": "install_codex.py", "claude_code": "install_claude_code.py"}
-MANUAL_GUIDES = {"antigravity": "docs/adapters_antigravity.md", "hermes": "docs/adapters_hermes.md"}
+AUTOMATED = {
+    "codex": "install_codex.py",
+    "claude_code": "install_claude_code.py",
+    "antigravity": "install_antigravity.py",
+}
+MANUAL_GUIDES = {"hermes": "docs/adapters_hermes.md"}
 CHOICES = (*AUTOMATED, *MANUAL_GUIDES)
 MANUAL_NOTE = "Manual guide only; no files generated."
 
@@ -109,7 +113,7 @@ def main(argv=None):
         names = resolve(args)
         automated = [name for name in names if name in AUTOMATED]
         if args.target_dir is not None and len(automated) != 1:
-            raise Failure([f"--target-dir needs exactly one automated target (codex or claude_code) after "
+            raise Failure([f"--target-dir needs exactly one automated target ({', '.join(AUTOMATED)}) after "
                            f"deduplication; got {len(automated)}"])
     except Failure as exc:
         for error in exc.errors:

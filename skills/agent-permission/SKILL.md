@@ -85,11 +85,11 @@ python3 -B "<kit>/tools/sync.py" --config "<approved-toml>"
   and the TOML has no `sync_targets`, ask the human which targets to run, as
   [sync.md](../../docs/sync.md#choosing-targets) describes. Never preselect a
   target.
-- `hermes` and `antigravity` only print a pointer to their manual guide.
+- `hermes` only prints a pointer to its manual guide.
 - Show the complete changes for every target. The Codex preview prints a
   unified diff. The Claude Code preview reports `differs` and prints only the
   new JSON, which is not a diff: compare it with the existing output file and
-  show the full difference.
+  show the full difference. Antigravity previews print JSON the same way.
 
 ## 5. Apply only after a second approval
 

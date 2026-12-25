@@ -57,6 +57,8 @@ FILES = (
     "tests/setup_codex_test.py",
     "tools/generate_claude_code.py",
     "tools/install_claude_code.py",
+    "tools/generate_antigravity.py",
+    "tools/install_antigravity.py",
     "tools/review_claude_code.py",
     "tests/claude_code_review_test.py",
     "tools/review_html.py",
@@ -78,6 +80,7 @@ FILES = (
     "tests/check_public_files_test.py",
     "tests/generate_codex_test.py",
     "tests/generate_claude_code_test.py",
+    "tests/generate_antigravity_test.py",
     "tests/autonomy_revision_test.py",
     "tests/report_summary_test.py",
     "tests/sync_test.py",
@@ -564,8 +567,8 @@ SKILL_REQUIRED = {
     ),
     "no targets fails": re.compile(r"\bwith neither, the run fails and dispatches nothing\b", _DOC),
     "no automatic full sync": re.compile(r"\bnever fall back to syncing every target\b", _DOC),
-    "manual guides for hermes and antigravity": re.compile(
-        r"`hermes` and `antigravity` only print a pointer to their manual guide\b", _DOC
+    "manual guide for hermes": re.compile(
+        r"`hermes` only prints a pointer to its manual guide\b", _DOC
     ),
     "Claude Code preview is not a diff": re.compile(
         r"\bshow the complete changes for every target\. The Codex preview prints a unified diff\. "
