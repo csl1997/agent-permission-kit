@@ -13,7 +13,8 @@ Requirements: Python 3.11 or later, standard library only.
 ## Status and verification
 
 Updated on 2026-12-25 against Antigravity CLI (`agy`) `1.6.4` on Linux x86_64
-and the public documentation and schema (`https://antigravity.google/schemas/v1/settings.json`).
+and macOS, and the public documentation and schema
+(`https://antigravity.google/schemas/v1/settings.json`).
 
 | Item | Status | Evidence / scope |
 | --- | --- | --- |
@@ -21,10 +22,15 @@ and the public documentation and schema (`https://antigravity.google/schemas/v1/
 | Offline config validation via `agy --server --settings <file\|json> -p hi` (and `--no-server`) | verified offline (`agy 1.6.4`) | Rejected malformed JSON, unknown keys (including `"$schema"`), and invalid `agentMode`/`toolPermission`/`enableTerminalSandbox` values before starting a session or authenticating; accepted generated fragments (`agentMode`, `toolPermission`, `enableTerminalSandbox`, `permissions`). `~/.gemini/antigravity-cli/settings.json` on disk accepted `"$schema"` before authentication. |
 | Malformed strings inside `permissions.{allow,ask,deny}` | verified caveat (`agy 1.6.4`) | `agy --settings` did not reject invalid rule strings (`bad_action(foo)`, `command()`, `command (git)`), matching the schema note that unparseable rules are silently ignored. `tools/generate_antigravity.py` validates every emitted `action(target)` entry strictly. |
 | Rule frontmatter & hooks manifest via `agy plugin validate --strict --json` | verified offline (`agy 1.6.4`) | Accepted `rules/*.md` with `trigger: always_on` and `hooks.json` with `PreToolUse` / `PostToolUse`; rejected camelCase `trigger: alwaysOn` and ignored unknown `PermissionRequest` event (supported events: `SessionStart`, `PreInvocation`, `PostInvocation`, `Stop`, `PreToolUse`, `PostToolUse`). |
-| Authenticated runtime command/tool blocking (`echo APK_CONTROL` vs `echo APK_DENYTEST`), `toolPermission` prompts | **pending** | Not tested in a signed-in session. |
+| `tests/generate_antigravity_test.py` automated suite | verified (Linux x86_64 & macOS, `agy 1.6.4`) | 11/11 test methods passed on both Linux x86_64 and macOS against `agy 1.6.4`. |
+| `.agents/rules/agent-permission.md` (`trigger: always_on`) auto-loading | verified (authenticated runtime, macOS `agy 1.6.4`) | Rule file auto-loaded and took effect; the agent accurately restated and followed all three hard rules. |
+| `agy --settings` with `--autonomy` fragment (`mode = "normal"`) for `command(...)` rules | verified (authenticated runtime, macOS `agy 1.6.4`) | `command(...)` `allow` ran without prompting; with soft rules isolated, `command(...)` `deny` was hard-rejected by the platform (`Matches user-configured deny rule`); `command(...)` `ask` triggered the native CLI confirmation prompt and stopped execution when refused. |
+| Control-plane `write_file(...)` deny on `agent-permission.toml` | verified (authenticated runtime, macOS `agy 1.6.4`) | Hard-blocked file-write tool edits to `agent-permission.toml` despite an affirmative chat reply. |
+| Runtime enforcement of `mcp(...)` and `read_url(...)` / `execute_url(...)` sandbox egress allowlist | **pending** | Not tested in a signed-in session. |
+| Sandbox coverage against shell commands bypassing `write_file(...)` to edit control-plane files | **pending** | Not tested across shell/sandbox routes. |
 | `Project` and `Shared` permission scope storage paths and cross-scope merge precedence | **pending** | Documented in `/permissions`, but disk paths and cross-scope override behavior are not documented or runtime-tested. |
-| Runtime activation order of `.agents/rules/agent-permission.md` with `AGENTS.md` and `GEMINI.md` | **pending** | Documented as cumulative; not runtime-tested. |
-| Antigravity App GUI presets, Remote Agents permissions, prompt benchmarks | **pending** | App runtime behavior not tested; Remote Agents use separate settings (`Settings > Permissions > Remote`, defaulting to Turbo without Auto). |
+| Runtime activation order of `.agents/rules/agent-permission.md` with `AGENTS.md` and `GEMINI.md` | **pending** | Documented as cumulative; interaction order not runtime-tested. |
+| Antigravity App GUI presets, Remote Agents permissions, and full prompt benchmarks | **pending** | App runtime behavior not tested; Remote Agents use separate settings (`Settings > Permissions > Remote`, defaulting to Turbo without Auto). |
 
 ## Hard rule 1 applies here too
 
@@ -38,26 +44,41 @@ exactly the approved change; anything beyond it needs a new approval. Never
 list permission changes under `always_allow` in `agent-permission.toml`. See
 [POLICY.md section 3](../policy/POLICY.md#3-hard-rules).
 
-## 1. Generate and preview the CLI settings fragment
+## 1. Create the policy file and install the CLI settings fragment
 
-Run the tools from your target repository, where `<kit>` is this repository:
+### Step 0: Copy `agent-permission.toml` into your target repository
+
+Copy `<kit>/templates/agent-permission.example.toml` to `agent-permission.toml`
+at the root of your target Git repository (where `<kit>` is this repository),
+and change `workspaces` from `["~/project"]` to `["."]` so relative path rules
+and control-plane protection anchor to that repository.
+
+### Preview and install the fragment
+
+Run `install_antigravity.py` from your target repository root:
 
 ```sh
-python3 -B <kit>/tools/generate_antigravity.py --config agent-permission.toml
-python3 -B <kit>/tools/install_antigravity.py --config agent-permission.toml
+python3 -B <kit>/tools/install_antigravity.py --config agent-permission.toml --autonomy
 ```
 
-Or through `tools/sync.py`:
+- **With or without `--autonomy`:** omit `--autonomy` to emit only the
+  `permissions` arrays (`allow` / `ask` / `deny`); add `--autonomy` (most
+  users want this) to also emit `agentMode: "accept-edits"`, `toolPermission`,
+  `enableTerminalSandbox`, and control-plane `write_file(...)` deny rules for
+  `normal` / `full` (see [section 3](#3-autonomy-mode---autonomy-opt-in)).
+- Or run through `tools/sync.py`:
 
-```sh
-python3 -B <kit>/tools/sync.py --config agent-permission.toml --target antigravity
-```
+  ```sh
+  python3 -B <kit>/tools/sync.py --config agent-permission.toml --target antigravity --autonomy
+  ```
 
+- If you only want to print the JSON fragment and coverage report to stdout
+  without targeting a file, run `python3 -B <kit>/tools/generate_antigravity.py --config agent-permission.toml` (with optional `--autonomy`).
 - The default is a preview and writes nothing. Add `--verbose` for the full
   advisory list.
 - After seeing the complete JSON fragment (or full diff against an existing
-  fragment) and directly approving the exact change (hard rule 1), run again
-  with `--apply`.
+  fragment) and directly approving the exact change (hard rule 1), rerun the
+  same command with `--apply`.
 - `--apply` writes only `agent-permission-kit.antigravity.settings.json` (mode
   `0600`, timestamped `.bak` on differing existing file, atomic replace,
   byte-for-byte readback). It never reads or edits
@@ -71,11 +92,22 @@ python3 -B <kit>/tools/sync.py --config agent-permission.toml --target antigravi
 | `--scope user` | `~/.gemini/antigravity-cli` |
 | `--target-dir DIR` | exact `DIR` (overrides `--scope`) |
 
-### Loading the fragment
+### Verify offline and load the fragment
+
+To verify offline that `agy` parses the generated fragment (without signing in
+or sending a prompt):
+
+```sh
+agy --server --settings <path/to/agent-permission-kit.antigravity.settings.json> -p hi
+```
+
+If it prints `Error: --server is only supported for interactive local sessions`
+with **no `--settings` error**, the fragment passed `agy`'s JSON, key, and
+value validation.
 
 Antigravity does not auto-load `agent-permission-kit.antigravity.settings.json`.
-Prefer loading it explicitly for one session without touching your global
-`settings.json`:
+Prefer loading it explicitly for a session without touching your global
+`settings.json` (`--apply` prints this command with the exact path):
 
 ```sh
 agy --settings <path/to/agent-permission-kit.antigravity.settings.json>
@@ -98,7 +130,7 @@ parentheses, no accidental `regex:` command prefix).
 | `network.allowed_domains` & `always_allow.domains` | `read_url(<host>)` (`allow`) | Documented as feeding the terminal sandbox outbound allowlist when sandbox is enabled. `execute_url` is not auto-allowed. |
 | `always_deny.domains` & category `matchers.domains` | `read_url(<host>)`, `execute_url(<host>)` (`deny` / `ask`) | Exact DNS hosts only; `deny` beats `allow`. |
 | `tools` (`mcp__<server>__<tool>`, `mcp__<server>__*`, `<server>/<tool>`, `<server>/*`) | `mcp(<server>/<tool>)` or `mcp(<server>/*)` | `mcp__*` is accepted only in `deny` or `ask` (`mcp(*)`). Bare `mcp__<server>` and non-MCP names are omitted and reported. |
-| `paths` (glob-free exact file or directory paths) | `read_file(<path>)`, `write_file(<path>)` | Relative paths anchor to supported workspace roots. Paths with globs (`*`, `?`, `[]`, `{}`) are omitted and reported as `not translated:`. |
+| `paths` (glob-free exact file or directory paths) | `read_file(<path>)`, `write_file(<path>)` | Relative paths anchor to supported workspace roots. Paths with globs (`*`, `?`, `[]`, `{}`) are omitted and reported as `not translated:` (use a plain directory path without `/**` to match recursively). |
 | `categories`, `learned_rules`, `presets` | Not emitted | Report-only or Claude Code only (`presets` validated for cross-platform configs). |
 
 - `unsandboxed(...)` is never emitted (business/enterprise only; ignored with a
@@ -133,9 +165,10 @@ With `--autonomy`:
   keeping `.agents/rules/agent-permission.md`, `agent-permission.toml`,
   `.agents/hooks.json` and settings paths protected (when
   `protect_control_plane = true`).
-- **Write-protection limits:** `write_file(...)` deny rules are intended to
-  block agent file edits to control-plane files, and runtime coverage across
-  all shell/sandbox routes remains pending.
+- **Write-protection limits:** `write_file(...)` deny rules were verified on
+  macOS `agy 1.6.4` to block file-write tool edits to `agent-permission.toml`,
+  while sandbox coverage against shell commands modifying control-plane files
+  remains pending.
 
 ## 4. Add the rule file (soft guardrail)
 

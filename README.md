@@ -13,7 +13,7 @@ agent platforms.
 | Codex | Generator + installer | [Codex guide](docs/adapters_codex.md) |
 | Claude Code | Generator + installer | [Claude Code guide](docs/adapters_claude_code.md) |
 | Hermes Agent | Rule block + manual guide (static review only; not runtime-tested) | [Hermes guide](docs/adapters_hermes.md) |
-| Antigravity | CLI generator + installer (offline `agy --settings` check; runtime pending) | [Antigravity guide](docs/adapters_antigravity.md) |
+| Antigravity | CLI generator + installer (core CLI runtime verified on macOS `agy 1.6.4`; MCP/URL/App pending) | [Antigravity guide](docs/adapters_antigravity.md) |
 
 Claude Code and Antigravity can turn MCP tool names listed in a category's
 `matchers` into native ask rules. Codex rules match commands only, so on Codex

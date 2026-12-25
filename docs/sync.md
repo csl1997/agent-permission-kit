@@ -116,8 +116,8 @@ fixing its cause.
 ## Limits
 
 - `hermes` has no installer; follow its manual guide (static review only, not
-  runtime-tested). Antigravity has an automated CLI fragment installer whose
-  authenticated runtime enforcement remains pending.
+  runtime-tested). Antigravity has an automated CLI fragment installer; see its
+  guide for verified CLI runtime behavior and remaining pending items.
 - A successful run means the installers exited normally. It does not show that
   a platform loads or enforces the output; see each platform guide and the
   README's Pending items.

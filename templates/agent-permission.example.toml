@@ -186,8 +186,8 @@ matchers = {}
 description = "Sending content to a person or outside service."
 [dangerous_categories.external_message.matchers]
 # Uncomment the tools line and use the names of your connected MCP tools.
-# The Claude Code generator adds native ask rules for these names. The
-# Codex generator currently leaves these tools to the rule text.
+# The Claude Code and Antigravity generators add native ask rules for these
+# names. The Codex generator currently leaves these tools to the rule text.
 # tools = ["mcp__mail__send_email"]
 
 [dangerous_categories.payment]
@@ -222,15 +222,17 @@ suggestion_ttl_days = 7
 # channel. Timeouts are always reported in the task, even when false.
 on_timeout = true
 
-# Optional, validated by the Codex and Claude Code generators in every mode;
-# applies only with --autonomy in normal and full. protect_instruction_files
-# (default true): false removes this kit's generated write protection from
-# AGENTS.md and CLAUDE.md, including any permission rule block left in them;
-# other control-plane guards remain. Claude Code then protects .claude/rules/agent-permission.md
-# (move the block there manually) and .codex/config.toml instead; Codex has no
-# instruction rules file to protect instead. protect_control_plane = false
-# wins and removes all generated control-plane protection. Permission changes
-# still need your direct approval (hard rule 1). See docs/adapters_codex.md
-# and docs/adapters_claude_code.md. Inactive example:
+# Optional, validated by the Codex, Claude Code and Antigravity generators in
+# every mode; applies only with --autonomy in normal and full.
+# protect_instruction_files (default true): false removes this kit's generated
+# write protection from AGENTS.md, CLAUDE.md (and GEMINI.md on Antigravity),
+# including any permission rule block left in them; other control-plane guards
+# remain. Claude Code then protects .claude/rules/agent-permission.md (move
+# the block there manually) and .codex/config.toml instead; Antigravity keeps
+# .agents/rules/agent-permission.md protected; Codex has no instruction rules
+# file to protect instead. protect_control_plane = false wins and removes all
+# generated control-plane protection. Permission changes still need your direct
+# approval (hard rule 1). See docs/adapters_codex.md,
+# docs/adapters_claude_code.md and docs/adapters_antigravity.md. Inactive example:
 #   [autonomy]
 #   protect_instruction_files = false

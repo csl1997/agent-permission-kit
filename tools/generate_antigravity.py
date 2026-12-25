@@ -112,7 +112,7 @@ def path_targets(value, roots):
     if value.startswith("!"):
         return [], "gitignore negation is not supported"
     if any(c in GLOB_CHARS for c in value):
-        return [], "glob pattern is not supported by Antigravity path rules"
+        return [], "glob pattern is not supported by Antigravity path rules (use a plain directory path without /** to match recursively)"
     head, parts, err = _split_path(value)
     if err:
         return [], err
@@ -137,8 +137,11 @@ def entries_for(key, value, roots, decision):
     elif key == "tools":
         if (m := MCP_DOUBLE.fullmatch(value) or MCP_SLASH.fullmatch(value)):
             entries, reason = [f"mcp({m.group(1)}/{m.group(2)})"], None
-        elif value == "mcp__*" and decision in ("deny", "ask"):
-            entries, reason = ["mcp(*)"], None
+        elif value == "mcp__*":
+            if decision in ("deny", "ask"):
+                entries, reason = ["mcp(*)"], None
+            else:
+                return [], "mcp__* is supported in deny/ask only, not allow"
         elif value.lower().startswith("mcp__") and "__" not in value[5:] and re.fullmatch(r"[A-Za-z0-9_-]+", value[5:]):
             return [], "bare server-level MCP name; write mcp__server__* or server/* explicitly"
         else:

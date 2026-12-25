@@ -17,6 +17,7 @@ import json
 import os
 import re
 import runpy
+import shlex
 import shutil
 import stat
 import subprocess
@@ -226,8 +227,9 @@ class AntigravityAdapterTest(unittest.TestCase):
         self.assertIn("write_file(~/project/secrets/.env)", perms["deny"])
 
         report = section(res.out, "COVERAGE REPORT")
-        self.assertIn("not translated: always_deny.paths[1]: glob pattern is not supported", report)
-        self.assertIn("not translated: always_allow.paths[1]: glob pattern is not supported", report)
+        self.assertIn("not translated: always_deny.paths[1]: glob pattern is not supported by Antigravity path rules (use a plain directory path without /** to match recursively)", report)
+        self.assertIn("not translated: always_allow.paths[1]: glob pattern is not supported by Antigravity path rules (use a plain directory path without /** to match recursively)", report)
+        self.assertIn("not translated: always_allow.tools[2]: mcp__* is supported in deny/ask only, not allow", report)
         self.assertIn("not translated: always_allow.command_prefixes[1]:", report)
         self.assertIn("not translated: always_deny.tools[2]: bare server-level MCP name", report)
         self.assertIn("not translated: always_allow.categories[0]:", report)
@@ -358,13 +360,16 @@ class AntigravityAdapterTest(unittest.TestCase):
         prev = self.run_tool(INSTALL, "--config", cfg_path, "--scope", "user", "--autonomy")
         self.assertEqual(0, prev.rc, prev.err)
         self.assertIn("PREVIEW (no files were written", prev.out)
+        self.assertIn("--apply is off by default", prev.out)
         self.assertFalse((self.home / ".gemini").exists())
 
         applied = self.run_tool(INSTALL, "--config", cfg_path, "--scope", "user", "--autonomy", "--apply")
         self.assertEqual(0, applied.rc, applied.err)
         self.assertIn("result: installed", applied.out)
         self.assertIn("verified: byte-for-byte readback matches", applied.out)
+        self.assertNotIn("--apply is off by default", applied.out)
         dest = self.home / ".gemini" / "antigravity-cli" / SETTINGS_NAME
+        self.assertIn(f"agy --settings {shlex.quote(str(dest))}", applied.out)
         self.assertTrue(dest.is_file())
         self.assertFalse((dest.parent / "settings.json").exists(), "installer must never touch settings.json")
         if os.name == "posix":
@@ -375,6 +380,7 @@ class AntigravityAdapterTest(unittest.TestCase):
         again = self.run_tool(INSTALL, "--config", cfg_path, "--scope", "user", "--autonomy", "--apply")
         self.assertEqual(0, again.rc, again.err)
         self.assertIn("result: no-op", again.out)
+        self.assertNotIn("--apply is off by default", again.out)
         self.assertEqual([SETTINGS_NAME], [p.name for p in dest.parent.iterdir()])
 
         # Differing file gets backed up before atomic replacement
@@ -389,9 +395,24 @@ class AntigravityAdapterTest(unittest.TestCase):
     def test_installer_project_scope_and_safety_refusals(self):
         subprocess.run(["git", "init", "-q"], cwd=self.work, env=self.env, check=True)
         cfg_path = self.cfg()
+        # Config outside the current Git repo emits a gentle mismatch note under --scope project
         res = self.run_tool(INSTALL, "--config", cfg_path, "--scope", "project", "--apply", cwd=self.work)
         self.assertEqual(0, res.rc, res.err)
+        self.assertIn("note: --scope project targets the current Git repository, which does not contain --config", res.out)
+        self.assertIn(f"agy --settings {shlex.quote(str(self.work / '.agents' / SETTINGS_NAME))}", res.out)
         self.assertTrue((self.work / ".agents" / SETTINGS_NAME).is_file())
+
+        # Config inside the current Git repo emits no mismatch note
+        in_repo_cfg = self.work / "agent-permission.toml"
+        in_repo_cfg.write_text(make_config(), encoding="utf-8")
+        res_in = self.run_tool(INSTALL, "--config", in_repo_cfg, "--scope", "project", cwd=self.work)
+        self.assertEqual(0, res_in.rc, res_in.err)
+        self.assertNotIn("which does not contain --config", res_in.out)
+
+        # Explicit --target-dir emits no project-scope mismatch note
+        res_dir = self.run_tool(INSTALL, "--config", cfg_path, "--target-dir", self.target, cwd=self.work)
+        self.assertEqual(0, res_dir.rc, res_dir.err)
+        self.assertNotIn("which does not contain --config", res_dir.out)
 
         # Refuses protected settings filename in target path
         bad_dir = self.tmp / "settings.json"

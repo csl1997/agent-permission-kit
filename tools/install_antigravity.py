@@ -23,6 +23,7 @@ sys.dont_write_bytecode = True
 import argparse
 import json
 import os
+import shlex
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -31,7 +32,7 @@ import generate_antigravity as G  # noqa: E402
 
 Failure = C.Failure
 SETTINGS_NAME = G.SETTINGS_NAME
-NEXT_STEPS = (
+PREVIEW_NEXT_STEPS = (
     "Next steps: --apply is off by default; run it, or let an agent run it, only after you directly "
     "approve this exact change on the spot (hard rule 1). Review the fragment (new files are owner-only), "
     "then prefer loading it explicitly for a session with `agy --settings <file>` (Antigravity does not "
@@ -42,11 +43,23 @@ NEXT_STEPS = (
 )
 
 
+def apply_next_steps(target):
+    cmd = f"agy --settings {shlex.quote(target)}"
+    return (
+        f"Next steps: load the fragment for a session with `{cmd}` (Antigravity does not auto-load this filename; "
+        "new files are owner-only). Or merge its permissions.allow, permissions.ask and permissions.deny arrays "
+        "(and any autonomy keys) into ~/.gemini/antigravity-cli/settings.json by hand (this tool never reads "
+        "or writes settings.json). For soft-guardrail rules, also place the rule block in "
+        ".agents/rules/agent-permission.md with trigger: always_on and a description (see docs/adapters_antigravity.md)."
+    )
+
+
 def readback(path):
     return C.inspect(path)[0]
 
 
 def resolve_dir(args):
+    repo_root = None
     if args.target_dir:
         directory = C.clean_path(args.target_dir)
     elif args.scope == "user":
@@ -55,17 +68,29 @@ def resolve_dir(args):
             raise Failure(["user scope: home directory is unknown"])
         directory = C.clean_path(os.path.join(base, ".gemini", "antigravity-cli"))
     else:
-        directory = C.clean_path(os.path.join(C.git_toplevel(), ".agents"))
+        repo_root = C.clean_path(C.git_toplevel())
+        directory = C.clean_path(os.path.join(repo_root, ".agents"))
     if G.PROTECTED_NAMES & {p.lower() for p in Path(directory).parts}:
         raise Failure(["target: path names a protected Antigravity settings or config file; refused"])
-    return directory
+    return directory, repo_root
+
+
+def config_outside_repo(config_path, repo_root):
+    if not repo_root:
+        return False
+    try:
+        repo = os.path.normcase(os.path.realpath(repo_root))
+        cfg_dir = os.path.normcase(os.path.realpath(os.path.dirname(os.path.abspath(config_path))))
+        return os.path.commonpath((repo, cfg_dir)) != repo
+    except ValueError:
+        return True
 
 
 def shown(path):
     return json.dumps(path, ensure_ascii=True)[1:-1]
 
 
-def execute(result, directory, apply, verbose=False):
+def execute(result, directory, apply, verbose=False, note=None):
     new = result.snippet.encode("utf-8")
     if len(new) > C.MAX_RULES:
         raise Failure(["generated fragment is too large to read back for verification; nothing was written"])
@@ -77,6 +102,7 @@ def execute(result, directory, apply, verbose=False):
         f"mode: {'APPLY' if apply else 'PREVIEW (no files were written; add --apply to install)'}",
         f"target: {shown(target)}",
         f"state: {state}",
+        note or "",
         G.block("JSON SNIPPET", result.snippet),
         G.block("COVERAGE REPORT", result.report if verbose else result.brief),
     ]
@@ -92,7 +118,7 @@ def execute(result, directory, apply, verbose=False):
         out.append("verified: byte-for-byte readback matches the generated fragment")
         out.append(f"backup: {shown(backup)}" if backup else "backup: none (no previous file differed)")
         out.append("result: " + ("no-op, already up to date" if state == "unchanged" else "installed"))
-    out.append(NEXT_STEPS)
+    out.append(apply_next_steps(target) if apply else PREVIEW_NEXT_STEPS)
     return "\n".join(line for line in out if line)
 
 
@@ -106,12 +132,17 @@ def main(argv=None):
     parser.add_argument("--verbose", action="store_true", help=C.VERBOSE_HELP)
     args = parser.parse_args(argv)
     try:
-        directory = resolve_dir(args)
+        directory, repo_root = resolve_dir(args)
         target = os.path.join(directory, SETTINGS_NAME)
         if os.path.normcase(os.path.abspath(args.config)) == os.path.normcase(os.path.abspath(target)):
             raise Failure(["config and target refer to the same file; refused"])
         result = G.build(args.config, autonomy=args.autonomy, destination=target)
-        text = execute(result, directory, args.apply, args.verbose)
+        note = (
+            "note: --scope project targets the current Git repository, which does not contain --config; "
+            "run from the intended repository or pass --target-dir if you meant a different directory."
+            if config_outside_repo(args.config, repo_root) else None
+        )
+        text = execute(result, directory, args.apply, args.verbose, note=note)
     except Failure as exc:
         for error in exc.errors:
             print(f"error: {error}", file=sys.stderr)

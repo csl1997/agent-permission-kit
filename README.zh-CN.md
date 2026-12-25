@@ -10,7 +10,7 @@
 | Codex | 生成器 + 安装器 | [Codex 指南](docs/adapters_codex.md) |
 | Claude Code | 生成器 + 安装器 | [Claude Code 指南](docs/adapters_claude_code.md) |
 | Hermes Agent | 规则块 + 手动指南（仅静态审阅，未经运行时测试） | [Hermes 指南](docs/adapters_hermes.md) |
-| Antigravity | CLI 生成器 + 安装器（已离线校验 `agy --settings`；运行时待验证） | [Antigravity 指南](docs/adapters_antigravity.md) |
+| Antigravity | CLI 生成器 + 安装器（核心 CLI 运行时已在 macOS `agy 1.6.4` 验证；MCP/URL/App 待验证） | [Antigravity 指南](docs/adapters_antigravity.md) |
 
 Claude Code 和 Antigravity 可以把类别 `matchers` 里列出的 MCP 工具名生成为原生 ask 规则；Codex 规则目前只能按命令匹配，因此在 Codex 上，通过 MCP 工具发消息和付款只靠规则文本约束。
 
