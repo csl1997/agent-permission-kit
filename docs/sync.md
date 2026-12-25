@@ -1,8 +1,8 @@
 # Syncing several targets in one run
 
-`tools/sync.py` runs the Codex and Claude Code installers one after another
-for the targets you name, and prints a pointer for the targets that only have a
-manual guide. It adds no new generation logic and no new runtime
+`tools/sync.py` runs the Codex, Claude Code and Antigravity installers one after
+another for the targets you name, and prints a pointer for targets that only
+have a manual guide. It adds no new generation logic and no new runtime
 compatibility or prompt-reduction claim: what each installer produces, and its
 limits, are in the platform guides. Python 3.11 or later, standard library
 only.
@@ -15,7 +15,7 @@ Use these canonical names exactly (lowercase, with the underscore):
 | --- | --- | --- |
 | `codex` | Runs `install_codex.py` | [Codex guide](adapters_codex.md) |
 | `claude_code` | Runs `install_claude_code.py` | [Claude Code guide](adapters_claude_code.md) |
-| `antigravity` | Manual only: prints a pointer, generates nothing | [Antigravity guide](adapters_antigravity.md) |
+| `antigravity` | Runs `install_antigravity.py` | [Antigravity guide](adapters_antigravity.md) |
 | `hermes` | Manual only: prints a pointer, generates nothing | [Hermes guide](adapters_hermes.md) |
 
 Other spellings (for example `claude-code`) and unknown names are refused
@@ -115,8 +115,9 @@ fixing its cause.
 
 ## Limits
 
-- `antigravity` and `hermes` have no installer; follow their manual guides.
-  Their guides are static review only and not runtime-tested.
+- `hermes` has no installer; follow its manual guide (static review only, not
+  runtime-tested). Antigravity has an automated CLI fragment installer; see its
+  guide for verified CLI runtime behavior and remaining pending items.
 - A successful run means the installers exited normally. It does not show that
   a platform loads or enforces the output; see each platform guide and the
   README's Pending items.

@@ -8,7 +8,7 @@ and with Git isolated from any real configuration.
 
 Contract: sync.py --config FILE [--target T[,T...]]... [--scope project|user]
           [--target-dir DIR] [--autonomy] [--apply] [--verbose]
-  Targets: codex, claude_code (automated); antigravity, hermes (manual guides).
+  Targets: codex, claude_code, antigravity (automated); hermes (manual guide).
   Targets come from --target (repeatable, comma-separated), else from the
   top-level TOML array sync_targets. The shared parser validates the shape of
   sync_targets even when --target is given; the CLI only overrides its names.
@@ -39,14 +39,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SYNC = ROOT / "tools" / "sync.py"
 TEMPLATE = ROOT / "templates" / "agent-permission.example.toml"
-INSTALLERS = {"codex": ROOT / "tools" / "install_codex.py", "claude_code": ROOT / "tools" / "install_claude_code.py"}
-# File names the installers write (generate_codex.RULES_NAME, generate_claude_code.SETTINGS_NAME).
-OUTPUT_NAMES = {"codex": "agent_permission_kit.rules", "claude_code": "agent-permission-kit.settings.json"}
+INSTALLERS = {
+    "codex": ROOT / "tools" / "install_codex.py",
+    "claude_code": ROOT / "tools" / "install_claude_code.py",
+    "antigravity": ROOT / "tools" / "install_antigravity.py",
+}
+# File names the installers write.
+OUTPUT_NAMES = {
+    "codex": "agent_permission_kit.rules",
+    "claude_code": "agent-permission-kit.settings.json",
+    "antigravity": "agent-permission-kit.antigravity.settings.json",
+}
 FLAG_SETS = ((), ("--autonomy",), ("--verbose",), ("--autonomy", "--verbose"))
 
 CHOICES = ("codex", "claude_code", "antigravity", "hermes")
 MANUAL = "Manual guide only; no files generated."
-GUIDES = {"antigravity": "docs/adapters_antigravity.md", "hermes": "docs/adapters_hermes.md"}
+GUIDES = {"hermes": "docs/adapters_hermes.md"}
 BAD_SHAPES = {
     "not an array": 'sync_targets = "codex"',
     "non-string element": "sync_targets = [1]",
@@ -122,9 +130,9 @@ class SyncTest(unittest.TestCase):
         return match.group(1)
 
     def planned_payload(self, target, stdout):
-        """The file bytes a preview or apply plans: the Codex rules text rebuilt from the new-file diff, or the Claude JSON."""
+        """The file bytes a preview or apply plans: the Codex rules text rebuilt from the new-file diff, or JSON."""
         text = self.decoded(stdout)
-        if target == "claude_code":
+        if target in ("claude_code", "antigravity"):
             payload = self.block_body(text, "JSON SNIPPET")
             self.assertIn("permissions", json.loads(payload))
             return payload.encode()
@@ -157,8 +165,8 @@ class SyncTest(unittest.TestCase):
         self.assertFalse((self.tmp / "codex_home").exists() or (self.tmp / "claude_home").exists())
 
     def test_toml_targets_run_in_listed_order(self):
-        self.config('sync_targets = ["claude_code", "hermes", "codex"]')
-        self.assert_ok(self.run_sync(), ["claude_code", "hermes", "codex"], (2, 0, 1))
+        self.config('sync_targets = ["claude_code", "hermes", "antigravity", "codex"]')
+        self.assert_ok(self.run_sync(), ["claude_code", "hermes", "antigravity", "codex"], (3, 0, 1))
 
     def test_invalid_policy_fails_both_installers_before_writing(self):
         base = 'mode = "normal"\nworkspaces = ["."]\n'
@@ -174,9 +182,9 @@ class SyncTest(unittest.TestCase):
         for label, (config, field) in cases.items():
             with self.subTest(label):
                 self.config_path.write_text(config, encoding="utf-8")
-                proc = self.run_sync("--target", "codex,claude_code", "--apply")
+                proc = self.run_sync("--target", "codex,claude_code,antigravity", "--apply")
                 self.assertNotEqual(0, proc.returncode)
-                self.assertIn(b"0 succeeded, 2 failed", proc.stdout)
+                self.assertIn(b"0 succeeded, 3 failed", proc.stdout)
                 self.assertIn(field, self.decoded(proc.stderr))
                 self.assertNotIn(b"private_marker", proc.stderr)
                 self.assertNotIn(b"private_value", proc.stderr)
@@ -185,23 +193,23 @@ class SyncTest(unittest.TestCase):
 
     def test_omitted_builtins_stay_omitted_and_custom_categories_work(self):
         base = ('mode = "normal"\nworkspaces = ["."]\napproval_timeout_seconds = 1\n'
-                'sync_targets = ["codex", "claude_code"]\npresets = []\ncodex_allow_outside_sandbox = []\n')
+                'sync_targets = ["codex", "claude_code", "antigravity"]\npresets = []\ncodex_allow_outside_sandbox = []\n')
         custom = '[dangerous_categories.deploy]\nmatchers = { command_prefixes = [["fakecli"]] }\n'
         for categories in ("", custom, custom + "[dangerous_categories.git_push]\n"):
             with self.subTest(categories=categories):
                 self.config_path.write_text(base + categories, encoding="utf-8")
                 proc = self.run_sync("--autonomy")
-                self.assert_ok(proc, ["codex", "claude_code"], (2, 0, 0))
-                for marker in (b'pattern = ["git", "push"]', b'Bash(git push *)'):
+                self.assert_ok(proc, ["codex", "claude_code", "antigravity"], (3, 0, 0))
+                for marker in (b'pattern = ["git", "push"]', b'Bash(git push *)', b'command(git push)'):
                     self.assertEqual("git_push" in categories, marker in proc.stdout)
-                for marker in (b'pattern = ["fakecli"]', b'Bash(fakecli *)'):
+                for marker in (b'pattern = ["fakecli"]', b'Bash(fakecli *)', b'command(fakecli)'):
                     self.assertEqual(bool(categories), marker in proc.stdout)
                 self.assert_untouched()
 
     def test_manual_targets_name_guide_and_generate_nothing(self):
-        self.config('sync_targets = ["antigravity", "hermes"]')
+        self.config('sync_targets = ["hermes"]')
         proc = self.run_sync()
-        self.assert_ok(proc, ["antigravity", "hermes"], (0, 0, 2))
+        self.assert_ok(proc, ["hermes"], (0, 0, 1))
         out = self.decoded(proc.stdout)
         for target, guide in GUIDES.items():
             section = re.search(rf"^=== {target} ===\n(.*?)(?=^=== |^Summary: )", out, re.M | re.S).group(1)
@@ -236,17 +244,24 @@ class SyncTest(unittest.TestCase):
 
     def test_target_selection_applies_the_strict_source_checks(self):
         """Reading sync_targets uses the strictest installer source rules; --target does not read at all."""
-        hidden = self.tmp / ".claude"
-        hidden.mkdir()
-        cfg = hidden / "agent-permission.toml"
-        cfg.write_text('sync_targets = ["hermes"]\n')
-        proc = self.run_tool(SYNC, "--scope", "user", "--config", str(cfg))
-        self.assertNotEqual(0, proc.returncode)
-        self.assertIn("outside any .claude", self.decoded(proc.stderr))
-        self.assertNotIn("===", self.decoded(proc.stdout))
-        proc = self.run_tool(SYNC, "--scope", "user", "--config", str(cfg), "--target", "hermes")
-        self.assertEqual(0, proc.returncode, proc.stderr)
-        self.assertIn("Summary: 0 succeeded, 0 failed, 1 manual guides", self.decoded(proc.stdout))
+        for folder, expected in (
+            (".claude", "outside any .claude"),
+            (".gemini", "outside any .gemini"),
+            ("antigravity-cli", "outside any .gemini"),
+            ("mcp_config.json", "outside any .gemini"),
+        ):
+            with self.subTest(folder=folder):
+                hidden = self.tmp / folder
+                hidden.mkdir()
+                cfg = hidden / "agent-permission.toml"
+                cfg.write_text('sync_targets = ["hermes"]\n')
+                proc = self.run_tool(SYNC, "--scope", "user", "--config", str(cfg))
+                self.assertNotEqual(0, proc.returncode)
+                self.assertIn(expected, self.decoded(proc.stderr))
+                self.assertNotIn("===", self.decoded(proc.stdout))
+                proc = self.run_tool(SYNC, "--scope", "user", "--config", str(cfg), "--target", "hermes")
+                self.assertEqual(0, proc.returncode, proc.stderr)
+                self.assertIn("Summary: 0 succeeded, 0 failed, 1 manual guides", self.decoded(proc.stdout))
 
     def test_unknown_names_fail_before_dispatch_and_list_choices(self):
         cases = {"toml": ('sync_targets = ["codex", "bogus"]', (), "bogus"),
@@ -266,7 +281,7 @@ class SyncTest(unittest.TestCase):
         """A real, valid sync_targets list is replaced by --target, not merged with it."""
         cases = (('sync_targets = ["claude_code"]', "codex", ["codex"], (1, 0, 0)),
                  ('sync_targets = ["codex", "claude_code"]', "hermes", ["hermes"], (0, 0, 1)),
-                 ('sync_targets = ["hermes"]', "antigravity,codex", ["antigravity", "codex"], (1, 0, 1)))
+                 ('sync_targets = ["hermes"]', "antigravity,codex", ["antigravity", "codex"], (2, 0, 0)))
         for line, cli, headings, counts in cases:
             self.config(line)
             with self.subTest(line=line, cli=cli):
@@ -291,7 +306,8 @@ class SyncTest(unittest.TestCase):
     def test_apply_with_target_dir_writes_the_previewed_payload(self):
         self.config()
         cases = (("codex", "codex", (1, 0, 0)), ("claude_code", "claude_code", (1, 0, 0)),
-                 ("codex,antigravity", "codex", (1, 0, 1)), ("hermes,claude_code", "claude_code", (1, 0, 1)))
+                 ("antigravity", "antigravity", (1, 0, 0)),
+                 ("codex,hermes", "codex", (1, 0, 1)), ("hermes,antigravity", "antigravity", (1, 0, 1)))
         for n, (names, auto, counts) in enumerate(cases):
             out = self.tmp / f"out-{n}"
             target_file = out / OUTPUT_NAMES[auto]
@@ -312,15 +328,15 @@ class SyncTest(unittest.TestCase):
                 self.assertEqual(payload, self.planned_payload(auto, applied.stdout))
                 self.assertEqual([OUTPUT_NAMES[auto]], sorted(p.name for p in out.iterdir()))
                 self.assert_untouched()
-                if "antigravity" in names or "hermes" in names:
+                if "hermes" in names:
                     self.assertIn(MANUAL.encode(), applied.stdout)
 
     def test_target_dir_needs_exactly_one_automated_target(self):
         self.config()
         out = self.tmp / "out"
         rejected = {"two automated": ("--target", "codex,claude_code"),
+                    "two automated (antigravity)": ("--target", "codex,antigravity"),
                     "two automated and a manual guide": ("--target", "codex,claude_code,hermes"),
-                    "no automated": ("--target", "antigravity,hermes"),
                     "only a manual guide": ("--target", "hermes")}
         for label, targets in rejected.items():
             for extra in ((), ("--apply",)):
@@ -335,6 +351,7 @@ class SyncTest(unittest.TestCase):
                 self.assertFalse(out.exists())
         self.config()
         for names, headings, counts in (("codex,codex,hermes", ["codex", "hermes"], (1, 0, 1)),
+                                        ("antigravity,antigravity,hermes", ["antigravity", "hermes"], (1, 0, 1)),
                                         ("claude_code,claude_code", ["claude_code"], (1, 0, 0))):
             with self.subTest(names=names):
                 self.assert_ok(self.run_sync("--target", names, "--target-dir", str(out)), headings, counts)

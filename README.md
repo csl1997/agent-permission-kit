@@ -13,11 +13,12 @@ agent platforms.
 | Codex | Generator + installer | [Codex guide](docs/adapters_codex.md) |
 | Claude Code | Generator + installer | [Claude Code guide](docs/adapters_claude_code.md) |
 | Hermes Agent | Rule block + manual guide (static review only; not runtime-tested) | [Hermes guide](docs/adapters_hermes.md) |
-| Antigravity | Rule block + manual guide (static review only; not runtime-tested) | [Antigravity guide](docs/adapters_antigravity.md) |
+| Antigravity | CLI generator + installer (core CLI runtime verified on macOS `agy 1.6.4`; MCP/URL/App pending) | [Antigravity guide](docs/adapters_antigravity.md) |
 
-Claude Code can turn MCP tool names listed in a category's `matchers` into
-native ask rules. Codex rules match commands only, so on Codex sending
-messages and payments through MCP tools are covered by the rule text alone.
+Claude Code and Antigravity can turn MCP tool names listed in a category's
+`matchers` into native ask rules. Codex rules match commands only, so on Codex
+sending messages and payments through MCP tools are covered by the rule text
+alone.
 
 ## Why
 
@@ -39,16 +40,16 @@ interrupt routine work, but a platform may still prompt on its own (see the
 [benchmark](#benchmark-r3)). In `normal` the four dangerous kinds still stop
 and ask; in `full` they are allowed and listed at the end of the task. Pushes
 and deletions can be stopped by command rules. For messages and payments,
-list the MCP tools you actually connect in the category's `matchers`: today
-only Claude Code turns these into native ask rules; on Codex, and when nothing
-is listed, only the rule text applies.
+list the MCP tools you actually connect in the category's `matchers`: Claude
+Code and Antigravity turn these into native ask rules; on Codex, and when
+nothing is listed, only the rule text applies.
 
 ## Quick start
 
 **In Codex chat**, ask “Help me set up this kit for my project. Show both
 diffs and wait for my approval of each file.” See [chat setup](docs/adapters_codex.md#chat-setup).
 
-**In a terminal**, run this preview from the kit directory with Python 3.11+.
+**In a terminal (Codex)**, run this preview from the kit directory with Python 3.11+.
 Replace `<repo>` with your Git project path.
 
 ```sh
@@ -66,6 +67,14 @@ To install, rerun with `--apply` and personally confirm the policy with
 with `python3 -B tools/review_claude_code.py --project "<repo>"`. This read-only
 static check has yet to be tested in a Claude Code session.
 
+**Antigravity CLI** · Copy `templates/agent-permission.example.toml` to
+`agent-permission.toml` at your target project root (set `workspaces = ["."]`),
+then preview from that project with
+`python3 -B <kit>/tools/install_antigravity.py --config agent-permission.toml --autonomy`.
+After reviewing and approving the change, rerun with `--apply` and load it with
+the printed `agy --settings ...` command. See the
+[Antigravity guide](docs/adapters_antigravity.md).
+
 For manual setup or another platform, start with the [example policy](templates/agent-permission.example.toml)
 and follow the platform guide above.
 
@@ -73,7 +82,7 @@ and follow the platform guide above.
 
 | Can | Cannot |
 | --- | --- |
-| Generate a Codex `.rules` file and permission profile snippet, and a Claude Code `permissions` fragment. | Load or enforce anything by itself; you load or merge the generated output. |
+| Generate a Codex `.rules` file and permission profile snippet, and Claude Code or Antigravity CLI `permissions` fragments. | Load or enforce anything by itself; you load or merge the generated output. |
 | Translate your choices as written (`full` as a mode setting; its mode-specific native autonomy keys need `--autonomy`, `rm` or `git push` in `always_allow`, interpreter allows, broad roots such as `~/`), with a reminder only where the adapter guide documents one. | Express every selector; one it cannot translate is omitted and reported. Mode semantics, temp classification and learning stay advisory. |
 | Preview by default; `--apply` backs up a differing file, writes atomically and verifies by byte-for-byte readback. | Prove runtime behavior: readback verifies the file on disk, not that the platform accepts or enforces it. |
 | Follow fixed per-effect precedence and mode gates as rule text for the agent ([POLICY.md](policy/POLICY.md)). | Act as an OS security boundary; rule text is a soft guardrail, and there is no guarantee of zero confirmations. |

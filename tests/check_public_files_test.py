@@ -367,7 +367,7 @@ SKILL_REQUIRED_LABELS = {
     "--target replaces sync_targets",
     "no targets fails",
     "no automatic full sync",
-    "manual guides for hermes and antigravity",
+    "manual guide for hermes",
     "Claude Code preview is not a diff",
     SKILL_INVOCATION,
     SKILL_REPREVIEW,
@@ -1837,7 +1837,10 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertIn("tests/claude_code_review_test.py", C.FILES)
         self.assertIn("tools/review_html.py", C.FILES)
         self.assertIn("tests/review_html_test.py", C.FILES)
-        self.assertEqual(52, len(C.FILES))
+        self.assertIn("tools/generate_antigravity.py", C.FILES)
+        self.assertIn("tools/install_antigravity.py", C.FILES)
+        self.assertIn("tests/generate_antigravity_test.py", C.FILES)
+        self.assertEqual(55, len(C.FILES))
 
     def test_repository_skill_passes(self):
         self.assertEqual([], C.check_skill(self.repo_text(SKILL)))

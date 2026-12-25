@@ -5,8 +5,8 @@ Usage: python3 -B tools/sync.py [--config agent-permission.toml] [--target NAME[
            [--scope project|user] [--target-dir DIR] [--autonomy] [--apply] [--verbose]
 (--config defaults to ./agent-permission.toml.)
 
-Targets: codex and claude_code run their installer, a preview unless --apply is
-given; antigravity and hermes are manual guides only and generate nothing.
+Targets: codex, claude_code and antigravity run their installer, a preview unless --apply is
+given; hermes is a manual guide only and generates nothing.
 Names come from --target (repeatable, comma-separated, first-seen order, which
 replaces the list) or else from the top-level sync_targets array of the config;
 there are no default targets. --scope (default project), --target-dir,
@@ -32,12 +32,17 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _common as C  # noqa: E402
+import generate_antigravity as GAG  # noqa: E402  (protected-path checks)
 import generate_claude_code as GCC  # noqa: E402  (read_source: protected-path and link checks)
 
 Failure = C.Failure
 TOOLS = Path(__file__).resolve().parent
-AUTOMATED = {"codex": "install_codex.py", "claude_code": "install_claude_code.py"}
-MANUAL_GUIDES = {"antigravity": "docs/adapters_antigravity.md", "hermes": "docs/adapters_hermes.md"}
+AUTOMATED = {
+    "codex": "install_codex.py",
+    "claude_code": "install_claude_code.py",
+    "antigravity": "install_antigravity.py",
+}
+MANUAL_GUIDES = {"hermes": "docs/adapters_hermes.md"}
 CHOICES = (*AUTOMATED, *MANUAL_GUIDES)
 MANUAL_NOTE = "Manual guide only; no files generated."
 
@@ -47,15 +52,26 @@ def cli_names(values):
     return list(dict.fromkeys(name.strip() for value in values for name in value.split(",")))
 
 
+def read_source(path):
+    """Open config only after passing the strictest protected-path checks of Claude Code and Antigravity."""
+    full = C.clean_path(path)
+    parts = {p.lower() for p in Path(full).parts}
+    if not full.lower().endswith(".toml") or ".claude" in parts or GCC.PROTECTED & parts:
+        raise Failure(["config: must be a .toml file outside any .claude or settings location"])
+    if GAG.PROTECTED_DIRS & parts or GAG.PROTECTED_NAMES & parts:
+        raise Failure(["config: must be a .toml file outside any .gemini, antigravity-cli, .claude or settings location"])
+    return GCC.read_source(path)
+
+
 def resolve(args):
     """Validated target names: the CLI list replaces sync_targets; unknown names are refused.
 
     The config is opened here only when no --target is given, and then through the strictest source
-    reader of the two installers, so selecting targets never reads a path an installer would refuse."""
+    reader of the installers, so selecting targets never reads a path an installer would refuse."""
     if args.target:
         names, source = cli_names(args.target), "--target"
     else:
-        names, source = GCC.read_source(args.config).get("sync_targets", []), "sync_targets"
+        names, source = read_source(args.config).get("sync_targets", []), "sync_targets"
     if not names:
         raise Failure(["no targets: pass --target NAME[,NAME...] or set sync_targets in the config; "
                        "allowed values: " + ", ".join(CHOICES)])
@@ -109,7 +125,7 @@ def main(argv=None):
         names = resolve(args)
         automated = [name for name in names if name in AUTOMATED]
         if args.target_dir is not None and len(automated) != 1:
-            raise Failure([f"--target-dir needs exactly one automated target (codex or claude_code) after "
+            raise Failure([f"--target-dir needs exactly one automated target ({', '.join(AUTOMATED)}) after "
                            f"deduplication; got {len(automated)}"])
     except Failure as exc:
         for error in exc.errors:
