@@ -244,17 +244,24 @@ class SyncTest(unittest.TestCase):
 
     def test_target_selection_applies_the_strict_source_checks(self):
         """Reading sync_targets uses the strictest installer source rules; --target does not read at all."""
-        hidden = self.tmp / ".claude"
-        hidden.mkdir()
-        cfg = hidden / "agent-permission.toml"
-        cfg.write_text('sync_targets = ["hermes"]\n')
-        proc = self.run_tool(SYNC, "--scope", "user", "--config", str(cfg))
-        self.assertNotEqual(0, proc.returncode)
-        self.assertIn("outside any .claude", self.decoded(proc.stderr))
-        self.assertNotIn("===", self.decoded(proc.stdout))
-        proc = self.run_tool(SYNC, "--scope", "user", "--config", str(cfg), "--target", "hermes")
-        self.assertEqual(0, proc.returncode, proc.stderr)
-        self.assertIn("Summary: 0 succeeded, 0 failed, 1 manual guides", self.decoded(proc.stdout))
+        for folder, expected in (
+            (".claude", "outside any .claude"),
+            (".gemini", "outside any .gemini"),
+            ("antigravity-cli", "outside any .gemini"),
+            ("mcp_config.json", "outside any .gemini"),
+        ):
+            with self.subTest(folder=folder):
+                hidden = self.tmp / folder
+                hidden.mkdir()
+                cfg = hidden / "agent-permission.toml"
+                cfg.write_text('sync_targets = ["hermes"]\n')
+                proc = self.run_tool(SYNC, "--scope", "user", "--config", str(cfg))
+                self.assertNotEqual(0, proc.returncode)
+                self.assertIn(expected, self.decoded(proc.stderr))
+                self.assertNotIn("===", self.decoded(proc.stdout))
+                proc = self.run_tool(SYNC, "--scope", "user", "--config", str(cfg), "--target", "hermes")
+                self.assertEqual(0, proc.returncode, proc.stderr)
+                self.assertIn("Summary: 0 succeeded, 0 failed, 1 manual guides", self.decoded(proc.stdout))
 
     def test_unknown_names_fail_before_dispatch_and_list_choices(self):
         cases = {"toml": ('sync_targets = ["codex", "bogus"]', (), "bogus"),

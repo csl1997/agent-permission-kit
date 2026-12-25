@@ -4,7 +4,7 @@
 Usage: python3 -m unittest tests/generate_antigravity_test.py
 Standard library only (Python 3.11 or newer). Runs inside isolated temporary directories
 with fake HOME and never reads or modifies real user settings. When agy CLI is installed,
-also runs offline `agy --no-server --settings` positive and negative schema checks.
+also runs offline `agy --server --settings` positive and negative schema checks.
 """
 
 import sys
