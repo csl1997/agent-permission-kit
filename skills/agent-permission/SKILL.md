@@ -1,19 +1,21 @@
 ---
 name: agent-permission
-description: Use when the user asks to loosen or tighten the permissions of an AI coding agent, to change agent-permission.toml, or to explain the existing permissions.
+description: Use for first-time Codex permission setup, to loosen or tighten the permissions of an AI coding agent, to change agent-permission.toml, or to explain the existing permissions.
 ---
 
 # Agent permission
 
-Use this skill to explain, loosen or tighten what an AI coding agent may do
-under `agent-permission.toml`. The rules are in
-[POLICY.md](../../policy/POLICY.md); this skill is the working procedure, not
-a copy of them. It is platform neutral. Platform details are in the
-[Codex](../../docs/adapters_codex.md),
-[Claude Code](../../docs/adapters_claude_code.md),
-[Hermes](../../docs/adapters_hermes.md) and
-[Antigravity](../../docs/adapters_antigravity.md) guides and in
-[sync.md](../../docs/sync.md).
+Follow [POLICY.md](../../policy/POLICY.md), [Codex](../../docs/adapters_codex.md) and [Claude Code](../../docs/adapters_claude_code.md).
+See [Hermes](../../docs/adapters_hermes.md), [Antigravity](../../docs/adapters_antigravity.md) and [sync.md](../../docs/sync.md).
+
+For first-time Codex installation, follow [chat setup](../../docs/adapters_codex.md#chat-setup)
+even without a TOML. Use `--draft-stdin` and separate approvals. Stop after that workflow.
+
+For a first-run Codex wizard draft only, clarify ambiguous or unsupported
+requests. Return one JSON line with ask, deny or inherit arrays of delete_non_temp,
+git_push, git_commit, dependencies, external_message, payment, probe or explicit
+prefixes like "prefix:npm publish". Omitted choices inherit. Stop here without
+running commands, accessing files, including secrets or approving anything.
 
 ## 1. Read first
 

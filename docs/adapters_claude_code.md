@@ -126,6 +126,42 @@ safely is reported by index and omitted, never widened.
 `agent-permission-kit.settings.json`. It never reads or writes `settings.json`,
 `.claude.json` or any other Claude Code file.
 
+## Offline rule review
+
+Run from the kit directory with Python 3.11+. The first command reviews existing
+rules. The second compares them with an explicitly selected JSON fragment.
+Add `--lang zh` for Chinese.
+
+```sh
+python3 -B tools/review_claude_code.py --project "<repo>"
+python3 -B tools/review_claude_code.py --project "<repo>" --settings "<repo>/.claude/agent-permission-kit.settings.json"
+python3 -B tools/review_claude_code.py --project "<repo>" --html claude-review.html
+```
+
+Add `--html` to either review to save a single offline report in the selected
+language. Open it directly in a browser. The file contains fixed samples and
+layer names without local paths or custom rule text. Choose a new `.html` file
+in an existing directory outside platform configuration. Links and overwrites
+are refused. Without `--html`, the review only prints results.
+
+The reviewer checks `~/.claude/settings.json`, `<repo>/.claude/settings.json` and
+`<repo>/.claude/settings.local.json`. A generated fragment counts only with
+`--settings`. The reviewer uses only `permissions.allow`, `ask`, `deny` and
+`defaultMode`. It skips absent default files, refuses links and account files
+(`.claude.json` and `.credentials.json`), and prints fixed examples and source
+layers without displaying custom rules. It never runs commands or writes settings.
+
+Examples cover routine commands, Read, Edit and Write on a hypothetical
+`README.md`, deletion and push. Matching uses [native precedence](#native-precedence-and-differences-from-core)
+with bare tool names, literal Bash commands, simple trailing ` *` or `:*`
+prefixes and basic path patterns. A missing explicit fragment, unreadable or
+invalid JSON, or an unresolved match such as `Edit(*)` gives `Unknown` for
+affected results. A broad allow or bypass mode triggers a separate warning.
+
+**Documentation-based static analysis only, untested in a Claude Code session.**
+“No rule match” leaves the decision to Claude Code. Actual prompts also
+depend on permission mode, sandbox, managed settings and which sources are active.
+
 ## Use from the target repository
 
 Run both tools from the repository you want to protect (the target repo), and
@@ -755,7 +791,7 @@ apply.
   `notify.on_timeout` are not configured here.
 - Learning (`enabled`, `categories_opt_in`, `categories_excluded`,
   `suggestion_ttl_days`) is not enforced.
-- Temp classification (`temp_file_patterns`, "created in this task") is not
+- Temp classification (`temp_file_patterns`, disposable scratch checks) is not
   translated. Delete prefixes ask even for temp files, and other deletion
   routes (editors, scripts, `mv`, `find -delete`) are not covered. A sandbox or
   permission that grants write access cannot distinguish a normal edit from a

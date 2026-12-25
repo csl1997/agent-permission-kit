@@ -1831,7 +1831,13 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertEqual(SKILL, C.SKILL)
         self.assertIn(SKILL, C.FILES)
         self.assertIn(SKILL, C.DOCS)
-        self.assertEqual(29, len(C.FILES))
+        self.assertIn("tools/codex_temp_gate.py", C.FILES)
+        self.assertIn("tests/codex_temp_gate_test.py", C.FILES)
+        self.assertIn("tools/review_claude_code.py", C.FILES)
+        self.assertIn("tests/claude_code_review_test.py", C.FILES)
+        self.assertIn("tools/review_html.py", C.FILES)
+        self.assertIn("tests/review_html_test.py", C.FILES)
+        self.assertEqual(52, len(C.FILES))
 
     def test_repository_skill_passes(self):
         self.assertEqual([], C.check_skill(self.repo_text(SKILL)))

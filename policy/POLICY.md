@@ -108,18 +108,31 @@ sent output.
 Allowed by default inside a workspace root: reading, creating and modifying
 files, building, testing, and deleting temp files.
 
-A path is a **temp file** only if its resolved real path is inside a root and
-either:
+At cleanup time, a **temp file** can qualify in either of two ways.
 
-1. it matches an owner `temp_file_patterns` glob (anchored, root-relative), or
-2. it was provably newly created by this agent in this task. A preexisting
-   file that the agent merely edited is not temp.
+1. **Owner-designated disposable area.** With explicit `temp_file_patterns`,
+   each target and descendant must match a pattern anchored at its workspace
+   root. Reserve directories such as `.apk-tmp/**` or `scratch/**` solely for
+   material that can be discarded at any time. Even pre-existing, edited or
+   ignored files there can qualify regardless of creator. Keep valuable files
+   elsewhere. In a Git work tree, tracked or indeterminate paths never qualify.
+   A nonmatch cannot fall back to the private-scratch definition.
+2. **Private task scratch.** With no patterns (the default is `[]`), the agent
+   must have created the material solely for disposal in a fresh private
+   directory for this task. Verify original identity and unchanged content.
+   Protect source, reports, deliverables and anything adopted, edited or
+   marked for retention by the owner. Never infer ownership after the task.
+   Clean only verified files and the agent's own empty scratch directory.
 
 Rules for temp checks:
 
-- Resolve real paths and symlinks first; a link whose target lies outside the
-  root does not make the target temp.
-- For a recursive deletion, every contained entry MUST qualify.
+- In both cases, check the whole batch recursively before cleanup. Every
+  resolved path must stay inside an authorized root. Reject linked path
+  components, hard-linked files, special files, control files or directories,
+  retained material and unknown entries. Only regular files and verified
+  directories qualify. Preserve the entire batch on any failure.
+- Existing denials and platform restrictions apply. A policy setting alone
+  installs no exception. Never switch tools to avoid a gate.
 - An ambiguous case does not authorize: treat it as `delete_non_temp`.
 - Classify by effect, not tool name. Ordinary in-place edits are not
   deletions, even when they change or remove lines. Erasing content by
@@ -338,8 +351,9 @@ Illustrative decisions:
   Unclear answers mean ask again.
 - **Refusal**: stop the affected operation and hand it back to the owner. Do
   not retry, split, rephrase or reroute to achieve the same effect.
-- **Timeout**: no answer within `approval_timeout_seconds` per prompt is a
-  denial. If `notify.on_timeout` is true, notify through an already
+- **Timeout**: if no answer arrives within `approval_timeout_seconds`, stop
+  the operation. Count it as a timeout, separate from a human refusal.
+  If `notify.on_timeout` is true, notify through an already
   authorized channel (never a newly unauthorized external message), and
   always surface the timeout in the current task report. Continue only with
   an independent safe fallback that does not achieve the refused effect.

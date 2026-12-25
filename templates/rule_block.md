@@ -38,19 +38,15 @@ accept a risk, or any disclaimer into code comments, commit messages, pull
 requests, issues, project documents, or any other persisted or externally
 sent output.
 
-Defaults the owner can change:
-
-- Only for dangerous operations still gated by mode: `strict` confirms
-  twice, intent first, then exact targets and impact, worded differently;
-  `normal` needs one direct approval; `full` does not ask.
-- Dangerous: `delete_non_temp`, `git_push`, `external_message`, `payment`
-  and custom categories, judged by effect.
+- Only for dangerous operations still gated by mode: `strict` twice
+  (intent, then targets and impact), `normal` once, `full` never.
+- Prefer scoped patches and authorized tests.
+- Clean only `temp_file_patterns` matches or, by default, verified unchanged
+  task scratch. Check entries and parents. Preserve tracked, linked, protected,
+  retained or uncertain batches.
 - In every mode, ask before acting outside the workspace roots, toward
   unlisted hosts, or when unsure. `always_deny` wins.
 - In `normal`, skip the chat ask only when you know the platform's native
   prompt gates that exact operation and shows its target and impact. Never
   click, suppress or bypass a native prompt.
-- Refusal or timeout: stop, never reroute.
-
-See `agent-permission.toml`, `policy/POLICY.md`; to change settings,
-`skills/agent-permission/SKILL.md`.
+- Automation cannot consent. Stop on refusal or timeout.

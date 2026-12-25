@@ -404,11 +404,11 @@ def block(title, body):
 # --- project scope ----------------------------------------------------------------
 
 
-def git_toplevel():
+def git_toplevel(cwd=None):
     try:
         proc = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"],
-            cwd=os.getcwd(), capture_output=True, stdin=subprocess.DEVNULL, timeout=15,
+            cwd=cwd or os.getcwd(), capture_output=True, stdin=subprocess.DEVNULL, timeout=15,
         )
     except (OSError, subprocess.TimeoutExpired):
         raise Failure(["project scope: git is unavailable"]) from None
@@ -500,8 +500,11 @@ def write_backup(directory, data, name, reader=None):
     raise Failure(["could not create a unique backup name"])
 
 
-def install(directory, target, new, old, info, first_missing, name, reader=None, new_mode=0o644):
+def install(directory, target, new, old, info, first_missing, name, reader=None, new_mode=0o644,
+            *, create_only=False):
     """Writes the file atomically; returns (backup path or None, created dir count)."""
+    if create_only and (old is not None or info is not None):
+        raise Failure(["refusing to replace an existing file"])
     parts = Path(directory).parts
     for i in range(first_missing or len(parts) + 1, len(parts) + 1):
         os.mkdir(Path(*parts[:i]))
@@ -524,8 +527,13 @@ def install(directory, target, new, old, info, first_missing, name, reader=None,
             info and (now_info.st_dev, now_info.st_ino) != (info.st_dev, info.st_ino)
         ):
             raise Failure(["target changed during install; nothing replaced"])
-        os.replace(tmp, target)
-        tmp = None
+        if create_only:
+            # Publish the complete file only if the target name is still unused.
+            # Do not fall back to replace on filesystems without hard links.
+            os.link(tmp, target)
+        else:
+            os.replace(tmp, target)
+            tmp = None
     finally:
         if tmp:
             try:

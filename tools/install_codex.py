@@ -70,9 +70,11 @@ def write_backup(directory, data, name=RULES_NAME, reader=None):
     return C.write_backup(directory, data, name, reader or readback)
 
 
-def install(directory, target, new, old, info, first_missing, name=RULES_NAME, reader=None, new_mode=0o644):
+def install(directory, target, new, old, info, first_missing, name=RULES_NAME, reader=None, new_mode=0o644,
+            *, create_only=False):
     """Writes the rules file; returns (backup path or None, created dir count)."""
-    return C.install(directory, target, new, old, info, first_missing, name, reader or readback, new_mode)
+    return C.install(directory, target, new, old, info, first_missing, name, reader or readback, new_mode,
+                     create_only=create_only)
 
 
 def diff_text(old, new, target):

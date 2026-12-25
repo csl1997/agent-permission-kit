@@ -41,7 +41,7 @@ RANK = {"allow": 0, "ask": 1, "deny": 2}
 BUILTIN_TOOLS = ("Agent", "Bash", "Edit", "Glob", "Grep", "NotebookEdit", "Read", "Skill", "TodoWrite", "WebFetch",
                  "WebSearch", "Write")
 # Letters, digits and _ . / = : @ + -: no whitespace, quotes, shell punctuation, globs or parentheses.
-BASH_TOKEN = re.compile(r"[\w./=:@+-]+")
+BASH_WORD_RE = re.compile(r"[\w./=:@+-]+")
 # Rule delimiters, escapes, glob classes and braces, ? and ADS-style colons; "*" is handled per use.
 RESERVED = frozenset('\\()[]{}?:"')
 TOOL_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*", re.ASCII)
@@ -93,7 +93,7 @@ FIXED_GAPS = (
     "semantic categories: external_message and payment have no command or tool meaning; only explicit "
     "matchers added to them are translated (partial), and uncertainty asks are not enforced.",
     "double confirmation, approval context, approval_timeout_seconds and notify.on_timeout: not enforced.",
-    "temp classification: temp_file_patterns and 'created in this task' are not translated; delete prefixes "
+    "temp classification: temp_file_patterns and disposable scratch checks are not translated; delete prefixes "
     "ask even for temp files, and other deletion routes (editors, scripts, mv, find -delete) are not covered.",
     "expiry and learning: learned rules are never emitted and learning settings are not enforced. Emitted "
     "rules in the allow array have no automatic expiry, so they are not suitable for learned expiry; ask and "
@@ -314,7 +314,7 @@ def mcp_wildcard(name):
 
 
 def bash_ok(argv):
-    return all(BASH_TOKEN.fullmatch(token) for token in argv)
+    return all(BASH_WORD_RE.fullmatch(token) for token in argv)
 
 
 def bash_entry(argv):

@@ -1,0 +1,8 @@
+name: permission-observer
+version: "0.1.0"
+description: "Optional local permission statistics. No approval decisions."
+provides_hooks:
+  - pre_approval_request
+  - post_approval_response
+  - on_tool_start
+  - post_tool_call

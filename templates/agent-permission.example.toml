@@ -50,10 +50,12 @@ workspaces = [
 # Inactive example:
 #   presets = ["readonly_git", "common_build"]
 
-# Owner temp globs, anchored to and relative to each workspace root.
-# Add a pattern only if everything it can ever match is disposable.
-# Matching never covers symlink targets outside the root. Inactive example:
-#   temp_file_patterns = ["tmp/**", "build/**"]
+# Empty by default. Only verified, unchanged disposable copies in private
+# task scratch qualify then. The optional Codex deletion hook abstains.
+# To designate disposable areas, replace [] with [".apk-tmp/**", "scratch/**"].
+# Use only directories whose contents may be discarded at any time, even
+# older or ignored files. Patterns are workspace-relative. With patterns set,
+# every entry must match. Protect tracked, linked, control and unknown paths.
 temp_file_patterns = []
 
 # The generators print one high-risk reminder when an always_allow command
@@ -62,7 +64,7 @@ temp_file_patterns = []
 # this root key to true silences only that reminder. Inactive example:
 #   acknowledge_code_exec = true
 
-# Unanswered approval prompts count as denial after this many seconds.
+# Stop after this many seconds without an answer. Track timeout separately from refusal.
 approval_timeout_seconds = 120
 
 # Learned rules adopted by the owner from agent suggestions (POLICY.md

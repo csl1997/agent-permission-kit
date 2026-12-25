@@ -43,43 +43,31 @@ list the MCP tools you actually connect in the category's `matchers`: today
 only Claude Code turns these into native ask rules; on Codex, and when nothing
 is listed, only the rule text applies.
 
-## Quick start (30 seconds)
+## Quick start
 
-Python 3.11 or later, standard library only. Run from the repository you want
-to manage; `<kit>` is the path to this kit. For Hermes Agent and Antigravity,
-do step 1, then follow that platform's guide from the table above.
+**In Codex chat**, ask “Help me set up this kit for my project. Show both
+diffs and wait for my approval of each file.” See [chat setup](docs/adapters_codex.md#chat-setup).
 
-1. Copy [templates/agent-permission.example.toml](templates/agent-permission.example.toml)
-   to `agent-permission.toml` and edit the workspace roots, mode and allow and
-   deny lists. No platform loads this file directly.
-2. Paste the [rule block](templates/rule_block.md) into your `AGENTS.md` or
-   `CLAUDE.md`.
-3. Preview (writes nothing):
+**In a terminal**, run this preview from the kit directory with Python 3.11+.
+Replace `<repo>` with your Git project path.
 
-   ```sh
-   python3 -B <kit>/tools/install_codex.py --config agent-permission.toml
-   python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml
-   ```
+```sh
+python3 -B tools/setup_codex.py --project "<repo>"
+```
 
-4. Review the full diff and the coverage report, then rerun with `--apply`
-   (hard rule 1 applies). Codex: merge the printed profile snippet into
-   `config.toml` and restart; if an agent does that merge, its own full diff
-   needs your approval too. Claude Code: the preview is the JSON fragment,
-   not a diff; compare it with the target file, then load it with
-   `claude --settings <file>` or merge its arrays.
+Choose **2** for a [read-only rule review](docs/adapters_codex.md#review-existing-rules).
+For setup, choose **1**, select this project or all projects, then pick a
+preset or describe your preferences. Preview writes nothing. Check both paths and diffs.
+To install, rerun with `--apply` and personally confirm the policy with
+`SAVE` and the rules with `INSTALL`. Restart Codex and
+[verify the setup](docs/adapters_codex.md#5-verify-the-trial).
 
-Notes:
+**Claude Code** · [Review existing rules offline](docs/adapters_claude_code.md#offline-rule-review)
+with `python3 -B tools/review_claude_code.py --project "<repo>"`. This read-only
+static check has yet to be tested in a Claude Code session.
 
-- The platform-native autonomy layer (sandbox keys, mode-specific settings)
-  is opt-in via `--autonomy`; `full` alone does not turn it on
-  ([Codex](docs/adapters_codex.md#autonomy-mode-opt-in),
-  [Claude Code](docs/adapters_claude_code.md#autonomy-mode)).
-- Codex: the profile and legacy sandbox settings such as `sandbox_mode` are
-  mutually exclusive, and a rule with decision `allow` runs outside the
-  sandbox without a prompt, so each `always_allow` command prefix is a
-  significant grant ([details](docs/adapters_codex.md#warning-allow-runs-outside-the-sandbox)).
-- Coverage reports count generated entries, not rules verified active at
-  runtime; `--verbose` prints every advisory note.
+For manual setup or another platform, start with the [example policy](templates/agent-permission.example.toml)
+and follow the platform guide above.
 
 ## What it can and cannot do
 
@@ -120,6 +108,22 @@ still apply under `bypassPermissions`, but a deny rule is not a security
 boundary against deliberately crafted commands: prefix matching can be
 sidestepped by rewriting the command. This kit's deny rules are likewise only
 guardrails for a cooperative agent ([threat model](docs/threat_model.md)).
+
+## Optional local permission report
+
+The [experimental observer](docs/permission_log.md) summarizes seven days of
+Codex and Hermes activity by default. Use `--days 14` for two weeks.
+Observation is off by default. For each project and
+category, the report separates explicit human votes from automatic decisions,
+timeouts and cancellations. It also shows missing evidence. No rule is changed.
+The report supplements the required end-of-task disclosure.
+
+For the desktop app, start with the [session-scoped preview](docs/permission_log.md#desktop-sessions).
+Choose individual desktop conversations separately from automated CLI runs.
+An approval request, a user decision and a tool result are different signals.
+Missing delivery leaves the actual number of dialogs unknown.
+The [optional execution cross-check](docs/permission_log.md#optional-execution-cross-check)
+uses only explicitly supplied metadata and leaves the journal unchanged.
 
 ## Benchmark (R3)
 

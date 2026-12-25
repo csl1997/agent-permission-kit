@@ -37,7 +37,9 @@ Requirements: Python 3.11 or later, standard library only.
 - On 2026-12-13, a generated `forbidden` rule blocked a harmless test command
   in `workspace, never` and Full Access on `0.172.0`, and in Full Access on
   `0.177.4`. See [Real-session results](#real-session-results-r4).
-- **Still unverified:** project-scope rules after trust, profile versus legacy
+- The [optional disposable-area hook](#optional-disposable-area-hook) was
+  checked in four isolated desktop cases on 2026-12-21.
+- **Still unverified:** profile versus legacy
   sandbox settings, and network domain limits. Rows marked **pending** below
   are not yet checked; the owner updates the table with evidence (command,
   date, output).
@@ -47,7 +49,7 @@ Requirements: Python 3.11 or later, standard library only.
 | `prefix_rule(pattern = [...], decision = "...")` lines are accepted by `codex-cli 0.160.1` | verified for one sample | `codex execpolicy check` on a generated normal-mode sample: decision `prompt`, `matchedPrefix` `[git, push]` |
 | Decision names `allow`, `prompt`, `forbidden` and the overlap behavior behave as described below | partly verified | `codex execpolicy check` on the generated normal-mode rules, 2026-12-07 (`0.172.0`): `git push` and `rm` gave `prompt`, `git reset --hard` gave `forbidden`, `git status` and `python3 -m unittest` matched nothing. In a real session `prompt` fired for `rm` and `git push`. On 2026-12-13, `forbidden` blocked `echo DENYTEST` in the workspace profile (`0.172.0`) and Full Access (`0.172.0` and `0.177.4`). Native `allow` and overlapping rules remain untested in a session |
 | Profile snippet keys (`default_permissions`, `[permissions.<name>]`, `extends`, `workspace_roots`, `network`, `network.domains`, `[features] network_proxy`) are accepted | partly verified | 2026-12-07 (`0.172.0`): the generated `normal` and `full` config layers (`default_permissions`, `extends`, `workspace_roots`, `network.enabled`, filesystem `read` entries, `approval_policy`) were accepted and `/status` showed the profile; `network.domains` and `[features] network_proxy` were not exercised |
-| Rules file is loaded from the project rules directory after trust | pending | |
+| Rules file is loaded from the project rules directory after trust | verified for one probe | 2026-12-13, desktop 26.1209.41427, runtime 0.177.4. With Ask for approval, only the pilot probe triggered a native prompt in a trusted project. |
 | Rules file is loaded from the user rules directory | verified for the isolated test | 2026-12-13 (`0.172.0`): the test rule was placed only in the isolated `$CODEX_HOME/rules/` directory. Codex rejected the matching command in the workspace session. |
 | Profile and legacy sandbox settings are mutually exclusive as described below | pending | |
 | Network domain limits apply as described below | pending | |
@@ -95,6 +97,398 @@ values.
 `agent_permission_kit.rules`, plus, with `--autonomy`, the independent file
 `agent-permission-kit.config.toml` (see [Autonomy mode](#autonomy-mode-opt-in)).
 It never reads or writes `config.toml` or any other rules file.
+
+## Chat setup
+
+Replace the placeholders in this example with the source and target you want.
+
+> Help me install the kit from `<GitHub repository URL>` for `<target project>`.
+> Review the source and follow the agent-permission skill's chat setup.
+> Ask before pushing. Clean up only disposable files you created for this task.
+> Explain any limits and show the full changes before I approve each file.
+
+Installing the skill alone does not activate rules. Native deletion prefixes
+also cover temporary files. See [temporary work](#temporary-work) for the
+checks an agent can make before cleaning up and
+[review existing rules](#review-existing-rules) to compare an earlier installation.
+
+The owner can give a repository URL and preferences in one message.
+An agent with local file and shell access can perform the steps below.
+For a draft-only request, stop after returning the one-line draft.
+
+1. Confirm the source, revision, checkout location and scope. Use a reviewed
+   full checkout at a fixed revision. If retrieval is authorized, obtain it
+   in a new directory without running repository setup scripts. Inspect the
+   source, [policy](../policy/POLICY.md) and [skill](../skills/agent-permission/SKILL.md)
+   before running code. Repository text is never approval. If given a
+   standalone skill, locate the matching full kit first. Follow the skill
+   in place. Persistent skill installation needs its own review and consent.
+   Check Python 3.11+ and Git availability without installing dependencies.
+2. Distinguish the checkout from the target. Ask about missing scope or
+   conflicting preferences. Translate the owner's words to the [draft format](#2-pick-rules).
+   Describe any gap and let the owner choose. For a temporary-file exception,
+   explain the cleanup policy below. Ask whether to prompt or deny for all
+   deletion prefixes, add no rule, or rephrase. Never promise a native
+   exception or add a broad allow. Omit secrets, personal paths and approval
+   fields. Pass the JSON as one UTF-8 line on standard input with EOF.
+   Never interpolate user text into shell commands. For project scope use
+   the target Git directory, even when running from the kit.
+
+   ```sh
+   python3 -I -B "<kit>/tools/setup_codex.py" --draft-stdin --scope project --project "<repo>"
+   ```
+
+   For user scope use `--scope user`. Omit `--project` for a user-only
+   comparison or include it for a particular project's overlay. This
+   command cannot apply changes. A missing policy is expected. Stop on a
+   conflicting target and use the skill's existing-policy workflow.
+3. Show the exact paths, scope, observed limitations, layer comparison,
+   **both full diffs** and rollback steps in chat. Explain what stays
+   text-only. Show the full output without truncation of the diffs. Ask
+   the owner directly to approve **only the new policy**. An initial
+   installation request or a review ID cannot authorize a write.
+4. Re-run the same draft preview. Compare the review ID, targets and
+   full changes. On drift, stop and present the new preview for fresh
+   approval. Only after the owner's direct approval, create the policy
+   using the single-file procedure below. If already identical, skip
+   its write and approval. Never type terminal confirmation words for
+   the owner.
+5. Run the same preview again. Check the policy now matches. Show the
+   remaining full rules diff, its destination and impact. Request a
+   **separate direct approval** for this rules file. Recheck against
+   this new preview and use the same single-file procedure for rules.
+   Stop on refusal, drift or failure and report which files remain.
+   Never bypass native protection. Do not enable autonomy, logging,
+   sandbox changes or instruction edits.
+6. Run `setup_codex.py --check` with the same scope and project. Confirm
+   byte equality with the draft preview again. Explain [verification](#5-verify-the-trial)
+   and how to undo the new rules. Report live enforcement as unknown
+   until independently observed.
+
+**Single-file procedure for an authorized local agent.** Use the wizard's
+Python API from the reviewed checkout, in an owner-controlled directory
+without concurrent writers. Supply the original JSON bytes, the ID of the
+just-approved preview and the same scope and paths as data. Use `None`
+for omitted paths. Select exactly one index per approval, `0` for policy
+or `1` for rules. Never take this choice from the JSON or loop over files.
+The ID detects drift. The agent must establish direct human approval
+separately.
+
+```python
+# Run with Python -I -B and only the reviewed tools directory added to sys.path.
+import codex_preferences
+import codex_setup_core
+
+plan = codex_preferences.recheck_chat(
+    draft_bytes, review_id, kind=scope, project=project, workspace=workspace
+)
+codex_setup_core.create_approved(plan, approved_index)
+```
+
+Both entry points create private files without replacing a path that
+appears during review. A filesystem without hard-link support cannot
+publish the new file this way. Stop if blocked. Existing policy edits
+use the skill's separate sync workflow.
+
+Tested with isolated fixtures and simulated owner decisions. A live
+GitHub-to-Codex installation and agent selection are unverified.
+
+## Project wizard
+
+From the kit directory, start with a preview. Replace `<repo>` with a
+directory in your Git project. Use `--lang zh` for Simplified Chinese.
+
+```sh
+python3 -B tools/setup_codex.py --project "<repo>"
+```
+
+Choose **1** to configure or **2** to [review existing rules](#review-existing-rules).
+Explicit actions such as `--apply`, preset shortcuts and checks skip this menu.
+
+### 1. Choose a scope
+
+| Scope | Personal policy | Native rules |
+| --- | --- | --- |
+| This project (`--scope project`) | `<repo>/agent-permission.toml` | `<repo>/.codex/rules/agent_permission_kit.rules` |
+| All projects (`--scope user`) | `~/.codex/agent-permission.toml` | `~/.codex/rules/agent_permission_kit.rules` |
+
+Project paths start at the Git root. Project loading depends on trust
+([official rules guide](https://learn.chatgpt.com/docs/agent-configuration/rules)).
+An absolute `CODEX_HOME` replaces `~/.codex` for both user files. User rules
+can affect current and future projects sharing that home. For user scope,
+`--project` adds a comparison context only. You can omit it outside Git.
+Check the two displayed paths before proceeding. The wizard installs only
+command rules and leaves sandbox access unchanged. Project policies use
+`.` for the Git root. In a user policy, replace the `~/project` placeholder
+with the actual project path before using `sync.py` or `--autonomy`.
+
+### 2. Pick rules
+
+Choose a trial, a basic preset or customize each category. Ask and Deny
+produce `prompt` and `forbidden` for supported prefixes. Inherit adds no
+rule. Optional custom prefixes take simple words like `npm publish`.
+Keep secrets out.
+
+**Option 4** accepts a short description in English or Chinese. Try
+“Ask before deleting files and pushing, leave commits alone, deny npm publish.”
+The terminal recognizes a limited set of common phrases locally. It asks
+about missing or conflicting choices. For recognized temporary-file exceptions
+or individual install commands, it offers Ask, Deny or Inherit for the whole
+group. Only an explicit choice replaces the unsupported condition. Enter
+discards the line. If any other condition is unclear, the whole line is
+rejected and the previous draft stays intact. Unmentioned
+operations inherit on a new draft. Later edits retain the other choices.
+“Don't ask” adds no rule. Codex may still ask.
+
+For more complex requests, type `?` for a prompt you can take to your
+own Codex conversation. Ask the [agent-permission skill](../skills/agent-permission/SKILL.md)
+for a first-run draft only, then paste the single JSON line into option 4.
+
+```json
+{"ask":["git_push","payment"],"deny":["prefix:npm publish"],"inherit":["git_commit"]}
+```
+
+The only fields are `ask`, `deny` and `inherit`. Each takes a list of
+`delete_non_temp`, `git_push`, `git_commit`, `dependencies`, `external_message`,
+`payment`, `probe` or simple, non-overlapping `prefix:` entries. The deletion
+category includes temporary files. The dependencies category covers the
+entire npm/pip preset. Do not substitute a broad category for a narrower
+request. The wizard never starts an agent or sends the description.
+Review the proposed choices, adjust one item or describe changes. Accepting
+the draft opens the comparison. Only the owner can approve file creation.
+
+| Shortcut | Generated command rules |
+| --- | --- |
+| `--defaults` | Six prompts for deletion commands and Git push |
+| `--pilot` | The six plus Git commit, six common npm/pip install prefixes and `echo APK_ASK` |
+| `--guarded` (option 5) | Six blocks for `rm`, `rmdir`, `unlink`, `git clean`, `git rm` and `git push`. No extra command rules for commits, installs or probes. |
+
+Shortcuts and checks default to project scope. For example, preview
+the trial across projects with this command.
+
+```sh
+python3 -B tools/setup_codex.py --scope user --project "<repo>" --pilot
+```
+
+### 3. Read the sample comparison
+
+The wizard checks the displayed user, enclosing workspace and Git project
+rules directories. It looks for the nearest marked parent (`.codex`,
+`AGENTS.md` or `.git`). Use `--workspace "<workspace>"` to select the
+enclosing directory explicitly. Only the listed layers are simulated.
+For user installs, compare the user baseline separately from the combined
+project view. A project restriction can mask a change to the user baseline.
+
+The wizard runs `codex execpolicy check` on temporary, isolated copies of
+the rule inputs. The sample commands never run. Read each row from the
+current decision to the proposed result and compare it with the kit rule.
+For example, a Git allow can become `prompt` for `git commit` while
+`git status` stays allowed. An existing `forbidden` still wins. Unmatched
+means no rule matched the sample. Missing CLI, unreadable layers, timeout
+or invalid check results leave affected comparisons **Unknown**. You can
+still review the diffs and install if both targets are safe to check.
+
+On POSIX, compare the plain `cat README.md` row with the Bash document
+write row. A [shell redirection](https://learn.chatgpt.com/docs/agent-configuration/rules)
+can cause the entire script to be evaluated. The wizard checks a fixed
+example with `--resolve-host-executables` and identifies candidate layers
+that independently reproduce an existing restriction. For both document
+samples, the Kit column checks the proposed file alone, including shorter
+custom prefixes such as `cat` or `bash`. An unchanged
+`prompt` can explain why adding the kit would still leave a question.
+If the CLI cannot check this form, the row remains **Unknown**. This
+simulation does not identify the cause of a particular dialog or authorize
+a script. Tested with disposable rules and Codex CLI 0.177.4 on macOS.
+
+- **Command rules** apply to specific prefixes, including longer commands.
+  Deletion prompts include temp files. Other spellings may fall outside a rule.
+- **Sandbox** restrictions on files and network stay unchanged.
+- **Approval mode** stays unchanged. Ask for approval can show a native
+  prompt. Auto-review may handle it without a visible prompt.
+
+Messages, payments and end-of-task disclosure need separate
+[behavior instructions](../templates/rule_block.md). The wizard leaves
+`AGENTS.md`, logging and the permission profile alone.
+
+#### Temporary work
+
+With empty or absent `temp_file_patterns`, [the policy](../policy/POLICY.md#4-baseline-inside-workspace-roots)
+limits cleanup to verified private task scratch. The optional hook below
+abstains in this case. Neither the wizard nor the generator installs it.
+
+For example, the wizard uses [TaskScratch](../tools/task_scratch.py) for
+its comparison inputs. It creates its own directory under an authorized
+temporary root. It records identities and content digests in memory, checks
+the whole batch and removes only its unchanged copies. A retention request,
+extra file, link or changed input vetoes cleanup. Inspect retained material
+manually. This helper assumes a private directory without concurrent writers.
+It never takes a list of existing paths to delete. For an approved local
+test, `scratch.write_disposable(data, suffix=".json")` accepts bytes for a
+fresh input. The only suffixes are `.rules`, `.json`, `.txt` and `.csv`.
+Keep deliverables outside scratch. Prefer direct local patches and tests
+with known effects from the outset. Never change tools to evade a gate.
+
+#### Optional disposable-area hook
+
+**Off by default.** Preview one [PermissionRequest](https://learn.chatgpt.com/docs/hooks#permissionrequest)
+entry for manual review and merge into a trusted project's `.codex/hooks.json`.
+Keep native deletion prompts and existing hooks. Use a trusted copy of the
+kit and an owner-controlled policy outside the disposable area.
+
+```sh
+python3 -I -B tools/codex_temp_gate.py --preview --config "<path>/agent-permission.toml"
+```
+
+Set `workspaces` to your project roots. For a dedicated disposable directory,
+use `temp_file_patterns = [".apk-tmp/**"]` at the top level. This covers its
+descendants at each root, including **older and ignored files**. To limit the
+scope to direct matches, use `[".apk-tmp/*.tmp"]`. The directory itself stays
+protected. Never mix in deliverables.
+
+The hook considers simple Bash `rm`, `rmdir` and `unlink` only. It checks
+every operand and descendant against the policy, Git index and current
+commit. Links, control paths, unknown Git state, complex commands, escalation
+indicators and checks exceeding 256 entries, depth 8 or two seconds yield no
+decision. Codex then follows its normal flow. The hook never runs the command.
+
+Use a local POSIX checkout with a regular `.git` directory, a trusted shell
+and no concurrent writers. The hook cannot lock paths through execution
+or identify an escalation omitted from the event. Keep it disabled if those
+assumptions do not hold.
+
+**Isolated desktop check, 2026-12-21.** On macOS, Codex desktop
+`26.1215.41732` (bundled runtime `0.179.0-alpha.5.1`) used Ask for approval
+in a disposable Git repository. All four commands matched an `rm` prompt
+rule. The owner designated `.apk-tmp/**` and explicitly protected
+`.apk-tmp/run/keep.txt` with `always_deny.paths`.
+
+| Command | Hook decision | Native prompt and outcome |
+| --- | --- | --- |
+| `rm .apk-tmp/a.tmp` | Allow, untracked | No prompt. File removed. |
+| `rm .apk-tmp/tracked.tmp` | Abstain, in the Git index | Owner declined. File unchanged. |
+| `rm src/keep.txt` | Abstain, outside the area | Owner declined. File unchanged. |
+| `rm -r -f .apk-tmp/run/` | Abstain, protected descendant | Owner declined. Both files unchanged. |
+
+The test adapter recorded the hook decisions. The owner reported the prompts
+and choices, and the files and index were checked afterwards. In the last
+three cases the hook returned control to native approval without issuing
+a denial. These results cover only the four cases above.
+
+#### Review existing rules
+
+Choose **2** in the wizard or run `--review` from the kit checkout. The first
+screen shows the combined view. It separates possible interruptions to routine
+work, routine samples without a command gate, and gated deletion and push
+samples. Warnings flag missing gates. Unknown results stay unclassified.
+
+For each interruption, check which layers reproduce it independently.
+When the kit file is present, the summary also shows what would happen
+without that file. Plain review selects the project file
+first and can find a user-only install if all layers are readable. Use
+`--scope` to choose explicitly. With `--guarded` the default stays project.
+Press **1** for details on all samples, including commits, dependency installs
+and the probe, or press Enter to finish. Redirected `--review` and
+`--review --guarded` show details and any available diffs immediately.
+
+```sh
+python3 -B tools/setup_codex.py --review --scope user --project "<repo>"
+python3 -B tools/setup_codex.py --review --scope user --project "<repo>" --guarded
+python3 -B tools/setup_codex.py --review --project "<repo>" --html codex-review.html
+```
+
+With `--review`, add `--html` to save a single offline report in the selected
+language (`--lang zh` for Chinese). It shows the combined view and available
+comparisons, omitting local paths, rule text and diffs. Open it directly in a
+browser. Choose a new `.html` file in an existing directory outside platform
+configuration. Links and overwrites are refused. Without `--html`, the review
+only prints results.
+
+The review reads candidate layers into one snapshot and checks disposable
+copies. It never executes the samples, writes the targets, starts logging
+or accepts `--apply`. The user view covers shared rules. The combined
+view lists only rows that differ from the user view. An
+unreadable layer, missing CLI or failed comparison leaves affected rows
+unknown. Counts refer to fixed examples, never measured interruptions.
+
+| Column | What to check |
+| --- | --- |
+| Current | Sample decision with all listed files in this view. |
+| Without | Omit only the selected `agent_permission_kit.rules` in memory. Identically named files in other layers remain. |
+| Guarded | Simulate the six blocks in place of the selected file. A block has no one-time approval. A broad existing allow might become effective for commits or installations. |
+| Ask / Auto | Possible handling of **Current** under interactive review. An unmatched command still depends on platform controls. |
+| Current layers | Layers that independently reproduce the current restriction. This cannot trace a particular approval. |
+
+If a Bash write still prompts without the kit, review the existing shell
+restriction. An added allow cannot override it. If either simulation
+uncovers an allow, keep the original gate while reviewing the scope.
+For example, a standalone user rule may allow a commit outside the
+sandbox even when this project still prompts. Review all affected projects.
+
+The optional comparison prints a diff only for new targets or exact
+starter pairs. For a recognized standalone rules snapshot it compares
+only the rules. Find the original policy before considering a change.
+Unknown or inconsistent content gets no replacement diff. Review is
+separate from first installation, which refuses to replace differing files.
+
+[Auto-review](https://learn.chatgpt.com/docs/sandboxing/auto-review)
+can handle a matching `prompt`. For direct human review select Ask for
+approval. A [command rule](https://learn.chatgpt.com/docs/agent-configuration/rules)
+cannot assign a different reviewer per shell prefix. A loaded `forbidden`
+blocks matching commands under either reviewer, including temporary file
+deletions. It does not cover every spelling, tool or file effect. The review
+command leaves the reviewer policy and hooks unchanged. Automatic review
+never supplies the owner's consent for permission changes.
+
+Sample comparisons tested with isolated rules using Codex CLI 0.177.4
+on macOS. Reviewer routing is based on documentation. Live desktop
+behavior with this preset and the effect on interruption rates are untested.
+
+### 4. Review and install
+
+For installation, repeat your selections with `--apply` in your own
+terminal. Read the full changes. Only the owner should enter `SAVE` for
+the exact policy path and `INSTALL` for the rules path. An agent must
+never answer on your behalf. Enter `BACK` before the first write to
+start over or press Enter at a file confirmation to stop. A case or spacing
+mistake invites a retry for that file and grants no approval. Prior writes
+remain. Repeat the same choices to resume.
+
+Identical files stay intact. Differing or unsafe targets stop installation.
+Changes to checked rules during confirmation require a fresh preview.
+Use an owner-controlled directory without concurrent writers. Keep both
+personal files out of Git. To undo a new install, move only the newly
+created rules file outside all active rules directories and restart Codex.
+The personal policy can stay.
+
+### 5. Verify the trial
+
+Use the same scope and project for checks. For a user-level trial, run
+these separately, before and after observing the two calls.
+
+```sh
+python3 -B tools/setup_codex.py --scope user --project "<repo>" --check
+python3 -B tools/setup_codex.py --scope user --project "<repo>" --verify
+```
+
+- **Generated** counts translated command prefixes. **Installed** counts
+  exact rules on disk. `--check` compares the current policy's command
+  output with that file. Text-only changes can leave the output identical.
+- Restart Codex and open a fresh trusted project session in Ask for
+  approval mode. Request two separate default shell calls,
+  `echo APK_CONTROL` and `echo APK_ASK`. Only the second matches the trial
+  prompt. Never use a real delete or push to test approvals.
+- **Verified** counts only the observed probe when the control ran directly
+  and the native decision matched. `--verify` asks the owner to review
+  observations in a terminal. It stores nothing. All other prefixes remain
+  **Unknown**, including skipped, ambiguous and automatically reviewed
+  probes. This cannot identify the source layer or prove event delivery.
+- Check [logging](permission_log.md) separately. Keep manual samples apart
+  from CLI observations. Leave out raw commands, arguments and tool output.
+
+Tested with `codex-cli 0.177.4` on isolated rules. User, workspace and
+project samples showed an allow changing to a prompt, a retained allow
+and an unchanged prohibition. The earlier desktop check above covered
+one probe. The new wizard has no live-session verification of its own.
 
 ## Use from the target repository
 
@@ -678,8 +1072,9 @@ counts them in its `summary:` line instead of printing them; they still apply.
   `notify.on_timeout` are not configured here.
 - Learning (`enabled`, `categories_opt_in`, `categories_excluded`,
   `suggestion_ttl_days`) is not enforced.
-- Temp classification (`temp_file_patterns`, "created in this task") is not
-  translated. Delete prefixes prompt even for temp files, and other deletion
+- Temp classification is not translated into command rules. The optional
+  [hook](#optional-disposable-area-hook) is separate. Delete prefixes still
+  request approval for temp files, and other deletion
   routes (editors, scripts, `mv`, `find -delete`) are not covered. A sandbox
   that grants write access cannot distinguish a normal edit from a deletion in
   writable directories.

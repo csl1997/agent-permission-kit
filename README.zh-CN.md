@@ -22,26 +22,21 @@ Claude Code 可以把类别 `matchers` 里列出的 MCP 工具名生成为原生
 
 "顺畅自主"是目标，不是保证：kit 的规则不打断日常操作，但平台自身仍可能弹出提示（见[基准测试](#基准测试r3)）。`normal` 下四类危险操作仍会停下问你，`full` 下放行，但任务结束时列出。推送和删除可由命令规则拦截；发消息和付款需要你在类别的 `matchers` 里列出实际连接的 MCP 工具：目前只有 Claude Code 会据此生成原生 ask 规则；在 Codex 上，以及没有列出时，只有规则文本约束。
 
-## 快速开始（30 秒）
+## 快速开始
 
-需要 Python 3.11 或更高版本，只用标准库。在你想管理的仓库中运行，`<kit>` 为本工具包的路径。Hermes Agent 和 Antigravity：完成第 1 步后，按上表中该平台的指南操作。
+**在 Codex 对话中**，可以直接说「帮我把这个工具包配置到当前项目。先展示两份完整差异，每个文件都等我确认后再写入。」详见[对话安装](docs/adapters_codex.md#chat-setup)。
 
-1. 将 [templates/agent-permission.example.toml](templates/agent-permission.example.toml) 复制为 `agent-permission.toml`，编辑工作区根目录、模式以及允许和拒绝名单。平台不会直接加载这个文件。
-2. 将[规则块](templates/rule_block.md)粘贴到你的 `AGENTS.md` 或 `CLAUDE.md`。
-3. 预览（不写入任何文件）：
+**在终端中**，使用 Python 3.11+ 在工具包目录运行以下命令，将 `<repo>` 换成目标 Git 项目路径。
 
-   ```sh
-   python3 -B <kit>/tools/install_codex.py --config agent-permission.toml
-   python3 -B <kit>/tools/install_claude_code.py --config agent-permission.toml
-   ```
+```sh
+python3 -B tools/setup_codex.py --lang zh --project "<repo>"
+```
 
-4. 审阅完整 diff 和覆盖报告后，再加 `--apply` 运行（适用硬约束 1）。Codex：把打印出的 profile 片段合并进 `config.toml` 并重启；如果由 Agent 代为合并，这次合并的完整 diff 同样需要你批准。Claude Code：预览显示的是 JSON 片段而不是 diff，先与目标文件对比，再用 `claude --settings <file>` 加载或合并其数组。
+选 **2** 可[只读体检已有规则](docs/adapters_codex.md#review-existing-rules)。首次配置选 **1**，选择「仅当前项目」或「所有项目」，再选预设或直接描述偏好。默认仅预览，不写入文件。核对两个路径和完整差异后，加 `--apply` 重新运行，由本人分别输入 `SAVE` 保存策略、`INSTALL` 安装规则。重启 Codex 后[验证是否生效](docs/adapters_codex.md#5-verify-the-trial)。
 
-说明：
+**Claude Code** · 运行 `python3 -B tools/review_claude_code.py --project "<repo>" --lang zh` 可[离线体检已有规则](docs/adapters_claude_code.md#offline-rule-review)（只读静态分析，未真机实测）。
 
-- 平台原生自主度层（沙箱键、按模式生成的设置）需用 `--autonomy` 显式开启，单独选 `full` 不会开启（[Codex](docs/adapters_codex.md#autonomy-mode-opt-in)、[Claude Code](docs/adapters_claude_code.md#autonomy-mode) 指南，英文）。
-- Codex：权限 profile 与旧的沙箱设置（如 `sandbox_mode`）互斥；决定为 `allow` 的规则会在沙箱外无提示运行，因此每个 `always_allow` 命令前缀都是一项重要授权（[详情](docs/adapters_codex.md#warning-allow-runs-outside-the-sandbox)）。
-- 覆盖报告统计的是生成的条目，不是运行时已验证生效的规则；`--verbose` 打印全部提示说明。
+手动配置或使用其他平台时，从[示例策略](templates/agent-permission.example.toml)开始，按上表对应的指南操作。
 
 ## 能做与不能做
 
@@ -59,6 +54,16 @@ Claude Code 可以把类别 `matchers` 里列出的 MCP 工具名生成为原生
 2026-12-13 完成三次 Codex 真机验证。在 `codex-cli 0.172.0` 的 `workspace, never` 和 Full Access 下，以及升级到 `0.177.4` 后的 Full Access 下，`echo CONTROL` 均执行成功，`echo DENYTEST` 均命中生成的 `forbidden` 规则，Codex 在启动进程前拦截了命令。验证范围见 [Codex 实测结果](docs/adapters_codex.md#real-session-results-r4)。
 
 **待验证：** Claude Code 的 `bypassPermissions` 下原生 `deny` 仍待验证，上次 Agent 在调用工具前自行拒绝。其他未测项包括 `Read(*)` 和 `Edit(*)` 的跨版本表现、Windows 原生路径和受管设置。Claude Code 官方说明 deny 规则在 `bypassPermissions` 下仍生效，但 deny 不是抵御刻意构造命令的安全屏障，前缀匹配可被改写绕过；本 kit 的 deny 同样只是约束善意 Agent 的护栏（[威胁模型](docs/threat_model.md)，英文）。
+
+## 可选的本地权限周报
+
+**桌面 App** 可按[会话单独接入](docs/permission_log.md#desktop-sessions)。先预览，再由本人选择要观察的桌面对话。观察默认关闭，启用后只统计收到的事件，不回读历史对话。未选中的 CLI 会话和 Hermes 记录不会进入桌面报告。请勿跨客户端续跑同一条已选会话。
+
+审批请求、本人决定和工具结果分开显示。macOS 桌面版 26.1212.21740 在隔离项目中已向通用观察器投递三类 Bash 回调。审批请求缺少可关联的操作编号，无法单凭回调确认本人是否看到弹窗或允许了操作。按会话筛选和桌面遥测仍需实机核实。
+
+[实验性观察工具](docs/permission_log.md) 默认关闭。开启后，可以按平台、项目和操作类别汇总最近七天的 Codex 与 Hermes 记录。人工批准率只计算明确的人工同意与拒绝，自动放行、策略拦截、超时、取消和证据缺失单列。周报不会更改权限，也不替代任务结束时对危险操作的逐项汇报。
+
+用 `--days 14` 一次汇总两周。桌面报告支持[通过管道核对执行结果](docs/permission_log.md#optional-execution-cross-check)，仅在显式提供最小元数据时按编号匹配。无编号请求保留独立计数。工具从开始到结束的时间包含执行过程，不能据此推算审批等待。
 
 ## 基准测试（R3）
 

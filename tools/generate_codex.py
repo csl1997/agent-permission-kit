@@ -48,7 +48,7 @@ FIXED_GAPS = (
     "approval context, counts, approval_timeout_seconds and notify.on_timeout: not configured "
     "here; not enforced.",
     "learning (enabled, categories_opt_in, categories_excluded, suggestion_ttl_days): not enforced.",
-    "temp classification: temp_file_patterns and 'created in this task' are not translated; "
+    "temp classification: temp_file_patterns and disposable scratch checks are not translated; "
     "delete prefixes prompt even for temp files, and other deletion routes "
     "(editors, scripts, mv, find -delete) are not covered.",
     "git_push: only the argv prefix [git, push] matches; git -C, aliases and shell wrappers do not.",
@@ -389,6 +389,7 @@ def translate(cfg, now, autonomy=None):
                           len(gaps))
     return SimpleNamespace(
         rules="\n".join(rules) + "\n", snippet="\n".join(snippet) + "\n",
+        decisions={argv: decision for argv, (decision, _) in ordered},
         report=full, brief=brief, warnings=warnings,
     )
 

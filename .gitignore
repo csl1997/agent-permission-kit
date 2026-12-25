@@ -1,5 +1,8 @@
 # Local-only: workspace entry, private notes and progress. Never publish.
 AGENTS.md
+/agent-permission.toml
+/.codex/rules/agent_permission_kit.rules
+/.codex/rules/agent_permission_kit.rules.*.bak
 private/
 .archify/
 .DS_Store
