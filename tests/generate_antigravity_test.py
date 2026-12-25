@@ -420,6 +420,17 @@ class AntigravityAdapterTest(unittest.TestCase):
         self.assertNotEqual(0, r_bad.rc)
         self.assertIn("protected", r_bad.err)
 
+        # Missing config file gives actionable first-run guidance without echoing the path
+        missing_cfg = self.work / "missing-policy.toml"
+        r_missing = self.run_tool(GENERATE, "--config", missing_cfg)
+        self.assertNotEqual(0, r_missing.rc)
+        self.assertIn(
+            'config: unreadable (file not found; copy templates/agent-permission.example.toml to '
+            'agent-permission.toml and set workspaces = ["."] first)',
+            r_missing.err,
+        )
+        self.assertNotIn("missing-policy.toml", r_missing.err)
+
         # Refuses config located inside .gemini directory
         gem_dir = self.tmp / ".gemini"
         gem_dir.mkdir()

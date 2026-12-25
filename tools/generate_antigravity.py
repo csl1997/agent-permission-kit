@@ -75,11 +75,14 @@ def read_source(path):
     if not full.lower().endswith(".toml") or PROTECTED_DIRS & parts or PROTECTED_NAMES & parts:
         raise Failure(["config: must be a .toml file outside any .gemini, antigravity-cli, .claude or settings location"])
     try:
-        raw = None if C.check_chain(os.path.dirname(full)) is not None else C.inspect(full, limit=C.MAX_CONFIG, what="config")[0]
+        missing = C.check_chain(os.path.dirname(full)) is not None or not os.path.lexists(full)
+        raw = None if missing else C.inspect(full, limit=C.MAX_CONFIG, what="config")[0]
     except OSError:
-        raw = None
+        missing, raw = False, None
     if raw is None:
-        raise Failure(["config: unreadable"])
+        msg = ('config: unreadable (file not found; copy templates/agent-permission.example.toml to '
+               'agent-permission.toml and set workspaces = ["."] first)' if missing else "config: unreadable")
+        raise Failure([msg])
     return C.load_toml(raw)
 
 

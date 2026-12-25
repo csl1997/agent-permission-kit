@@ -49,7 +49,7 @@ nothing is listed, only the rule text applies.
 **In Codex chat**, ask “Help me set up this kit for my project. Show both
 diffs and wait for my approval of each file.” See [chat setup](docs/adapters_codex.md#chat-setup).
 
-**In a terminal**, run this preview from the kit directory with Python 3.11+.
+**In a terminal (Codex)**, run this preview from the kit directory with Python 3.11+.
 Replace `<repo>` with your Git project path.
 
 ```sh
@@ -66,6 +66,14 @@ To install, rerun with `--apply` and personally confirm the policy with
 **Claude Code** · [Review existing rules offline](docs/adapters_claude_code.md#offline-rule-review)
 with `python3 -B tools/review_claude_code.py --project "<repo>"`. This read-only
 static check has yet to be tested in a Claude Code session.
+
+**Antigravity CLI** · Copy `templates/agent-permission.example.toml` to
+`agent-permission.toml` at your target project root (set `workspaces = ["."]`),
+then preview from that project with
+`python3 -B <kit>/tools/install_antigravity.py --config agent-permission.toml --autonomy`.
+After reviewing and approving the change, rerun with `--apply` and load it with
+the printed `agy --settings ...` command. See the
+[Antigravity guide](docs/adapters_antigravity.md).
 
 For manual setup or another platform, start with the [example policy](templates/agent-permission.example.toml)
 and follow the platform guide above.

@@ -26,7 +26,7 @@ Claude Code 和 Antigravity 可以把类别 `matchers` 里列出的 MCP 工具�
 
 **在 Codex 对话中**，可以直接说「帮我把这个工具包配置到当前项目。先展示两份完整差异，每个文件都等我确认后再写入。」详见[对话安装](docs/adapters_codex.md#chat-setup)。
 
-**在终端中**，使用 Python 3.11+ 在工具包目录运行以下命令，将 `<repo>` 换成目标 Git 项目路径。
+**在终端中（仅 Codex）**，使用 Python 3.11+ 在工具包目录运行以下命令，将 `<repo>` 换成目标 Git 项目路径。
 
 ```sh
 python3 -B tools/setup_codex.py --lang zh --project "<repo>"
@@ -35,6 +35,8 @@ python3 -B tools/setup_codex.py --lang zh --project "<repo>"
 选 **2** 可[只读体检已有规则](docs/adapters_codex.md#review-existing-rules)。首次配置选 **1**，选择「仅当前项目」或「所有项目」，再选预设或直接描述偏好。默认仅预览，不写入文件。核对两个路径和完整差异后，加 `--apply` 重新运行，由本人分别输入 `SAVE` 保存策略、`INSTALL` 安装规则。重启 Codex 后[验证是否生效](docs/adapters_codex.md#5-verify-the-trial)。
 
 **Claude Code** · 运行 `python3 -B tools/review_claude_code.py --project "<repo>" --lang zh` 可[离线体检已有规则](docs/adapters_claude_code.md#offline-rule-review)（只读静态分析，未真机实测）。
+
+**Antigravity CLI** · 先将 `templates/agent-permission.example.toml` 复制到目标项目根目录为 `agent-permission.toml`（把 `workspaces` 改为 `["."]`），在目标项目中运行 `python3 -B <kit>/tools/install_antigravity.py --config agent-permission.toml --autonomy` 预览，确认完整差异后再加 `--apply`，然后用输出的 `agy --settings ...` 命令加载；详见 [Antigravity 指南](docs/adapters_antigravity.md)。
 
 手动配置或使用其他平台时，从[示例策略](templates/agent-permission.example.toml)开始，按上表对应的指南操作。
 
