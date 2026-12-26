@@ -46,13 +46,16 @@ nothing is listed, only the rule text applies.
 
 ## Quick start
 
-**[Open the offline configurator](docs/configurator.html)** by double-clicking the local file.
-Choose platforms, scope and rules. Download `agent-permission.toml` or copy the complete
-instructions for your assistant. The clipboard includes the policy. Review it before sharing.
+**Get the kit** · Clone this repository or use **Code → Download ZIP** on GitHub and extract it.
+In the kit folder, double-click [`docs/configurator.html`](docs/configurator.html) to open the offline configurator.
+Choose platforms, scope and rules, then download `agent-permission.toml` or copy the assistant
+instructions. They include the full policy, so review them before sharing.
 
-**Command line** · Use Python 3.11+. For the installer commands below, put the downloaded
-policy or a copy of the [example](templates/agent-permission.example.toml) in your target
-Git root, set `workspaces = ["."]` and run there. Replace `<kit>` with the kit directory.
+**Command line** · Use Python 3.11+. Save the download or [example](templates/agent-permission.example.toml)
+as `agent-permission.toml` with `workspaces = ["."]` in your target Git root (`<repo>`) and run there.
+Use the kit folder's absolute path for `<kit>`. In copied commands, change
+`tools/sync.py` to `"<kit>/tools/sync.py"`. The examples default to project scope. For user
+scope, keep `--scope user` from the configurator.
 
 - **Codex** · Run `python3 -B "<kit>/tools/setup_codex.py" --project "<repo>"`
   for the wizard (1) or a [read-only review](docs/adapters_codex.md#review-existing-rules) (2).
@@ -68,6 +71,10 @@ Git root, set `workspaces = ["."]` and run there. Replace `<kit>` with the kit d
 [Sync several platforms](docs/sync.md) with `python3 -B "<kit>/tools/sync.py" --config agent-permission.toml --target codex,claude_code,antigravity`.
 Preview first. Review and personally approve the complete diff for each file before adding
 `--apply`. The Codex wizard also asks for `SAVE` and `INSTALL`. [Hermes](docs/adapters_hermes.md) uses manual setup.
+
+**Undo** · Previews write nothing. For a first install, delete only the newly generated
+Codex rules file and restart Codex, or stop loading the new settings fragment.
+Restore replaced files from their timestamped `.bak` backups and undo any manual merges yourself.
 
 ## What it can and cannot do
 
@@ -119,11 +126,19 @@ timeouts and cancellations. It also shows missing evidence. No rule is changed.
 The report supplements the required end-of-task disclosure.
 
 For the desktop app, start with the [session-scoped preview](docs/permission_log.md#desktop-sessions).
-Choose individual desktop conversations separately from automated CLI runs.
-An approval request, a user decision and a tool result are different signals.
-Missing delivery leaves the actual number of dialogs unknown.
+Select individual desktop conversations separately from automated CLI runs and keep
+each on one client. Only received events count. The observer does not read past conversations.
+The report separates approval requests, human decisions and tool results.
+
+In an isolated project, the macOS desktop app `26.1212.21740` delivered all three Bash
+callbacks to the generic observer. Approval requests lacked a usable operation ID,
+so the callbacks alone cannot show whether you saw a prompt or approved an action.
+Session filtering and desktop telemetry still need live verification.
+
 The [optional execution cross-check](docs/permission_log.md#optional-execution-cross-check)
-uses only explicitly supplied metadata and leaves the journal unchanged.
+matches only explicitly supplied metadata by ID and leaves the journal unchanged.
+Requests without IDs are counted separately. Tool duration includes execution time
+and cannot establish how long you waited for approval.
 
 ## Benchmark (R3)
 
@@ -187,7 +202,7 @@ and the [rule block](templates/rule_block.md).
 - Several targets in one run, preview by default ([docs/sync.md](docs/sync.md)):
 
   ```sh
-  python3 -B <kit>/tools/sync.py --config agent-permission.toml --target codex,claude_code
+  python3 -B "<kit>/tools/sync.py" --config agent-permission.toml --target codex,claude_code,antigravity
   ```
 
 - Self-checks (public documents and the example configuration; not runtime

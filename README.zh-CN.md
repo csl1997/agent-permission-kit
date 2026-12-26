@@ -24,15 +24,17 @@ Claude Code 和 Antigravity 可以把类别 `matchers` 里列出的 MCP 工具�
 
 ## 快速开始
 
-**双击本地的[离线可视化配置页](docs/configurator.html)**，一次选好平台、范围和规则。下载 `agent-permission.toml`，或复制完整指令给 AI 助手。指令包含策略全文，请核对后再分享。
+**获取工具包** · 克隆本仓库，或在 GitHub 选择 **Code → Download ZIP** 后解压。双击工具包目录中的 [`docs/configurator.html`](docs/configurator.html) 打开离线可视化配置页。选好平台、范围和规则，下载 `agent-permission.toml`，或复制完整指令给 AI 助手。指令包含策略全文，请核对后再分享。
 
-**命令行方式** · 使用 Python 3.11+。运行安装器前，将下载的策略或[示例](templates/agent-permission.example.toml)副本保存为目标 Git 根目录的 `agent-permission.toml`，设置 `workspaces = ["."]`，在该目录运行。将 `<kit>` 换成工具包目录。
+**命令行方式** · 使用 Python 3.11+。将下载的策略或[示例](templates/agent-permission.example.toml)副本保存为目标 Git 根目录（`<repo>`）下的 `agent-permission.toml`，设置 `workspaces = ["."]`，在该目录运行。将 `<kit>` 换成工具包的绝对路径，从配置页复制的命令也要补全路径，如将 `tools/sync.py` 改为 `"<kit>/tools/sync.py"`。以下示例默认使用项目级范围，选择用户级时请保留配置页生成的 `--scope user`。
 
 - **Codex** · 运行 `python3 -B "<kit>/tools/setup_codex.py" --project "<repo>" --lang zh`，选 1 使用向导，选 2 [只读体检](docs/adapters_codex.md#review-existing-rules)。已有 TOML 时运行 `python3 -B "<kit>/tools/install_codex.py" --config agent-permission.toml`。详见[对话安装](docs/adapters_codex.md#chat-setup)与[生效验证](docs/adapters_codex.md#5-verify-the-trial)。
 - **Claude Code** · 用 `python3 -B "<kit>/tools/install_claude_code.py" --config agent-permission.toml` 预览，安装后用 `claude --settings <file>` 加载片段。[离线体检](docs/adapters_claude_code.md#offline-rule-review)命令为 `python3 -B "<kit>/tools/review_claude_code.py" --project "<repo>" --lang zh`，仅静态检查，未真机实测。
 - **Antigravity CLI** · 用 `python3 -B "<kit>/tools/install_antigravity.py" --config agent-permission.toml` 预览。可选的 `--autonomy` 与图形界面手动设置见[指南](docs/adapters_antigravity.md)。安装后用 `agy --settings <file>` 加载到当前会话。
 
 [多平台同步](docs/sync.md)可运行 `python3 -B "<kit>/tools/sync.py" --config agent-permission.toml --target codex,claude_code,antigravity`。默认只预览。本人逐份审阅并确认完整差异后，再加 `--apply`。Codex 向导另需分别输入 `SAVE` 和 `INSTALL`。[Hermes](docs/adapters_hermes.md) 仍需手动配置。
+
+**撤销与恢复** · 预览不写入文件。首次安装后，可只删除本次新生成的 Codex 规则文件并重启 Codex，或停止加载新生成的设置片段。被替换的文件可从带时间戳的 `.bak` 备份恢复，手动合并的内容需自行撤回。
 
 ## 能做与不能做
 
@@ -93,7 +95,7 @@ Claude Code 和 Antigravity 可以把类别 `matchers` 里列出的 MCP 工具�
 - 一次运行多个目标，默认只预览（[docs/sync.md](docs/sync.md)，英文）：
 
   ```sh
-  python3 -B <kit>/tools/sync.py --config agent-permission.toml --target codex,claude_code
+  python3 -B "<kit>/tools/sync.py" --config agent-permission.toml --target codex,claude_code,antigravity
   ```
 
 - 自检（针对公开文档和示例配置，不测试运行时执行）：

@@ -61,9 +61,9 @@ such as `Summary: 2 succeeded, 0 failed, 1 manual guides`.
 
 `--apply` writes permission settings, so hard rule 1
 ([README](../README.md#hard-rules)) applies. Review the complete diff of every
-target and approve the exact changes directly, on the spot. The preview of a
-target that already has a generated file is not always a diff: the Claude Code
-preview reports `differs` and prints only the new JSON. Before `--apply`,
+target and approve the exact changes directly, on the spot. When an existing
+fragment differs, the Claude Code and Antigravity CLI previews report
+`differs` and print only the new JSON. Before `--apply`,
 compare that JSON with the existing file yourself (or have the agent show the
 full difference), and approve only after seeing it.
 Only then do you run `--apply` yourself, or direct an authorized agent to run
@@ -80,8 +80,8 @@ python3 -B <kit>/tools/sync.py --config agent-permission.toml --apply
 `--scope` (`project` or `user`, default `project`), `--target-dir`,
 `--autonomy`, `--apply` and `--verbose` are passed unchanged to every
 automated installer, together with `--config`. Their meaning is the one in the
-platform guides. For example, the opt-in autonomy layer for both installers in
-user scope, previewed:
+platform guides. This example previews the opt-in autonomy layer for
+both selected installers in user scope.
 
 ```sh
 python3 -B <kit>/tools/sync.py --target codex,claude_code --scope user --autonomy

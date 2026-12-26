@@ -356,6 +356,9 @@ and no concurrent writers. The hook cannot lock paths through execution
 or identify an escalation omitted from the event. Keep it disabled if those
 assumptions do not hold.
 
+The Linux OverlayFS check for files with different device numbers has only
+been tested with simulated inputs and still needs verification on Linux.
+
 **Isolated desktop check, 2026-12-21.** On macOS, Codex desktop
 `26.1215.41732` (bundled runtime `0.179.0-alpha.5.1`) used Ask for approval
 in a disposable Git repository. All four commands matched an `rm` prompt
