@@ -1,5 +1,6 @@
 """Exercise the actual JSON hook in disposable Git repositories. Never run a deletion."""
 
+from contextlib import chdir
 import io
 import json
 import os
@@ -315,6 +316,46 @@ class TempGateTest(unittest.TestCase):
             self.file(f"scratch/large/{n}")
         self.abstain("rm -rf scratch/deep", "rm -rf scratch/large")
 
+    def test_linux_mount_evidence_requires_one_numeric_id(self):
+        target = self.repo / "scratch/a.tmp"
+        if sys.platform == "linux" and Path("/proc/self/fdinfo").is_dir():
+            self.assertEqual(gate.mount_id(target), gate.mount_id(self.repo))
+        with (mock.patch.object(sys, "platform", "linux"),
+              mock.patch.object(os, "O_PATH", os.O_RDONLY, create=True),
+              mock.patch.object(Path, "read_text") as fdinfo):
+            fdinfo.return_value = "pos:\t0\nmnt_id:\t42\nino:\t1\n"
+            self.assertEqual(gate.mount_id(target), 42)
+            for invalid in ("", "mnt_id: unknown", "mnt_id: 42\nmnt_id: 43"):
+                fdinfo.return_value = invalid
+                with self.assertRaises(ValueError):
+                    gate.mount_id(target)
+
+    def test_mixed_device_file_requires_same_mount_and_untracked_status(self):
+        target = self.repo / "scratch/a.tmp"
+        original = gate.stamp
+
+        def overlay(path, **kwargs):
+            info = original(path, **kwargs)
+            return (info[0] + 1, *info[1:]) if path == target else info
+
+        def check():
+            gate.check(self.event().encode(), self.config, gate.time.monotonic() + 2)
+
+        with (chdir(self.repo), mock.patch.dict(os.environ, self.env, clear=True),
+              mock.patch.object(gate, "stamp", side_effect=overlay),
+              mock.patch.object(gate, "mount_id", return_value=42) as mount):
+            check()
+            mount.side_effect = lambda p: 43 if p == target else 42
+            with self.assertRaises(ValueError):
+                check()
+            mount.side_effect = OSError("mount unknown")
+            with self.assertRaises(OSError):
+                check()
+            mount.side_effect = None
+            self.git("add", "scratch/a.tmp")
+            with self.assertRaises(ValueError):
+                check()
+
     def test_replacement_during_git_lookup_abstains(self):
         path = self.repo / "scratch/a.tmp"
 
@@ -342,3 +383,7 @@ class TempGateTest(unittest.TestCase):
                 gate.main()
                 self.assertEqual(output.getvalue(), "")
                 gate.subprocess.run.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

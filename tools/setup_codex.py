@@ -8,6 +8,7 @@ if sys.version_info < (3, 11):
 sys.dont_write_bytecode = True
 
 import argparse
+import os
 from pathlib import Path
 import unicodedata
 
@@ -712,6 +713,12 @@ def main(argv=None):
     def say(en, zh):
         return zh if args.lang == "zh" else en
 
+    if args.project is not None:
+        args.project = os.path.expanduser(args.project)
+        if not os.path.isdir(args.project):
+            print(say("Project directory not found or inaccessible. Check --project and try again.",
+                      "项目目录不存在或无法访问。请检查 --project 路径后重试。"), file=sys.stderr)
+            return 1
     try:
         if wants_review(args, say):
             run_review(args, say)

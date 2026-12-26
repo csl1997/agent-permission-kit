@@ -1840,7 +1840,9 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertIn("tools/generate_antigravity.py", C.FILES)
         self.assertIn("tools/install_antigravity.py", C.FILES)
         self.assertIn("tests/generate_antigravity_test.py", C.FILES)
-        self.assertEqual(55, len(C.FILES))
+        self.assertIn("docs/configurator.html", C.FILES)
+        self.assertIn("tests/configurator_test.py", C.FILES)
+        self.assertEqual(57, len(C.FILES))
 
     def test_repository_skill_passes(self):
         self.assertEqual([], C.check_skill(self.repo_text(SKILL)))

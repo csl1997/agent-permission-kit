@@ -79,6 +79,21 @@ class SetupTest(unittest.TestCase):
         self.assertIn("仅预览", result.stdout)
         self.assertEqual(self.before, tree(self.base))
 
+    def test_quoted_home_project_and_missing_directory(self):
+        project = self.home / "home repo"
+        project.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=project, env=self.env, check=True)
+        before = tree(self.base)
+        result = self.cli("--project", "~/home repo", "--defaults")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn(str(project), result.stdout)
+        for lang, hint in (("zh", "项目目录不存在"), ("en", "Project directory not found")):
+            result = self.cli("--project", "~/missing", "--lang", lang, "--review")
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn(hint, result.stderr)
+            self.assertNotIn("FileNotFoundError", result.stderr)
+        self.assertEqual(before, tree(self.base))
+
     def test_noninteractive_apply_is_refused(self):
         result = self.cli("--pilot", "--apply", stdin="SAVE\nINSTALL\n")
         self.assertNotEqual(0, result.returncode)

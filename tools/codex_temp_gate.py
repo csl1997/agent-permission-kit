@@ -143,6 +143,20 @@ def stamp(path, *, optional=False):
     return s.st_dev, s.st_ino, s.st_mode, s.st_nlink, s.st_ctime_ns, s.st_mtime_ns
 
 
+def mount_id(path):
+    """Linux mount identity for mixed-device regular files. Missing evidence abstains."""
+    require(sys.platform == "linux")
+    fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+    try:
+        require(not C.is_link(os.fstat(fd)))
+        fields = Path(f"/proc/self/fdinfo/{fd}").read_text(encoding="ascii").splitlines()
+        value, = (line.split(":", 1)[1].strip() for line in fields if line.startswith("mnt_id:"))
+        require(value.isdecimal())
+        return int(value)
+    finally:
+        os.close(fd)
+
+
 def check(raw, config, deadline):
     name, recursive, targets = request(raw)
     watched = {config: stamp(config)}
@@ -187,7 +201,10 @@ def check(raw, config, deadline):
         require(path not in checked and C.check_chain(path.parent) is None)
         checked[path] = stamp(path)
         dev, _, mode, links, *_ = checked[path]
-        require(dev == root.stat().st_dev and path.resolve(strict=True) == path)
+        require(path.resolve(strict=True) == path)
+        # OverlayFS may report a backing device for ordinary files on the same mount.
+        if dev != root.stat().st_dev:
+            require(stat.S_ISREG(mode) and mount_id(path) == mount_id(root))
         require(path not in SOURCES)
         if stat.S_ISREG(mode):
             require(name != "rmdir" and links == 1)

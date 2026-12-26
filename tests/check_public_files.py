@@ -63,6 +63,8 @@ FILES = (
     "tests/claude_code_review_test.py",
     "tools/review_html.py",
     "tests/review_html_test.py",
+    "docs/configurator.html",
+    "tests/configurator_test.py",
     "tools/permission_presets.py",
     "tools/_common.py",
     "tools/sync.py",

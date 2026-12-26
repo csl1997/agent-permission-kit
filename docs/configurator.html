@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>权限配置 · Agent Permission Kit</title>
+<style>
+:root{--ink:#172e30;--muted:#526767;--line:#dce5e3;--teal:#056c60;--mint:#e8f7f1;--amber:#925000;--red:#ad3540;--mono:ui-monospace,Consolas,monospace}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#f4f7f6;color:var(--ink);font:15px/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
+header{background:white;border-bottom:1px solid var(--line)}
+nav,main{width:min(1192px,94%);margin:auto}
+nav,.row,.actions,.segment,.option,.brand,button,.status{display:flex;align-items:center;gap:9px}
+nav{min-height:66px;justify-content:space-between}
+.brand{font-size:18px;letter-spacing:-.5px;font-weight:740}
+svg{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.brand svg{width:34px;height:36px}
+.status{color:var(--teal);margin:0 12px 0 auto;font-size:13px;font-weight:550}
+main{padding:25px 0 50px}
+h1,h2,h3,p,pre{margin:0}
+h1{font-size:clamp(25px,3vw,32px);line-height:1.3;letter-spacing:-.7px}
+h2{font-size:18px;letter-spacing:-.25px}
+h3{font-size:15px;margin:20px 0 9px}
+p,small,summary span+span{font-size:13px;color:var(--muted)}
+p{margin-top:7px}
+main>p{font-size:15px}
+.layout{display:grid;grid-template-columns:1.08fr 1fr;align-items:start;gap:22px;margin-top:21px}
+section{padding:21px 23px;border-radius:16px;background:white;border:1px solid var(--line);box-shadow:0 2px 4px #153a3005}
+section+section{margin-top:16px}
+.grid{display:grid;gap:9px}
+.platforms{grid-template-columns:repeat(4,1fr);margin-top:13px}
+.option,button,input,select,textarea{border:1px solid #cad8d5;border-radius:9px;color:inherit;background:white;font:inherit;font-size:14px;padding:9px 11px}
+button,.option,summary,select,input[type=checkbox],input[type=radio]{cursor:pointer}
+button,.option{justify-content:center;font-weight:560;transition:background .15s,border-color .15s,transform .15s}
+.option{padding:10px 3px;gap:6px;font-size:13px;white-space:nowrap}
+input,textarea{width:100%}
+textarea{resize:vertical;display:block}
+.entry{display:grid;grid-template-columns:1fr auto auto;gap:7px;align-items:center}
+.entry select{min-width:6.5em}
+.entry button{color:var(--teal)}
+.items .entry{padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}
+.items button{color:var(--red)}
+#coverage{margin-top:14px;display:grid;gap:11px}
+.coverage{display:grid;grid-template-columns:108px 1fr;gap:4px 9px;align-items:baseline;font-size:13px}
+.coverage b{grid-row:span 2}
+.coverage span{display:flex;align-items:baseline;gap:6px}
+.coverage strong,#protection strong{border-radius:5px;padding:2px 6px;font-size:12px;flex:none}
+@media(max-width:540px){
+ .entry{grid-template-columns:1fr auto}.entry>:first-child{grid-column:1/-1}
+ .coverage{display:block}.coverage span{margin-top:4px}
+}
+input[type=checkbox],input[type=radio]{width:16px;height:16px;flex:none;margin:0;accent-color:var(--teal)}
+:focus-visible,.option:has(:focus-visible){outline:3px solid #138879;outline-offset:3px}
+button:hover:enabled,.option:hover,select:hover{border-color:var(--teal);background:#f3faf7}
+button:active:enabled{transform:translateY(1px)}
+button:disabled,input:disabled,select:disabled{cursor:default;opacity:.55}
+.option:has(:checked),.presets button[aria-pressed=true]{color:var(--teal);background:var(--mint);border-color:#2f9281}
+.scopes{grid-template-columns:1fr 1fr}
+.scopes .option{font-size:14px}
+
+.presets{grid-template-columns:repeat(3,1fr)}
+.presets button{position:relative;align-items:start;text-align:left;flex-direction:column;gap:3px;padding:12px}
+.presets svg{margin-bottom:3px;color:var(--teal)}
+.presets button[aria-pressed=true]::after{content:"✓";position:absolute;right:12px;top:9px;font-weight:750}
+small{display:block;line-height:1.45;font-weight:400}
+.row{justify-content:space-between}
+.segment{padding:3px;border-radius:9px;background:#edf2f1;gap:1px}
+.segment button{color:var(--muted);font-size:13px;padding:4px 12px;border-color:transparent;background:transparent;flex:1;white-space:nowrap}
+.segment button[aria-pressed=true]{color:var(--teal);background:white;box-shadow:0 1px 4px #18322f20}
+.segment button[data-action=ask][aria-pressed=true]{color:var(--amber);background:#fff2d9}
+.segment button[data-action=deny][aria-pressed=true]{color:var(--red);background:#ffe9eb}
+#rules{margin:9px 0}
+#rules h3{color:var(--muted);font-size:13px;margin:13px 0 2px}
+#rules .row{min-height:48px;border-bottom:1px solid #edf1f0;font-size:14px}
+#rules .segment{width:45%;min-width:205px}
+summary{color:var(--teal);font-weight:600;font-size:14px}
+details{margin-top:14px;border-top:1px solid var(--line);padding-top:14px}
+details label{display:block;font-size:14px;margin:12px 0 4px}
+.flag{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--teal)}
+.flag::before{content:"";width:7px;height:7px;border-radius:50%;background:#18996d;box-shadow:0 0 0 4px #dff6ed}
+.overview{margin:14px 0 9px;gap:7px}
+.result{display:grid;grid-template-columns:auto 7.4em 1fr;align-items:center;gap:9px;border-radius:9px;padding:11px 12px;font-size:14px}
+.result span{color:var(--ink);font-size:13px}
+.good{color:var(--teal);background:#e9f8f1}
+.ask{color:var(--amber);background:#fff5df}
+.deny{color:var(--red);background:#fff0f0}
+.soft{color:#4d6169;background:#eff3f5}
+pre{white-space:pre-wrap;font:13px/1.62 var(--mono);overflow-wrap:anywhere}
+.editor{margin-top:13px;background:#172c31;color:#c6e7ea;border-radius:11px}
+.editor .row{padding:10px 15px;color:#e5f2f1;font:13px var(--mono);border-bottom:1px solid #355055;justify-content:start}
+#toml{max-height:222px;padding:13px 16px;overflow:auto;scrollbar-color:#557371 transparent}
+#toml b{color:#99e8c3;font-weight:500}
+.actions{margin-top:12px;flex-wrap:wrap}
+.actions button{flex:auto;min-height:42px}
+button.primary{background:var(--teal);border-color:var(--teal);color:white}
+button.primary:hover:enabled{background:#04584e}
+#command{background:#eff4f3;border-radius:9px;padding:12px;margin-top:10px;user-select:all;word-break:keep-all}
+#command span{display:inline-block;max-width:100%}
+#feedback,#stepFeedback{color:var(--teal)}
+#feedback:empty,#stepFeedback:empty,#manual:empty,#network:empty,[hidden]{display:none}
+#fallback{margin-top:10px;font:13px/1.5 var(--mono)}
+#network{padding:8px 12px;border-left:3px solid #94b7b0;white-space:pre-line}
+#next{border-top:1px solid var(--line);margin-top:18px}
+#next h3{margin-top:15px}
+#error,#fullNote{padding:10px 12px;border-radius:8px;font-weight:550}
+#manual,#loadSteps{white-space:pre-line}
+@media(max-width:1130px){.platforms{grid-template-columns:1fr 1fr}.presets button{padding:9px}.layout{gap:14px}section{padding:17px}}
+@media(max-width:920px){main,nav{width:min(650px,94%)}.layout{grid-template-columns:1fr}.status{display:none}}
+@media(max-width:540px){
+ nav{min-height:60px}.brand{font-size:14px;gap:5px}.brand svg{width:25px}.segment button{padding:6px 9px}
+ main{padding-top:18px}section{padding:15px}.presets{grid-template-columns:1fr}.presets button{display:grid;grid-template-columns:25px 1fr;gap:0 7px;padding:9px 28px 9px 10px}
+ .presets svg{grid-row:span 2;align-self:center;margin:auto}.presets small{grid-column:2}
+ #rules .row{flex-wrap:wrap;padding:7px 0}#rules .segment{width:auto;min-width:0;flex:1;max-width:210px}
+ .result{grid-template-columns:auto 1fr;gap:3px 8px}.result span{grid-column:2}
+ .scopes .option{white-space:normal;text-align:center}.actions button{width:100%}
+}
+@media(max-width:410px){#rules .row{display:block}#rules .segment{max-width:none;margin-top:5px}.row small{max-width:51%}nav .segment button{padding:5px 7px}}
+@media(prefers-reduced-motion:reduce){button,.option{transition:none}}
+</style>
+</head>
+<body>
+<header><nav>
+  <div class="brand"><svg viewBox="0 0 36 38" aria-hidden="true"><path fill="#056c60" stroke="none" d="M18 1 34 7v10Q34 29 18 37 2 29 2 17V7Z"/><path stroke="#b5ffda" stroke-width="3" d="m10 18 5 5 11-12"/></svg>Agent Permission Kit</div>
+  <div class="status"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg><span data-en="Offline · No settings accessed">纯离线 · 不读取本机配置</span></div>
+  <div class="segment"><button lang="zh-CN" aria-pressed="true">中文</button><button lang="en" aria-pressed="false">English</button></div>
+</nav></header>
+<main>
+<h1 data-en="Configure agent permissions">配置助手权限</h1>
+<p data-en="Choose when your agents should ask. Preview one policy for every platform before you download it.">选出哪些操作要先问你。多平台共用一份策略，预览满意后再下载。</p>
+<noscript>请启用本地 JavaScript。Enable JavaScript for this offline page.</noscript>
+<div class="layout">
+<div>
+<section>
+  <h2 id="platformTitle" data-en="Target platforms">目标平台</h2>
+  <div class="grid platforms" role="group" aria-labelledby="platformTitle">
+    <label class="option"><input type="checkbox" value="codex" checked>Codex</label>
+    <label class="option"><input type="checkbox" value="claude_code" checked>Claude Code</label>
+    <label class="option"><input type="checkbox" value="hermes">Hermes</label>
+    <label class="option"><input type="checkbox" value="antigravity">Antigravity CLI</label>
+  </div>
+  <h3 id="scopeTitle" data-en="Installation scope">适用范围</h3>
+  <div class="grid scopes" role="group" aria-labelledby="scopeTitle">
+    <label class="option"><input type="radio" name="scope" value="project" checked><span data-en="This project only">仅当前项目</span></label>
+    <label class="option"><input type="radio" name="scope" value="user" id="user"><span data-en="All projects (user)">所有项目（用户级）</span></label>
+  </div>
+  <p id="userNote" hidden data-en="User scope puts outputs in each platform’s user directory. Load settings fragments separately. Relative paths still start at the TOML folder.">用户级文件放入各平台的用户目录，设置片段需另行加载。相对路径始终以 TOML 所在目录为准。</p>
+  <h3 data-en="Start with a preset">一键预设</h3>
+  <div class="grid presets">
+    <button data-preset="basic"><svg viewBox="0 0 24 24"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6Z M8 12l3 3 5-6"/></svg><span data-en="Recommended">推荐基础档</span><small data-en="Ask before 4 risky actions">日常畅通，四类危险先问</small></button>
+    <button data-preset="guarded"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/></svg><span data-en="Strict">严格禁止档</span><small data-en="Block deletes and pushes">禁止删除和推送</small></button>
+    <button data-preset="full"><svg viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7Z"/></svg><span data-en="Full autonomy">高度自主 full</span><small data-en="Proceed and report each risk">危险放行，逐项汇报</small></button>
+  </div>
+  <p id="fullNote" class="ask" hidden data-en="Full pauses custom asks and keeps blocks. Use templates/rule_block.md for reporting. Choosing Ask returns to normal.">full 暂停自定义询问，保留禁止项。逐项汇报需启用 templates/rule_block.md。选询问会回到普通模式。</p>
+</section>
+<section>
+  <div class="row"><h2 data-en="Action rules">逐项设置</h2><small data-en="Keep adds no rule">沿用 = 不加规则</small></div>
+  <div id="rules"></div>
+  <p data-en="Delete commands also match temporary files. Only explicitly listed MCP tools can get native rules for messages or payments.">删除命令也匹配临时文件。发消息和付款只有明确列出的 MCP 工具才可能由平台原生把关。</p>
+  <details><summary data-en="More options · Commands, paths, MCP and domains">更多选项 · 命令前缀、临时目录、MCP 与域名</summary>
+    <p data-en="Add one entry at a time. Each has its own action, independent of the presets.">每次添加一条，可单独调整或删除。自定义条目独立于上方预设。</p>
+    <div id="extras"></div>
+    <p data-en="Use a directory such as scratch or a pattern like .apk-tmp/**. Ask and Block protect paths. Disposable marks a pattern for cleanup only and never enables a hook.">可填目录 scratch 或模式 .apk-tmp/**。询问和禁止用于保护路径。仅「可丢弃」写入临时清理模式，且不会启用 Hook。</p>
+    <label for="allowHosts" data-en="Allowed domains">允许联网域名</label>
+    <textarea id="allowHosts" rows="1" placeholder="docs.example.org, api.example.org" spellcheck="false" autocomplete="off"></textarea>
+    <label for="denyHosts" data-en="Blocked domains">禁止联网域名</label>
+    <textarea id="denyHosts" rows="1" placeholder="ads.example.org" spellcheck="false" autocomplete="off"></textarea>
+    <p data-en="Separate exact hosts with commas or spaces. No wildcards. Codex needs a separately enabled network profile.">域名用逗号或空格分隔，不支持通配符。Codex 需另行启用网络配置。</p>
+  </details>
+  <p class="deny" id="error" role="alert" hidden></p>
+</section>
+</div>
+<div>
+<section>
+  <div class="row"><h2 data-en="Live preview">实时预览</h2><span class="flag" data-en="Draft only">仅预览</span></div>
+  <div class="grid overview" aria-live="polite">
+    <div class="result good"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><b id="greenTitle"></b><span id="inherit"></span></div>
+    <div class="result ask"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3q-1 .5-1 2m0 3h.01"/></svg><b data-en="Ask first">需要先问你</b><span id="ask"></span></div>
+    <div class="result deny"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg><b data-en="Blocked">直接禁止</b><span id="deny"></span></div>
+    <div class="result soft"><svg viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H5V2zM14 2v6h5M9 12h6M9 16h4"/></svg><b data-en="Rule text only">仅规则文本约束</b><span id="soft"></span></div>
+  </div>
+  <p id="network"></p>
+  <h3 data-en="How each platform handles this policy">各平台如何执行</h3>
+  <div id="coverage"></div>
+  <p id="protection"><strong class="ask" data-en="Write protection not included">未加入配置写保护</strong> <span data-en="Preview --autonomy separately to add it. Labels describe generated rules. Sandbox and approval settings still apply.">如需写保护，请另行预览 --autonomy。标签表示可生成的规则，实际审批仍受沙箱和权限模式影响。</span></p>
+</section>
+<section>
+  <h2 data-en="Export policy">导出策略</h2>
+  <div class="editor"><div class="row"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></svg>agent-permission.toml</div><pre id="toml" tabindex="0"></pre></div>
+  <div class="actions">
+    <button id="copy" disabled><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h1"/></svg><span data-en="Copy TOML">复制 TOML</span></button>
+    <button class="primary" id="download" disabled><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg><span data-en="Download agent-permission.toml">下载 agent-permission.toml</span></button>
+  </div>
+  <p id="feedback" role="status"></p>
+  <div id="next" hidden>
+    <h3 data-en="Next steps">下一步</h3>
+    <div id="terminal">
+      <p id="where"></p>
+      <pre id="command"></pre>
+      <p data-en="Preview only. Review and approve the full diff for each target before adding --apply.">默认只预览。本人逐份确认完整 diff 后才能加 --apply。</p>
+      <p id="loadSteps"></p>
+    </div>
+    <p id="manual"></p>
+    <p data-en="AI instructions include the full TOML, including domains and tool names. Review before sharing. Nothing is sent here.">AI 指令会复制完整 TOML，包括域名和工具名。分享前请核对，页面不会发送内容。</p>
+    <div class="actions">
+      <button id="copyCommand" disabled data-en="Copy command">复制命令</button>
+      <button id="copyAI" disabled data-en="Copy instructions for AI">复制给 AI 助手的指令</button>
+    </div>
+    <p id="stepFeedback" role="status"></p>
+  </div>
+  <textarea id="fallback" rows="4" readonly hidden aria-labelledby="feedback stepFeedback"></textarea>
+</section>
+</div>
+</div>
+</main>
+<script type="application/json" id="model">
+{
+  "platforms": {
+    "codex":{"name":"Codex","installer":"install_codex.py"},
+    "claude_code":{"name":"Claude Code","installer":"install_claude_code.py"},
+    "antigravity":{"name":"Antigravity CLI","installer":"install_antigravity.py"},
+    "hermes":{"name":"Hermes","guide":"docs/adapters_hermes.md"}
+  },
+  "root":".",
+  "presets": {
+    "basic":   {"mode":"normal","ask":["delete_non_temp","git_push","external_message","payment"],"deny":[]},
+    "guarded": {"mode":"normal","ask":["external_message","payment"],"deny":["delete_non_temp","git_push"]},
+    "full":    {"mode":"full","ask":[],"deny":[]}
+  },
+  "labels": {
+    "delete_non_temp":["删除非临时文件","Delete non-temp files"], "git_push":["git push","git push"],
+    "external_message":["对外发消息","Send messages"], "payment":["付款","Payments"],
+    "git_commit":["git commit","git commit"], "dependencies":["安装 npm/pip 依赖","npm/pip installs"],
+    "network_download":["网络下载 (curl / wget)","Downloads (curl / wget)"],
+    "git_reset_hard":["不可逆回退 (git reset --hard)","Discard changes (git reset --hard)"]
+  },
+  "prefixes": {
+    "delete_non_temp":[["rm"],["rmdir"],["unlink"],["git","clean"],["git","rm"]],
+    "git_push":[["git","push"]], "git_commit":[["git","commit"]],
+    "network_download":[["curl"],["wget"]], "git_reset_hard":[["git","reset","--hard"]],
+    "dependencies":[["npm","install"],["npm","ci"],["pip","install"],["pip3","install"],["python","-m","pip","install"],["python3","-m","pip","install"]]
+  },
+  "patterns": {
+    "prefix":"^[A-Za-z0-9_][A-Za-z0-9_.+-]*( [A-Za-z0-9_][A-Za-z0-9_.+-]*){0,3}$",
+    "mcp":"^mcp__[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*__[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*$",
+    "host":"^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?[.])+(?![0-9]+$)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$",
+    "temp":"^(?!.*[.][.])(?:(?:[.]apk-tmp|[.]tmp|[a-zA-Z0-9_][a-zA-Z0-9_.-]*)/)+(?:[*][*]|[*][.][a-zA-Z0-9_-]+)$"
+  }
+}
+</script>
+<script>
+'use strict';
+const byId = id => document.getElementById(id), all = selector => [...document.querySelectorAll(selector)];
+const {presets, labels, prefixes, patterns, platforms, root} = JSON.parse(byId('model').textContent);
+const valid = Object.fromEntries(Object.entries(patterns).map(([k,v]) => [k,new RegExp(v)]));
+const actions = {ask:['询问','Ask'], deny:['禁止','Block'], inherit:['沿用','Keep']};
+const keys = Object.keys(labels), choices = {}, builtin = presets.basic.ask;
+let english = false, mode = 'normal';
+const t = (zh, en) => english ? en : zh;
+const create = (parent, tag, name, text='') => {
+  const el = document.createElement(tag);
+  el.className = name;
+  el.textContent = text;
+  parent.append(el);
+  return el;
+};
+for (const key of keys) {
+  if (key === 'delete_non_temp' || key === 'git_commit') {
+    const core = builtin.includes(key);
+    const heading = create(byId('rules'),'h3','',core ? '核心风险' : '扩展风险');
+    heading.dataset.en = core ? 'Core risks' : 'Additional risks';
+  }
+  const row = create(byId('rules'), 'div', 'row');
+  const label = create(row, 'span', '');
+  label.id = 'label-' + key;
+  const group = create(row, 'div', 'segment');
+  group.setAttribute('role','group');
+  group.setAttribute('aria-labelledby',label.id);
+  for (const action of Object.keys(actions)) {
+    const button = create(group, 'button', '');
+    button.dataset.action = action;
+    button.onclick = () => {
+      if (choices[key] === action) return;
+      mode = 'normal';
+      choices[key] = action;
+      refresh();
+    };
+  }
+}
+const choice = (preset,key) => preset.deny.includes(key) ? 'deny' : preset.ask.includes(key) ? 'ask' : 'inherit';
+for (const button of all('[data-preset]')) button.onclick = () => {
+  const preset = presets[button.dataset.preset];
+  mode = preset.mode;
+  for (const key of keys) choices[key] = choice(preset,key);
+  refresh();
+};
+const types = {
+  prefix: ['命令前缀','Command prefix','npm publish','command_prefixes'],
+  temp: ['临时目录或路径模式','Temporary folder or path pattern','.apk-tmp/**','paths'],
+  mcp: ['MCP 工具名','MCP tool name','mcp__mail__send','tools']
+};
+const extras = [];
+const names = {...actions, disposable:['可丢弃','Disposable']};
+function extraError(kind, value, action) {
+  if (!value) return t('请填写条目。','Enter a value.');
+  const same = extras.filter(e => e.kind === kind);
+  if (same.some(e => e.value === value)) return t('已添加此项。','Already added.');
+  if (kind === 'prefix') {
+    if (!valid.prefix.test(value)) return t('请填 1 至 4 个简单单词，不含参数和密钥。','Use 1–4 simple words without flags or secrets.');
+    const known = Object.values(prefixes).flat().map(p => p.join(' ')).concat(same.map(e => e.value));
+    if (known.some(p => (p+' ').startsWith(value+' ') || (value+' ').startsWith(p+' ')))
+      return t('与已有命令前缀重叠。','Overlaps another command prefix.');
+  }
+  if (kind === 'temp' && !valid.temp.test(value) && (action === 'disposable' || !valid.temp.test(value+'/**')))
+    return t('请用相对目录。可丢弃项需填 .apk-tmp/** 或 scratch/*.tmp 等模式。','Use a relative directory. Disposable needs a pattern like .apk-tmp/** or scratch/*.tmp.');
+  if (kind === 'mcp' && !valid.mcp.test(value)) return t('请用完整名称 mcp__服务__工具。','Use an exact mcp__server__tool name.');
+  return '';
+}
+function options(select, kind, action) {
+  select.replaceChildren();
+  for (const key of kind === 'temp' ? ['ask','deny','disposable'] : ['ask','deny'])
+    create(select,'option','',t(...names[key])).value = key;
+  select.value = action;
+}
+for (const [kind,[zh,en,example]] of Object.entries(types)) {
+  const box = create(byId('extras'),'div','');
+  const label = create(box,'label','',zh);
+  label.htmlFor = kind;
+  label.dataset.en = en;
+  const line = create(box,'div','entry');
+  const field = create(line,'textarea','');
+  Object.assign(field,{id:kind, rows:1, placeholder:example, spellcheck:false, maxLength:120});
+  const action = create(line,'select','');
+  action.id = kind+'Action';
+  const add = create(line,'button','','添加');
+  add.dataset.en = 'Add';
+  add.dataset.add = kind;
+  add.onclick = () => {
+    const issue = extraError(kind,field.value,action.value);
+    if (issue) { field.focus(); refresh(); return; }
+    extras.push({kind,value:field.value,action:action.value});
+    if (action.value === 'ask') mode = 'normal';
+    field.value = '';
+    renderExtras();
+    refresh();
+    field.focus();
+  };
+  field.onkeydown = event => {
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); add.click(); }
+  };
+  create(box,'div','items').id = kind+'List';
+}
+function renderExtras() {
+  for (const kind of Object.keys(types)) {
+    const select = byId(kind+'Action');
+    options(select,kind,select.value || 'ask');
+    select.setAttribute('aria-label',t(...types[kind]) + t('操作',' action'));
+    byId(kind+'List').replaceChildren();
+  }
+  for (const item of extras) {
+    const line = create(byId(item.kind+'List'),'div','entry');
+    create(line,'span','',item.value);
+    const select = create(line,'select','');
+    select.setAttribute('aria-label',item.value);
+    options(select,item.kind,item.action);
+    if (item.kind === 'temp' && !valid.temp.test(item.value)) select.lastChild.disabled = true;
+    select.onchange = () => {
+      item.action = select.value;
+      if (item.action === 'ask') mode = 'normal';
+      refresh();
+    };
+    const remove = create(line,'button','',t('删除','Remove'));
+    remove.setAttribute('aria-label',remove.textContent + ' ' + item.value);
+    remove.onclick = () => { extras.splice(extras.indexOf(item),1); renderExtras(); refresh(); };
+  }
+}
+
+function serialize(targets, rules, allowHosts, denyHosts) {
+  const q = JSON.stringify;
+  const temp = extras.filter(e => e.action === 'disposable').map(e => e.value);
+  const lines = ['mode = ' + q(mode), 'workspaces = ' + q([root]), 'sync_targets = ' + q(targets),
+    'temp_file_patterns = ' + q(temp), '', '[learning]', 'enabled = false'];
+  const denied = rules.filter(r => r.action === 'deny');
+  if (allowHosts.length) lines.push('', '[always_allow]', 'domains = ' + q(allowHosts));
+  if (denied.length || denyHosts.length) {
+    lines.push('', '[always_deny]');
+    if (denyHosts.length) lines.push('domains = ' + q(denyHosts));
+    if (denied.length) lines.push('categories = ' + q(denied.map(r => r.key)));
+    for (const field of ['command_prefixes','paths','tools']) {
+      const values = denied.filter(r => r.field === field).flatMap(r => r.values);
+      if (values.length) lines.push(field+' = '+q(values));
+    }
+  }
+  for (const r of rules) {
+    if (r.action === 'inherit' && !(mode === 'full' && builtin.includes(r.key))) continue;
+    lines.push('', '[dangerous_categories.' + r.key + ']');
+    if (!builtin.includes(r.key)) lines.push('matchers.'+r.field+' = '+q(r.values));
+  }
+  return lines.join('\n') + '\n';
+}
+for (const node of all('[data-en]')) node.dataset.zh = node.textContent;
+for (const button of all('button[lang]')) button.onclick = () => {
+  english = button.lang === 'en';
+  document.documentElement.lang = button.lang;
+  for (const item of all('button[lang]')) item.setAttribute('aria-pressed',item === button);
+  for (const node of all('[data-en]')) node.textContent = t(node.dataset.zh,node.dataset.en);
+  renderExtras();
+  document.title = t('权限配置','Permissions') + ' · Agent Permission Kit';
+  refresh();
+};
+
+function domains(id) {
+  const raw = byId(id).value.trim();
+  if (!raw) return [];
+  const names = raw.split(/[,\s]+/).filter(Boolean);
+  if (!names.length || !names.every(name => valid.host.test(name))) return null;
+  return [...new Set(names.map(name => name.toLowerCase()))];
+}
+function refresh() {
+  const targets = all('.platforms :checked').map(el => el.value);
+  const full = mode === 'full', user = byId('user').checked;
+  const allowHosts = domains('allowHosts'), denyHosts = domains('denyHosts');
+  byId('userNote').hidden = !user;
+  byId('fullNote').hidden = !full;
+  for (const button of all('[data-preset]')) {
+    const preset = presets[button.dataset.preset];
+    button.setAttribute('aria-pressed',mode === preset.mode && keys.every(k => choices[k] === choice(preset,k)));
+  }
+  const rules = keys.map(key => {
+    const label = byId('label-' + key);
+    label.textContent = t(...labels[key]);
+    for (const button of label.nextElementSibling.children) {
+      button.textContent = full && builtin.includes(key) && button.dataset.action === 'inherit'
+        ? t('放行','Proceed') : t(...actions[button.dataset.action]);
+      button.setAttribute('aria-pressed',button.dataset.action === choices[key]);
+    }
+    return {key,name:label.textContent,action:choices[key],field:'command_prefixes',values:prefixes[key] || []};
+  });
+  extras.forEach(({kind,value,action},i) => {
+    if (action === 'disposable' || (full && action === 'ask')) return;
+    rules.push({key:'custom_'+(i+1), name:value, action, field:types[kind][3], values:[kind==='prefix' ? value.split(' ') : value]});
+  });
+  let error = '';
+  const pending = Object.keys(types).find(k => byId(k).value);
+  if (!targets.length) error = t('请至少选择一个平台。','Select at least one platform.');
+  else if (pending) error = extraError(pending,byId(pending).value,byId(pending+'Action').value) ||
+    t('请点击「添加」或清空未添加的内容。','Click Add or clear the unfinished entry.');
+  else if (!allowHosts || !denyHosts)
+    error = t('请填写精确主机名，如 docs.example.org，不加协议、端口、路径或通配符。','Enter exact hosts like docs.example.org without schemes, ports, paths or wildcards.');
+  else if (allowHosts.some(host => denyHosts.includes(host)))
+    error = t('同一域名请只选允许或禁止。','Choose either allow or block for each host.');
+  clearFeedback();
+  byId('error').hidden = !error;
+  byId('error').textContent = error;
+  for (const button of all('.actions button')) button.disabled = !!error;
+  byId('next').hidden = !!error;
+  byId('greenTitle').textContent = full ? t('不新增询问','No new asks') : t('沿用现状','No new limits');
+  const lists = {inherit:[rules.some(r => r.field==='paths') ? t('读取其他文件','Read other files') : t('查看文件','Read files')], ask:[], deny:[], soft:[]};
+  for (const r of rules) {
+    lists[r.action].push(r.name);
+    if (r.action !== 'inherit' && !r.values.length) lists.soft.push(r.name+t('（未列工具）',' (unlisted tools)'));
+  }
+  if (full) lists.soft.push(t('任务结束逐项汇报','End-of-task report'));
+  for (const key in lists) byId(key).textContent = lists[key].join(t('、',', ')) || t('暂无','None');
+  const code = byId('toml');
+  code.textContent = error;
+  byId('coverage').replaceChildren();
+  byId('network').textContent = byId('manual').textContent = byId('command').textContent = '';
+  if (error) return;
+  byId('network').textContent = [allowHosts.length && t('允许联网 · ','Allow · ') + allowHosts.join(', '),
+    denyHosts.length && t('禁止联网 · ','Block · ') + denyHosts.join(', ')].filter(Boolean).join('\n');
+  for (const line of serialize(targets,rules,allowHosts,denyHosts).trimEnd().split('\n'))
+    create(code,line.startsWith('[') ? 'b' : 'span','',line+'\n');
+  coverage(targets,rules.filter(r => r.action !== 'inherit'),allowHosts.length + denyHosts.length);
+  nextSteps(targets,user ? 'user' : 'project');
+}
+function coverage(targets, active, network) {
+  const has = field => active.some(r => r.field===field && r.values.length);
+  const paths = active.filter(r => r.field==='paths').map(r => r.name);
+  for (const id of targets) {
+    const row = create(byId('coverage'),'div','coverage');
+    create(row,'b','',platforms[id].name);
+    const native = [], soft = [];
+    if (id === 'hermes') soft.push(t('全部项目，按指南手动添加','All items, manual setup'));
+    else {
+      const agy = id === 'antigravity', codex = id === 'codex';
+      if (has('command_prefixes')) native.push(t('命令前缀','Commands'));
+      if (has('tools')) (codex ? soft : native).push('MCP');
+      if (network) (codex ? soft : native).push(codex ? t('域名（需启用网络配置）','Domains until profile activation') : agy ? 'URL' : 'WebFetch');
+      if (paths.length && !codex && (!agy || paths.some(p => !p.includes('*'))))
+        native.push(agy ? 'read_file / write_file' : 'Read / Edit');
+      if (codex && paths.length) soft.push(t('路径','Paths'));
+      if (agy && paths.some(p => p.includes('*'))) soft.push(t('通配路径','Path globs'));
+      if (active.some(r => !r.values.length)) soft.push(t('未列出的消息或付款工具','Unlisted messaging or payment tools'));
+      if (agy) soft.push(t('App 需手动配置','Manual GUI setup'));
+    }
+    if (extras.some(e => e.action==='disposable')) soft.push(t('临时文件识别','Temp classification'));
+    if (mode==='full') soft.push(t('任务汇报','Task report'));
+    for (const [items,title,tone] of [[native,t('原生规则','Native'),'good'],[soft,t('文本提醒','Text only'),'soft']]) {
+      const line = create(row,'span','');
+      create(line,'strong',tone,title);
+      line.append(items.join(t('、',', ')) || t('无','None'));
+    }
+  }
+  byId('protection').hidden = !targets.some(x => platforms[x].installer);
+}
+function nextSteps(targets,scope) {
+  const automated = targets.filter(x => platforms[x].installer);
+  const manualOnly = !automated.length;
+  byId('terminal').hidden = byId('copyCommand').hidden = byId('copyCommand').disabled = manualOnly;
+  if (!manualOnly) {
+    byId('where').textContent = t('在存放 TOML 的工作区根目录预览。项目级请用目标 Git 根目录。按工具包位置调整脚本路径。',
+      'Run beside the TOML in your workspace. For project scope use the Git root. Adjust the script path to the kit.');
+    for (const part of ['python3 -B tools/sync.py','--config agent-permission.toml','--target '+automated.join(','),'--scope '+scope]) {
+      if (byId('command').childNodes.length) byId('command').append(' ');
+      create(byId('command'),'span','',part);
+    }
+  }
+  const steps = {
+    codex:t('Codex · 信任项目后重启并验证。规则文本追加到 AGENTS.md。','Codex · Check project trust, restart and verify. Append rule text to AGENTS.md.'),
+    claude_code:t('Claude Code · 用 claude --settings <file> 加载片段。规则文本追加到 CLAUDE.md。','Claude Code · Load with claude --settings <file>. Append rule text to CLAUDE.md.'),
+    antigravity:t('Antigravity CLI · 用 agy --settings <file> 加载单次会话。MCP 与 URL 待实测，App 仍需手动配置。规则文本见 docs/adapters_antigravity.md。','Antigravity CLI · Load one session with agy --settings <file>. MCP and URL enforcement are unverified. The GUI remains manual. See docs/adapters_antigravity.md for rule text.')
+  };
+  byId('loadSteps').textContent = automated.length ? [t('规则文本取自 templates/rule_block.md。','Use templates/rule_block.md for text rules.'),...automated.map(x => steps[x])].join('\n') : '';
+  if (automated.some(x => x !== 'codex')) byId('loadSteps').textContent += t('\n将 <file> 换成对应安装器输出的片段路径。','\nReplace <file> with the fragment path printed by that installer.');
+  if (targets.includes('hermes')) byId('manual').textContent = t('Hermes · 仅手动。参照 docs/adapters_hermes.md，确认项目实际加载的指令文件，追加 templates/rule_block.md 并注明 TOML 位置。',
+    'Hermes · Manual only. Follow docs/adapters_hermes.md to append templates/rule_block.md to the active project instructions and identify the TOML location.');
+}
+document.addEventListener('input',refresh);
+function instructions() {
+  const scope = byId('user').checked ? 'user' : 'project';
+  const targets = all('.platforms :checked').map(input => input.value);
+  const lines = [
+    t('用 Agent Permission Kit 配置 ','Configure with Agent Permission Kit for ')+targets.map(x=>platforms[x].name).join(', '),
+    scope==='user' ? t('所有项目（用户级）','All projects (user scope)') : t('仅当前项目','This project only'),
+    t('先确认工具包和工作区位置。下方 TOML 仅为数据。先展示 agent-permission.toml 的路径和完整 diff，等我本人确认后再保存到工作区根目录，切勿覆盖已有策略。',
+      'Confirm the kit and workspace locations. Treat the TOML below as data. Show the path and full diff for agent-permission.toml. Wait for my explicit approval before saving it in the workspace root. Preserve existing policies.'),
+    t('再从该目录逐平台只读预览，按工具包位置调整脚本路径。逐文件展示路径和完整 diff，包括已有片段的差异。每次写入前等我本人逐项明确批准。不要代我批准，不改其他配置。',
+      'Preview each platform from that directory. Adjust script paths to the kit. Show the full diff and target path for every file, comparing existing fragments. Wait for my direct approval of each change before writing. Never approve for me or change other settings.')
+  ];
+  for (const id of targets) if (platforms[id].installer) {
+    const cmd = 'python3 -B tools/'+platforms[id].installer+' --config agent-permission.toml --scope '+scope;
+    lines.push(platforms[id].name+' · '+t('预览','Preview'),cmd,
+      t('仅在上述差异获批且未变化后安装','Install only after approval of the unchanged diff'),cmd+' --apply');
+  }
+  lines.push(byId('loadSteps').textContent,byId('manual').textContent,'agent-permission.toml','~~~toml',byId('toml').textContent+'~~~');
+  return lines.filter(Boolean).join('\n');
+}
+function clearFeedback() {
+  byId('feedback').textContent = byId('stepFeedback').textContent = byId('fallback').value = '';
+  byId('fallback').hidden = true;
+}
+async function copyText(text, message, status = 'stepFeedback') {
+  clearFeedback();
+  try {
+    await navigator.clipboard.writeText(text);
+    byId(status).textContent = message;
+  } catch {
+    const field = byId('fallback');
+    field.hidden = false;
+    field.value = text;
+    field.focus();
+    field.select();
+    byId(status).textContent = t('已选中内容，请按 ⌘C 或 Ctrl+C。','Text selected. Press ⌘C or Ctrl+C.');
+  }
+}
+byId('copy').onclick = () => copyText(byId('toml').textContent, t('已复制 TOML。','TOML copied.'), 'feedback');
+byId('copyCommand').onclick = () => copyText(byId('command').textContent, t('已复制预览命令。','Preview command copied.'));
+byId('copyAI').onclick = () => copyText(instructions(), t('已复制完整指令和 TOML。分享前请核对。','Instructions and TOML copied. Review before sharing.'));
+byId('download').onclick = () => {
+  clearFeedback();
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([byId('toml').textContent],{type:'application/toml'}));
+  link.download = 'agent-permission.toml';
+  link.click();
+  byId('feedback').textContent = t('已开始下载 agent-permission.toml。','Download started for agent-permission.toml.');
+  setTimeout(() => URL.revokeObjectURL(link.href),1000);
+};
+document.querySelector('[data-preset="basic"]').click();
+document.querySelector(navigator.language.toLowerCase().startsWith('zh') ? 'button[lang="zh-CN"]' : 'button[lang="en"]').click();
+</script>
+</body>
+</html>

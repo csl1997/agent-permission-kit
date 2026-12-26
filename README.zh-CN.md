@@ -24,21 +24,15 @@ Claude Code 和 Antigravity 可以把类别 `matchers` 里列出的 MCP 工具�
 
 ## 快速开始
 
-**在 Codex 对话中**，可以直接说「帮我把这个工具包配置到当前项目。先展示两份完整差异，每个文件都等我确认后再写入。」详见[对话安装](docs/adapters_codex.md#chat-setup)。
+**双击本地的[离线可视化配置页](docs/configurator.html)**，一次选好平台、范围和规则。下载 `agent-permission.toml`，或复制完整指令给 AI 助手。指令包含策略全文，请核对后再分享。
 
-**在终端中（仅 Codex）**，使用 Python 3.11+ 在工具包目录运行以下命令，将 `<repo>` 换成目标 Git 项目路径。
+**命令行方式** · 使用 Python 3.11+。运行安装器前，将下载的策略或[示例](templates/agent-permission.example.toml)副本保存为目标 Git 根目录的 `agent-permission.toml`，设置 `workspaces = ["."]`，在该目录运行。将 `<kit>` 换成工具包目录。
 
-```sh
-python3 -B tools/setup_codex.py --lang zh --project "<repo>"
-```
+- **Codex** · 运行 `python3 -B "<kit>/tools/setup_codex.py" --project "<repo>" --lang zh`，选 1 使用向导，选 2 [只读体检](docs/adapters_codex.md#review-existing-rules)。已有 TOML 时运行 `python3 -B "<kit>/tools/install_codex.py" --config agent-permission.toml`。详见[对话安装](docs/adapters_codex.md#chat-setup)与[生效验证](docs/adapters_codex.md#5-verify-the-trial)。
+- **Claude Code** · 用 `python3 -B "<kit>/tools/install_claude_code.py" --config agent-permission.toml` 预览，安装后用 `claude --settings <file>` 加载片段。[离线体检](docs/adapters_claude_code.md#offline-rule-review)命令为 `python3 -B "<kit>/tools/review_claude_code.py" --project "<repo>" --lang zh`，仅静态检查，未真机实测。
+- **Antigravity CLI** · 用 `python3 -B "<kit>/tools/install_antigravity.py" --config agent-permission.toml` 预览。可选的 `--autonomy` 与图形界面手动设置见[指南](docs/adapters_antigravity.md)。安装后用 `agy --settings <file>` 加载到当前会话。
 
-选 **2** 可[只读体检已有规则](docs/adapters_codex.md#review-existing-rules)。首次配置选 **1**，选择「仅当前项目」或「所有项目」，再选预设或直接描述偏好。默认仅预览，不写入文件。核对两个路径和完整差异后，加 `--apply` 重新运行，由本人分别输入 `SAVE` 保存策略、`INSTALL` 安装规则。重启 Codex 后[验证是否生效](docs/adapters_codex.md#5-verify-the-trial)。
-
-**Claude Code** · 运行 `python3 -B tools/review_claude_code.py --project "<repo>" --lang zh` 可[离线体检已有规则](docs/adapters_claude_code.md#offline-rule-review)（只读静态分析，未真机实测）。
-
-**Antigravity CLI** · 先将 `templates/agent-permission.example.toml` 复制到目标项目根目录为 `agent-permission.toml`（把 `workspaces` 改为 `["."]`），在目标项目中运行 `python3 -B <kit>/tools/install_antigravity.py --config agent-permission.toml --autonomy` 预览，确认完整差异后再加 `--apply`，然后用输出的 `agy --settings ...` 命令加载；详见 [Antigravity 指南](docs/adapters_antigravity.md)。
-
-手动配置或使用其他平台时，从[示例策略](templates/agent-permission.example.toml)开始，按上表对应的指南操作。
+[多平台同步](docs/sync.md)可运行 `python3 -B "<kit>/tools/sync.py" --config agent-permission.toml --target codex,claude_code,antigravity`。默认只预览。本人逐份审阅并确认完整差异后，再加 `--apply`。Codex 向导另需分别输入 `SAVE` 和 `INSTALL`。[Hermes](docs/adapters_hermes.md) 仍需手动配置。
 
 ## 能做与不能做
 

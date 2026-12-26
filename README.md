@@ -46,37 +46,28 @@ nothing is listed, only the rule text applies.
 
 ## Quick start
 
-**In Codex chat**, ask “Help me set up this kit for my project. Show both
-diffs and wait for my approval of each file.” See [chat setup](docs/adapters_codex.md#chat-setup).
+**[Open the offline configurator](docs/configurator.html)** by double-clicking the local file.
+Choose platforms, scope and rules. Download `agent-permission.toml` or copy the complete
+instructions for your assistant. The clipboard includes the policy. Review it before sharing.
 
-**In a terminal (Codex)**, run this preview from the kit directory with Python 3.11+.
-Replace `<repo>` with your Git project path.
+**Command line** · Use Python 3.11+. For the installer commands below, put the downloaded
+policy or a copy of the [example](templates/agent-permission.example.toml) in your target
+Git root, set `workspaces = ["."]` and run there. Replace `<kit>` with the kit directory.
 
-```sh
-python3 -B tools/setup_codex.py --project "<repo>"
-```
+- **Codex** · Run `python3 -B "<kit>/tools/setup_codex.py" --project "<repo>"`
+  for the wizard (1) or a [read-only review](docs/adapters_codex.md#review-existing-rules) (2).
+  For an existing TOML use `python3 -B "<kit>/tools/install_codex.py" --config agent-permission.toml`.
+  See [chat setup](docs/adapters_codex.md#chat-setup) and [verification](docs/adapters_codex.md#5-verify-the-trial).
+- **Claude Code** · Preview with `python3 -B "<kit>/tools/install_claude_code.py" --config agent-permission.toml`.
+  Load the installed fragment with `claude --settings <file>`. The [offline review](docs/adapters_claude_code.md#offline-rule-review)
+  (`python3 -B "<kit>/tools/review_claude_code.py" --project "<repo>"`) is static and has not been tested in a live session.
+- **Antigravity CLI** · Preview with `python3 -B "<kit>/tools/install_antigravity.py" --config agent-permission.toml`.
+  The [guide](docs/adapters_antigravity.md) covers optional `--autonomy` and the manual GUI setup.
+  Load the installed fragment for one session with `agy --settings <file>`.
 
-Choose **2** for a [read-only rule review](docs/adapters_codex.md#review-existing-rules).
-For setup, choose **1**, select this project or all projects, then pick a
-preset or describe your preferences. Preview writes nothing. Check both paths and diffs.
-To install, rerun with `--apply` and personally confirm the policy with
-`SAVE` and the rules with `INSTALL`. Restart Codex and
-[verify the setup](docs/adapters_codex.md#5-verify-the-trial).
-
-**Claude Code** · [Review existing rules offline](docs/adapters_claude_code.md#offline-rule-review)
-with `python3 -B tools/review_claude_code.py --project "<repo>"`. This read-only
-static check has yet to be tested in a Claude Code session.
-
-**Antigravity CLI** · Copy `templates/agent-permission.example.toml` to
-`agent-permission.toml` at your target project root (set `workspaces = ["."]`),
-then preview from that project with
-`python3 -B <kit>/tools/install_antigravity.py --config agent-permission.toml --autonomy`.
-After reviewing and approving the change, rerun with `--apply` and load it with
-the printed `agy --settings ...` command. See the
-[Antigravity guide](docs/adapters_antigravity.md).
-
-For manual setup or another platform, start with the [example policy](templates/agent-permission.example.toml)
-and follow the platform guide above.
+[Sync several platforms](docs/sync.md) with `python3 -B "<kit>/tools/sync.py" --config agent-permission.toml --target codex,claude_code,antigravity`.
+Preview first. Review and personally approve the complete diff for each file before adding
+`--apply`. The Codex wizard also asks for `SAVE` and `INSTALL`. [Hermes](docs/adapters_hermes.md) uses manual setup.
 
 ## What it can and cannot do
 
