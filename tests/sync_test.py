@@ -168,6 +168,36 @@ class SyncTest(unittest.TestCase):
         self.config('sync_targets = ["claude_code", "hermes", "antigravity", "codex"]')
         self.assert_ok(self.run_sync(), ["claude_code", "hermes", "antigravity", "codex"], (3, 0, 1))
 
+    def test_starter_generates_six_command_checks_with_and_without_autonomy(self):
+        starter = (ROOT / "templates" / "agent-permission.starter.toml").read_bytes()
+        self.config_path.write_bytes(starter)
+        commands = ("rm", "rmdir", "unlink", "git clean", "git rm", "git push")
+        for target in INSTALLERS:
+            for flags in ((), ("--autonomy",)):
+                with self.subTest(target=target, flags=flags):
+                    proc = self.run_tool(ROOT / "tools" / f"generate_{target}.py", *flags)
+                    self.assertEqual(0, proc.returncode, proc.stderr)
+                    out = self.decoded(proc.stdout)
+                    if target == "codex":
+                        data = tomllib.loads(self.block_body(out, "TOML SNIPPET"))
+                        profile = data["permissions"]["agent_permission_kit"]
+                        self.assertEqual({"enabled": True}, profile["network"])
+                        self.assertNotIn("network_proxy", data.get("features", {}))
+                        self.assertIn(str(self.tmp), profile["workspace_roots"])
+                        rules = self.block_body(out, "RULES").splitlines()
+                        self.assertCountEqual(
+                            [f'prefix_rule(pattern = {json.dumps(cmd.split())}, decision = "prompt")'
+                             for cmd in commands],
+                            [line for line in rules if line.startswith("prefix_rule(")],
+                        )
+                    else:
+                        perms = json.loads(self.block_body(out, "JSON SNIPPET"))["permissions"]
+                        fmt = "Bash({} *)" if target == "claude_code" else "command({})"
+                        self.assertCountEqual([fmt.format(cmd) for cmd in commands], perms["ask"])
+                        self.assertFalse(perms["allow"])
+                    self.assertEqual(starter, self.config_path.read_bytes())
+                    self.assert_untouched()
+
     def test_network_modes_across_installers(self):
         base = 'mode = "normal"\nworkspaces = ["."]\nsync_targets = ["codex","claude_code","antigravity"]\n'
         for mode in (None, "unrestricted", "allowlist", "offline"):

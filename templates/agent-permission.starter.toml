@@ -1,0 +1,17 @@
+# Save as agent-permission.toml in your project root. "." means this file's folder.
+# For user scope, use ~/.config/agent-permission/agent-permission.toml
+# and replace "." with your actual project roots.
+# See templates/agent-permission.example.toml for all options.
+mode = "normal"
+workspaces = ["."]
+# Optional sync_targets goes here. List only platforms you chose.
+
+[network]
+mode = "unrestricted"
+
+# Command rules also ask about deleting temporary files.
+# Messages and payments need written instructions or matching tool rules.
+[dangerous_categories.delete_non_temp]
+[dangerous_categories.git_push]
+[dangerous_categories.external_message]
+[dangerous_categories.payment]

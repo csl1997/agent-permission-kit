@@ -53,11 +53,11 @@ instructions. They include the full policy, so review them before sharing.
 If you already have a `[network]` table, [set its mode](policy/POLICY.md#network-access)
 before upgrading. The new default is `unrestricted`.
 
-**Command line** · Use Python 3.11+. Save the download or [example](templates/agent-permission.example.toml)
-as `agent-permission.toml` with `workspaces = ["."]` in your target Git root (`<repo>`) and run there.
-Use the kit folder's absolute path for `<kit>`. In copied commands, change
-`tools/sync.py` to `"<kit>/tools/sync.py"`. The examples default to project scope. For user
-scope, keep `--scope user` from the configurator.
+**Command line** · With Python 3.11+, save the download or [starter](templates/agent-permission.starter.toml)
+as `agent-permission.toml` in your Git root (`<repo>`). Run there with `workspaces = ["."]`.
+See [all options](templates/agent-permission.example.toml).
+Use the kit’s absolute path for `<kit>`. Replace `tools/sync.py` with `"<kit>/tools/sync.py"`.
+Project scope is the default. Keep `--scope user` for user scope.
 
 - **Codex** · Run `python3 -B "<kit>/tools/setup_codex.py" --project "<repo>"`
   for the wizard (1) or a [read-only review](docs/adapters_codex.md#review-existing-rules) (2).

@@ -23,6 +23,7 @@ import tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEMPLATE = "templates/agent-permission.example.toml"
+STARTER = "templates/agent-permission.starter.toml"
 POLICY = "policy/POLICY.md"
 RULE_BLOCK = "templates/rule_block.md"
 LICENSE = "LICENSE"
@@ -36,6 +37,7 @@ FILES = (
     LICENSE,
     POLICY,
     TEMPLATE,
+    STARTER,
     RULE_BLOCK,
     "docs/threat_model.md",
     "docs/adapters_codex.md",
@@ -289,6 +291,7 @@ DOCS = (
     POLICY,
     RULE_BLOCK,
     TEMPLATE,
+    STARTER,
     "docs/threat_model.md",
     "docs/adapters_codex.md",
     "docs/adapters_claude_code.md",
@@ -444,6 +447,7 @@ SKILL_TRIGGERS = {
     "explaining existing permissions": re.compile(r"\bexplain\w*\b[^.]*\bexisting permissions\b", _DOC),
 }
 SKILL_LINK_TARGETS = (
+    STARTER,
     POLICY,
     "docs/sync.md",
     "docs/adapters_codex.md",
@@ -1084,6 +1088,23 @@ def validate_template(text):
     return errors
 
 
+def validate_starter(text):
+    """Keep the starter minimal. Only the reference template uses FIELD_CHECKS."""
+    try:
+        data = tomllib.loads(text)
+    except (ValueError, RecursionError):
+        return [f"{STARTER}: {MALFORMED}"]
+    expected = {
+        "mode": "normal",
+        "workspaces": ["."],
+        "network": {"mode": "unrestricted"},
+        "dangerous_categories": {category: {} for category in DANGEROUS_CATEGORIES},
+    }
+    if data != expected:
+        return [f"{STARTER}: expected only normal mode, project root, unrestricted network and four built-ins"]
+    return []
+
+
 def shared_block(text, start_marker=SHARED_START, end_marker=SHARED_END):
     start = text.find(start_marker)
     if start < 0:
@@ -1339,6 +1360,8 @@ def run(root=ROOT):
         errors.extend(scan_privacy(rel, text))
     if contents.get(TEMPLATE) is not None:
         errors.extend(validate_template(contents[TEMPLATE]))
+    if contents.get(STARTER) is not None:
+        errors.extend(validate_starter(contents[STARTER]))
     errors.extend(check_guidance(contents))
     return errors, len(contents)
 

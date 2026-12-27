@@ -223,6 +223,7 @@ SKILL_DESCRIPTION = (
 )
 SKILL_FRONT = f"name: agent-permission\ndescription: {SKILL_DESCRIPTION}\n"
 SKILL_LINK_TARGETS = (
+    "templates/agent-permission.starter.toml",
     "policy/POLICY.md",
     "docs/sync.md",
     "docs/adapters_codex.md",
@@ -620,6 +621,41 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertIn("tests/check_public_files.py", C.FILES)
         self.assertIn(".github/workflows/ci.yml", C.FILES)
         self.assertIn("LICENSE", C.FILES)
+
+    def test_starter_is_minimal_and_linked(self):
+        self.assertEqual("templates/agent-permission.starter.toml", C.STARTER)
+        self.assertIn(C.STARTER, C.FILES)
+        self.assertIn(C.STARTER, C.DOCS)
+        text = self.repo_text(C.STARTER)
+        self.assertLessEqual(len(text.splitlines()), 20)
+        self.assertEqual([], C.validate_starter(text))
+        for hint in ("~/.config/agent-permission/agent-permission.toml", "sync_targets", C.TEMPLATE):
+            self.assertIn(hint, text)
+        for readme in C.READMES:
+            for path in (C.STARTER, C.TEMPLATE):
+                self.assertIn(f"]({path})", self.repo_text(readme))
+
+    def test_starter_rejects_drift_without_echoing_values(self):
+        text = self.repo_text(C.STARTER)
+        for index, changed in enumerate((
+            text.replace('"normal"', '"full"'),
+            text.replace('["."]', '["~/"]'),
+            text.replace('"unrestricted"', '"offline"'),
+            text.replace("[dangerous_categories.payment]", ""),
+            text + "matchers = {}\n",
+            "learned_rules = []\n" + text,
+            'sync_targets = ["codex"]\n' + text,
+            'private_marker = "private_value"\n' + text,
+            text + "[private_marker",
+        )):
+            with self.subTest(case=index):
+                self.assertNotEqual(text, changed)
+                errors = C.validate_starter(changed)
+                self.assertTrue(errors)
+                self.assertTrue(all(e.startswith(C.STARTER) and "private_" not in e for e in errors))
+        status, _, stderr, _ = self.run_cli_with_guide_lines(C.STARTER, ["matchers = {}"])
+        self.assertEqual(1, status)
+        self.assertIn(C.STARTER, stderr)
 
     def test_template_is_toml(self):
         self.assertTrue(T.endswith(".toml"), T)
@@ -1848,7 +1884,21 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertIn("tests/generate_antigravity_test.py", C.FILES)
         self.assertIn("docs/configurator.html", C.FILES)
         self.assertIn("tests/configurator_test.py", C.FILES)
-        self.assertEqual(57, len(C.FILES))
+        self.assertEqual(58, len(set(C.FILES)))
+        self.assertEqual(58, len(C.FILES))
+
+    def test_first_setup_guidance(self):
+        front, body = self.skill_parts()
+        description = front.split("description: ", 1)[1].splitlines()[0]
+        for item in ("first-time", "Codex", "Claude Code", "Antigravity", "Hermes"):
+            self.assertIn(item, description)
+        guide = C.prose(body)
+        for phrase in ("Inherit existing rules and tools by default", "Skip the full reference and guides",
+                       "one round of 2–3 plain-language questions", "~/.config/agent-permission/agent-permission.toml",
+                       "`--draft-stdin`", "skip the wizard", "previewed, written, loaded and verified"):
+            self.assertIn(phrase, guide)
+        self.assertLess(guide.index("3–5 plain-language sentences"), guide.index("show the full diff of"))
+        self.assertLess(guide.index(C.STARTER), guide.index(C.POLICY))
 
     def test_repository_skill_passes(self):
         self.assertEqual([], C.check_skill(self.repo_text(SKILL)))
