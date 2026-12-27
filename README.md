@@ -50,6 +50,8 @@ nothing is listed, only the rule text applies.
 In the kit folder, double-click [`docs/configurator.html`](docs/configurator.html) to open the offline configurator.
 Choose platforms, scope and rules, then download `agent-permission.toml` or copy the assistant
 instructions. They include the full policy, so review them before sharing.
+If you already have a `[network]` table, [set its mode](policy/POLICY.md#network-access)
+before upgrading. The new default is `unrestricted`.
 
 **Command line** · Use Python 3.11+. Save the download or [example](templates/agent-permission.example.toml)
 as `agent-permission.toml` with `workspaces = ["."]` in your target Git root (`<repo>`) and run there.

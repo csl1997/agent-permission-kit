@@ -168,13 +168,36 @@ class SyncTest(unittest.TestCase):
         self.config('sync_targets = ["claude_code", "hermes", "antigravity", "codex"]')
         self.assert_ok(self.run_sync(), ["claude_code", "hermes", "antigravity", "codex"], (3, 0, 1))
 
-    def test_invalid_policy_fails_both_installers_before_writing(self):
+    def test_network_modes_across_installers(self):
+        base = 'mode = "normal"\nworkspaces = ["."]\nsync_targets = ["codex","claude_code","antigravity"]\n'
+        for mode in (None, "unrestricted", "allowlist", "offline"):
+            with self.subTest(mode=mode):
+                text = base + (f'[network]\nmode = "{mode}"\n' if mode else "")
+                if mode == "allowlist":
+                    text += 'allowed_domains = ["api.example.org"]\n'
+                self.config_path.write_text(text, encoding="utf-8")
+                proc = self.run_sync("--autonomy")
+                self.assert_ok(proc, ["codex", "claude_code", "antigravity"], (3, 0, 0))
+                self.assertEqual(3, proc.stdout.count(b"network: " + (mode or "unrestricted").encode()))
+                self.assertEqual(mode == "allowlist", b"network_proxy = true" in proc.stdout)
+                self.assertEqual(mode == "allowlist", b'"allowedDomains"' in proc.stdout)
+                self.assertEqual(mode == "allowlist", b"read_url(api.example.org)" in proc.stdout)
+                self.assertIn(b"enabled = false" if mode == "offline" else b"enabled = true", proc.stdout)
+                self.assert_untouched()
+
+    def test_invalid_policy_fails_all_installers_before_writing(self):
         base = 'mode = "normal"\nworkspaces = ["."]\n'
         cases = {
             "category typo": (base + '[dangerous_category.git_push]\n', "dangerous_categories"),
             "deny typo": (base + '[always_denyy]\ncommand_prefixes = [["fakecli"]]\n', "always_deny"),
             "unknown": (base + 'private_marker = "private_value"\n', "top-level"),
             "empty roots": ('mode = "normal"\nworkspaces = []\n', "workspaces"),
+            "implicit offline": (base + '[network]\nallowed_domains = []\n', "network.mode"),
+            "empty allowlist": (base + '[network]\nmode = "allowlist"\n', "offline or unrestricted"),
+            "offline allow": (base + '[network]\nmode = "offline"\n[always_allow]\ndomains = ["example.org"]\n',
+                              "always_allow.domains"),
+            "unrestricted allow": (base + '[network]\nmode = "unrestricted"\nallowed_domains = ["example.org"]\n',
+                                   "allowlist"),
             "network typo": (base + '[network]\nallowed_domain = []\n', "network"),
         }
         for value in ("-1", "0", "1.5", "true", '"120"'):

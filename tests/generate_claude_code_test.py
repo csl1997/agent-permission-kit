@@ -966,6 +966,21 @@ class AutonomyCliTest(Base):
         explicit, _ = self.snippet("--autonomy", mode="strict")
         self.assertEqual(base, explicit, "strict autonomy is the unchanged base output")
 
+    def test_explicit_network_modes_and_denies(self):
+        deny = {"domains": ["blocked.example.org"]}
+        for mode in ("unrestricted", "offline"):
+            data, result = self.snippet("--autonomy", network_mode=mode, deny=deny)
+            self.assertTrue(data["sandbox"]["enabled"])
+            self.assertNotIn("network", data["sandbox"])
+            self.assertIn("WebFetch(domain:blocked.example.org)", data["permissions"]["deny"])
+            self.assertIn(f"network: {mode} not enforced", result.out)
+        allow = {"domains": ["api.example.org"]}
+        for hosts in ([], ["API.example.org", "blocked.example.org"]):
+            data, result = self.snippet("--autonomy", network_mode="allowlist", domains=hosts,
+                                        allow=allow, deny=deny)
+            self.assertEqual({"allowedDomains": ["api.example.org"]}, data["sandbox"]["network"])
+            self.assertIn("runtime pending", result.out)
+
     def test_normal_autonomy_enables_sandbox_and_accept_edits(self):
         data, result = self.snippet("--autonomy", mode="normal", workspaces=["~/project", "/fake/root"],
                                     domains=["api.example.com"], deny={"command_prefixes": [["fakecli", "wipe"]]})

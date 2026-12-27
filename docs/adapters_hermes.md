@@ -13,6 +13,10 @@ Runtime behavior is not validated, and no reduction in the number of
 prompts has been measured. The upstream documentation is rolling and is not
 proof of the exact behavior of the version you have installed.
 
+The [network mode](../policy/POLICY.md#network-access) in `[network]`
+(`unrestricted`, `allowlist` or `offline`) is a manual reference only.
+No Hermes network controls are generated or verified.
+
 ## Hard rule 1 applies here too
 
 Any change to permission settings, including Hermes `config.yaml`

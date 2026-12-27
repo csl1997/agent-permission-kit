@@ -30,6 +30,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 MODES = ("strict", "normal", "full")
+NETWORK_MODES = ("unrestricted", "allowlist", "offline")
 # Include advisory settings and both adapters' options: a single file can target either.
 TOP_LEVEL_FIELDS = frozenset({
     "mode", "workspaces", "presets", "temp_file_patterns", "acknowledge_code_exec",
@@ -195,17 +196,29 @@ def parse(data, base):
         effective = os.path.join(base, *parts) if kind == "relative" else root
         roots.append(effective)
         root_info.append((i, effective, kind))
-    network = data.get("network")
-    if network is not None and not isinstance(network, dict):
-        errs.append("network: must be a table")
-        network = {}
-    if network and network.keys() - {"allowed_domains"}:
-        errs.append("network: unknown field(s); expected allowed_domains")
-    domains = hosts((network or {}).get("allowed_domains"), "network.allowed_domains", errs)
     allow = selectors(data.get("always_allow"), "always_allow", SELECTORS, errs)
     deny = selectors(data.get("always_deny"), "always_deny", SELECTORS, errs)
     for section, name in ((allow, "always_allow"), (deny, "always_deny")):
         section["domains"] = hosts(section["domains"], f"{name}.domains", errs)
+    network = data.get("network", {})
+    if not isinstance(network, dict):
+        errs.append("network: must be a table")
+        network = {}
+    if network.keys() - {"mode", "allowed_domains"}:
+        errs.append("network: unknown field(s); expected mode and allowed_domains")
+    domains = hosts(network.get("allowed_domains"), "network.allowed_domains", errs)
+    network_mode = network.get("mode")
+    if "network" not in data:
+        network_mode = "allowlist" if allow["domains"] else "unrestricted"
+    elif network_mode not in NETWORK_MODES:
+        errs.append('network.mode: explicitly set [network] mode = "unrestricted" | "allowlist" | "offline"')
+    if network_mode == "allowlist" and not (domains or allow["domains"]):
+        errs.append("network.mode: allowlist requires at least one host in network.allowed_domains or "
+                    "always_allow.domains; use offline or unrestricted instead")
+    if network_mode == "offline" and (domains or allow["domains"]):
+        errs.append("network.mode: offline conflicts with nonempty network.allowed_domains or always_allow.domains")
+    if network_mode == "unrestricted" and domains:
+        errs.append('network.allowed_domains: use network.mode = "allowlist" for a nonempty list')
     cats = {}
     raw = data.get("dangerous_categories", {})  # an absent table, or category, means none
     if not isinstance(raw, dict):
@@ -228,7 +241,8 @@ def parse(data, base):
     return SimpleNamespace(
         mode=mode, roots=list(dict.fromkeys(roots)), root_info=root_info, domains=domains,
         allow=allow, deny=deny, cats=cats, learned=learned, ack=ack,
-        net_explicit=isinstance(network, dict) and "allowed_domains" in network,
+        network_mode=network_mode, net_explicit="network" in data,
+        allowlist=list(dict.fromkeys([*domains, *allow["domains"]])) if network_mode == "allowlist" else [],
         # Raw presence, even an empty list; used only by the full-autonomy network decision.
         allow_domains_explicit=isinstance(data.get("always_allow"), dict) and "domains" in data["always_allow"],
     )

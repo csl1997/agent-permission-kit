@@ -33,8 +33,8 @@ change.
 
 ## 2. Installation
 
-Once, the owner chooses: one or more workspace roots, a danger mode, allowed
-network domains, `always_allow` / `always_deny` entries, temp patterns and the
+Once, the owner chooses: one or more workspace roots, a danger mode, a
+network policy, `always_allow` / `always_deny` entries, temp patterns and the
 remaining defaults, and saves them in `agent-permission.toml`. The owner may
 change any setting at any time and accepts the consequences. There is no
 hard-coded permanent blacklist.
@@ -46,6 +46,27 @@ such a setting: they state its consequence once and never refuse it or
 silently narrow it. Category configuration is owner-editable too: the owner
 MAY add custom categories, add matchers to any category, and delete or omit
 any built-in category (section 5).
+
+### Network access
+
+The top-level `mode` governs dangerous actions. Use a separate `mode` in
+`[network]` to specify outbound connectivity. An existing table without
+`mode` is invalid, even with `allowed_domains = []`.
+
+- `unrestricted` imposes no host list. Omit `network.allowed_domains` or
+  leave it empty. Explicit `always_allow.domains` remain tool selectors.
+- `allowlist` requires at least one exact DNS host in
+  `network.allowed_domains` or `always_allow.domains`. The lists combine.
+- `offline` requests no outbound connections. Both allow lists must be
+  empty or absent.
+
+Omitting the entire table selects `unrestricted` unless
+`always_allow.domains` has hosts, which selects `allowlist`.
+`always_deny.domains` takes precedence in the policy. Check the coverage
+report for enforcement gaps. For example, an unrestricted Codex profile
+cannot enforce individual domain blocks without changing proxy behavior.
+These settings grant no approval for side effects. The separate rule block
+still asks about unlisted hosts even when the sandbox permits a connection.
 
 ## 3. Hard rules
 
@@ -208,7 +229,7 @@ before acting.
 In every mode, owner lists, the hard rules (section 3), platform and OS
 controls, and separate resource-scope checks (out-of-workspace paths, unlisted
 hosts) still apply. `full` removes only the mode gate; the owner widens the
-other checks through the lists, `workspaces` and `allowed_domains`.
+other checks through the lists, `workspaces` and `[network]`.
 
 Native prompts. This section is the full rule; `templates/rule_block.md`
 carries only a two-sentence summary of it.
@@ -275,7 +296,7 @@ For each proposed operation, in order:
       on-the-spot approval of that specific change after its full diff
       (hard rule 1) → deny (offer a draft with its full diff instead). With
       that approval, the agent may write only the approved change.
-   2. Owner `always_deny` match → deny.
+   2. Owner `always_deny` match or outbound connection in `offline` → deny.
    3. Owner `always_allow` match → allow. For a dangerous effect this skips
       only the additional confirmations the agent would otherwise request
       under the mode; the native prompt rules of section 6 still apply.
@@ -315,7 +336,7 @@ Illustrative decisions:
 - *normal*: deleting a directory in the workspace that contains generated
   output and also a preexisting source file. Not every entry is temp →
   `delete_non_temp` → ask once.
-- *full*: pushing to a host not in `allowed_domains`. The `git_push` effect
+- *full* with `allowlist`: pushing to a host outside both allow lists. The `git_push` effect
   is allowed by mode, but the connection to an unlisted host is ask →
   combined result ask. If an owner `always_deny` entry matched the push, the
   result would be deny.

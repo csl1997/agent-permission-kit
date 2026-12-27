@@ -64,7 +64,7 @@ def toml_val(value):
 
 
 def make_config(mode="normal", workspaces=("~/project",), domains=(), allow=None, deny=None, cats=None,
-                autonomy=None, ack=None, presets=None, extra_top="", tail=""):
+                autonomy=None, ack=None, presets=None, extra_top="", tail="", network_mode=None):
     lines = [f'mode = "{mode}"', f"workspaces = {toml_val(list(workspaces))}", "temp_file_patterns = []",
              "approval_timeout_seconds = 120"]
     if "[[learned_rules]]" not in tail:
@@ -75,7 +75,8 @@ def make_config(mode="normal", workspaces=("~/project",), domains=(), allow=None
         lines.append(f"presets = {toml_val(list(presets))}")
     if extra_top:
         lines.append(extra_top.strip())
-    lines += ["", "[network]", f"allowed_domains = {toml_val(list(domains))}"]
+    network_mode = network_mode or ("allowlist" if domains or (allow or {}).get("domains") else "unrestricted")
+    lines += ["", "[network]", f'mode = "{network_mode}"', f"allowed_domains = {toml_val(list(domains))}"]
     for name, table in (("always_allow", allow or {}), ("always_deny", deny or {})):
         lines.append(f"\n[{name}]")
         for key in ("command_prefixes", "paths", "domains", "tools", "categories"):
@@ -161,6 +162,20 @@ class AntigravityAdapterTest(unittest.TestCase):
             self.assertFalse(G.valid_rule(bad), bad)
 
     # --- core selector translation -------------------------------------------
+
+    def test_network_modes_leave_terminal_sandbox_enabled(self):
+        for mode in ("unrestricted", "offline", "allowlist"):
+            hosts = ["api.example.org"] if mode == "allowlist" else []
+            path = self.cfg(network_mode=mode, domains=hosts, deny={"domains": ["blocked.example.org"]})
+            result = self.run_tool(GENERATE, "--config", path, "--autonomy")
+            data = self.parsed(result)
+            self.assertEqual({"permissions", "enableTerminalSandbox", "agentMode", "toolPermission"}, set(data))
+            self.assertTrue(data["enableTerminalSandbox"])
+            self.assertEqual([f"read_url({h})" for h in hosts], data["permissions"]["allow"])
+            for action in ("read_url", "execute_url"):
+                self.assertIn(f"{action}(blocked.example.org)", data["permissions"]["deny"])
+            self.assertIn(f"network: {mode}: terminal sandbox", result.out)
+            self.assertIn("no global egress guarantee", result.out)
 
     def test_normal_mode_commands_domains_mcp_and_paths(self):
         cfg_path = self.cfg(

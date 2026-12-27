@@ -910,6 +910,7 @@ FIELD_CHECKS = (
         lambda v, _: string_list(v) and len(v) > 0,
     ),
     (("temp_file_patterns",), LIST_MSG, lambda v, _: string_list(v)),
+    (("network", "mode"), "must default to unrestricted", lambda v, _: v == "unrestricted"),
     (("network", "allowed_domains"), LIST_MSG, lambda v, _: string_list(v)),
     *(_rule_check(section, key) for section in ("always_allow", "always_deny") for key in RULE_KEYS),
     (("learning", "enabled"), "must default to false", lambda v, _: v is False),

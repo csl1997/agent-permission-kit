@@ -57,6 +57,9 @@ button:active:enabled{transform:translateY(1px)}
 button:disabled,input:disabled,select:disabled{cursor:default;opacity:.55}
 .option:has(:checked),.presets button[aria-pressed=true]{color:var(--teal);background:var(--mint);border-color:#2f9281}
 .scopes{grid-template-columns:1fr 1fr}
+.networkModes{grid-template-columns:1fr 1.4fr .7fr}
+.networkModes .option{white-space:normal;text-align:center}
+@media(max-width:540px){.networkModes{grid-template-columns:1fr}.networkModes .option{justify-content:start;padding:9px 12px}}
 .scopes .option{font-size:14px}
 
 .presets{grid-template-columns:repeat(3,1fr)}
@@ -76,7 +79,7 @@ small{display:block;line-height:1.45;font-weight:400}
 #rules .segment{width:45%;min-width:205px}
 summary{color:var(--teal);font-weight:600;font-size:14px}
 details{margin-top:14px;border-top:1px solid var(--line);padding-top:14px}
-details label{display:block;font-size:14px;margin:12px 0 4px}
+details label,#hosts label{display:block;font-size:14px;margin:12px 0 4px}
 .flag{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--teal)}
 .flag::before{content:"";width:7px;height:7px;border-radius:50%;background:#18996d;box-shadow:0 0 0 4px #dff6ed}
 .overview{margin:14px 0 9px;gap:7px}
@@ -113,7 +116,7 @@ button.primary:hover:enabled{background:#04584e}
  .presets svg{grid-row:span 2;align-self:center;margin:auto}.presets small{grid-column:2}
  #rules .row{flex-wrap:wrap;padding:7px 0}#rules .segment{width:auto;min-width:0;flex:1;max-width:210px}
  .result{grid-template-columns:auto 1fr;gap:3px 8px}.result span{grid-column:2}
- .scopes .option{white-space:normal;text-align:center}.actions button{width:100%}
+ .platforms .option,.scopes .option{white-space:normal;text-align:center}.actions button{width:100%}
 }
 @media(max-width:410px){#rules .row{display:block}#rules .segment{max-width:none;margin-top:5px}.row small{max-width:51%}nav .segment button{padding:5px 7px}}
 @media(prefers-reduced-motion:reduce){button,.option{transition:none}}
@@ -157,16 +160,26 @@ button.primary:hover:enabled{background:#04584e}
   <div class="row"><h2 data-en="Action rules">逐项设置</h2><small data-en="Keep adds no rule">沿用 = 不加规则</small></div>
   <div id="rules"></div>
   <p data-en="Delete commands also match temporary files. Only explicitly listed MCP tools can get native rules for messages or payments.">删除命令也匹配临时文件。发消息和付款只有明确列出的 MCP 工具才可能由平台原生把关。</p>
-  <details><summary data-en="More options · Commands, paths, MCP and domains">更多选项 · 命令前缀、临时目录、MCP 与域名</summary>
+  <details><summary data-en="More options · Commands, paths and MCP">更多选项 · 命令前缀、临时目录与 MCP</summary>
     <p data-en="Add one entry at a time. Each has its own action, independent of the presets.">每次添加一条，可单独调整或删除。自定义条目独立于上方预设。</p>
     <div id="extras"></div>
     <p data-en="Use a directory such as scratch or a pattern like .apk-tmp/**. Ask and Block protect paths. Disposable marks a pattern for cleanup only and never enables a hook.">可填目录 scratch 或模式 .apk-tmp/**。询问和禁止用于保护路径。仅「可丢弃」写入临时清理模式，且不会启用 Hook。</p>
-    <label for="allowHosts" data-en="Allowed domains">允许联网域名</label>
-    <textarea id="allowHosts" rows="1" placeholder="docs.example.org, api.example.org" spellcheck="false" autocomplete="off"></textarea>
+  </details>
+  <h3 id="networkTitle" data-en="Network access">联网策略</h3>
+  <div class="grid networkModes" role="group" aria-labelledby="networkTitle">
+    <label class="option"><input type="radio" name="networkMode" value="unrestricted" checked><span data-en="Unrestricted">不限制联网</span></label>
+    <label class="option"><input type="radio" name="networkMode" value="allowlist"><span data-en="Listed domains only">仅允许指定域名</span></label>
+    <label class="option"><input type="radio" name="networkMode" value="offline"><span data-en="Offline">离线</span></label>
+  </div>
+  <div id="hosts">
+    <div id="allowList" hidden>
+      <label for="allowHosts" data-en="Allowed domains (required)">允许联网域名（必填）</label>
+      <textarea id="allowHosts" rows="1" placeholder="docs.example.org, api.example.org" spellcheck="false" autocomplete="off"></textarea>
+    </div>
     <label for="denyHosts" data-en="Blocked domains">禁止联网域名</label>
     <textarea id="denyHosts" rows="1" placeholder="ads.example.org" spellcheck="false" autocomplete="off"></textarea>
     <p data-en="Separate exact hosts with commas or spaces. No wildcards. Codex needs a separately enabled network profile.">域名用逗号或空格分隔，不支持通配符。Codex 需另行启用网络配置。</p>
-  </details>
+  </div>
   <p class="deny" id="error" role="alert" hidden></p>
 </section>
 </div>
@@ -375,13 +388,14 @@ function renderExtras() {
   }
 }
 
-function serialize(targets, rules, allowHosts, denyHosts) {
+function serialize(targets, rules, networkMode, allowHosts, denyHosts) {
   const q = JSON.stringify;
   const temp = extras.filter(e => e.action === 'disposable').map(e => e.value);
   const lines = ['mode = ' + q(mode), 'workspaces = ' + q([root]), 'sync_targets = ' + q(targets),
     'temp_file_patterns = ' + q(temp), '', '[learning]', 'enabled = false'];
   const denied = rules.filter(r => r.action === 'deny');
-  if (allowHosts.length) lines.push('', '[always_allow]', 'domains = ' + q(allowHosts));
+  lines.push('', '[network]', 'mode = ' + q(networkMode));
+  if (networkMode === 'allowlist') lines.push('allowed_domains = ' + q(allowHosts));
   if (denied.length || denyHosts.length) {
     lines.push('', '[always_deny]');
     if (denyHosts.length) lines.push('domains = ' + q(denyHosts));
@@ -419,7 +433,11 @@ function domains(id) {
 function refresh() {
   const targets = all('.platforms :checked').map(el => el.value);
   const full = mode === 'full', user = byId('user').checked;
-  const allowHosts = domains('allowHosts'), denyHosts = domains('denyHosts');
+  const selected = document.querySelector('input[name="networkMode"]:checked');
+  const networkMode = selected.value;
+  byId('allowList').hidden = networkMode !== 'allowlist';
+  const allowHosts = networkMode === 'allowlist' ? domains('allowHosts') : [];
+  const denyHosts = domains('denyHosts');
   byId('userNote').hidden = !user;
   byId('fullNote').hidden = !full;
   for (const button of all('[data-preset]')) {
@@ -447,6 +465,8 @@ function refresh() {
     t('请点击「添加」或清空未添加的内容。','Click Add or clear the unfinished entry.');
   else if (!allowHosts || !denyHosts)
     error = t('请填写精确主机名，如 docs.example.org，不加协议、端口、路径或通配符。','Enter exact hosts like docs.example.org without schemes, ports, paths or wildcards.');
+  else if (networkMode === 'allowlist' && !allowHosts.length)
+    error = t('请至少填写一个允许域名，或选择离线或不限制联网。','Enter at least one host or select Offline or Unrestricted.');
   else if (allowHosts.some(host => denyHosts.includes(host)))
     error = t('同一域名请只选允许或禁止。','Choose either allow or block for each host.');
   clearFeedback();
@@ -467,14 +487,15 @@ function refresh() {
   byId('coverage').replaceChildren();
   byId('network').textContent = byId('manual').textContent = byId('command').textContent = '';
   if (error) return;
-  byId('network').textContent = [allowHosts.length && t('允许联网 · ','Allow · ') + allowHosts.join(', '),
+  byId('network').textContent = [t('联网策略 · ','Network · ') + selected.nextElementSibling.textContent,
+    allowHosts.length && t('允许联网 · ','Allow · ') + allowHosts.join(', '),
     denyHosts.length && t('禁止联网 · ','Block · ') + denyHosts.join(', ')].filter(Boolean).join('\n');
-  for (const line of serialize(targets,rules,allowHosts,denyHosts).trimEnd().split('\n'))
+  for (const line of serialize(targets,rules,networkMode,allowHosts,denyHosts).trimEnd().split('\n'))
     create(code,line.startsWith('[') ? 'b' : 'span','',line+'\n');
-  coverage(targets,rules.filter(r => r.action !== 'inherit'),allowHosts.length + denyHosts.length);
+  coverage(targets,rules.filter(r => r.action !== 'inherit'),networkMode,denyHosts.length);
   nextSteps(targets,user ? 'user' : 'project');
 }
-function coverage(targets, active, network) {
+function coverage(targets, active, networkMode, hasDenies) {
   const has = field => active.some(r => r.field===field && r.values.length);
   const paths = active.filter(r => r.field==='paths').map(r => r.name);
   for (const id of targets) {
@@ -486,7 +507,18 @@ function coverage(targets, active, network) {
       const agy = id === 'antigravity', codex = id === 'codex';
       if (has('command_prefixes')) native.push(t('命令前缀','Commands'));
       if (has('tools')) (codex ? soft : native).push('MCP');
-      if (network) (codex ? soft : native).push(codex ? t('域名（需启用网络配置）','Domains until profile activation') : agy ? 'URL' : 'WebFetch');
+      if (codex) {
+        soft.push(t('联网策略需手动启用配置档','Activate the network profile manually'));
+        if (hasDenies && networkMode === 'unrestricted')
+          soft.push(t('禁止域名未强制执行','Domain blocks not enforced'));
+      } else {
+        if (hasDenies) native.push(agy ? 'URL deny' : 'WebFetch deny');
+        if (agy && networkMode === 'allowlist') native.push('read_url');
+        soft.push(t('终端出网取决于沙箱','Shell access depends on sandbox settings'));
+        if (networkMode === 'unrestricted') soft.push(t('平台仍可能限制联网','Platform limits may apply'));
+        if (networkMode === 'offline') soft.push(t('无法保证离线','Offline not guaranteed'));
+        if (!agy && networkMode === 'allowlist') soft.push(t('此预览不启用白名单','Allowlist inactive in this preview'));
+      }
       if (paths.length && !codex && (!agy || paths.some(p => !p.includes('*'))))
         native.push(agy ? 'read_file / write_file' : 'Read / Edit');
       if (codex && paths.length) soft.push(t('路径','Paths'));
@@ -543,7 +575,8 @@ function instructions() {
     lines.push(platforms[id].name+' · '+t('预览','Preview'),cmd,
       t('仅在上述差异获批且未变化后安装','Install only after approval of the unchanged diff'),cmd+' --apply');
   }
-  lines.push(byId('loadSteps').textContent,byId('manual').textContent,'agent-permission.toml','~~~toml',byId('toml').textContent+'~~~');
+  lines.push(t('请逐平台核对联网策略的覆盖报告，并说明未生效的限制。','Check each network coverage report and explain any unenforced limits.'),
+    byId('loadSteps').textContent,byId('manual').textContent,'agent-permission.toml','~~~toml',byId('toml').textContent+'~~~');
   return lines.filter(Boolean).join('\n');
 }
 function clearFeedback() {

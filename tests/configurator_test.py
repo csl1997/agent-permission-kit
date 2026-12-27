@@ -99,6 +99,20 @@ class ConfiguratorTest(unittest.TestCase):
         self.assertEqual({b["id"] for b in buttons if "disabled" in b},
                          {"copy", "download", "copyCommand", "copyAI"})
 
+    def test_explicit_network_controls_and_handoff(self):
+        modes = [a for a in self.page.attributes("input") if a.get("name") == "networkMode"]
+        self.assertEqual([(a["type"], a["value"], "checked" in a) for a in modes],
+                         [("radio", mode, mode == "unrestricted") for mode in common.NETWORK_MODES])
+        self.assertTrue(any(a.get("id") == "allowList" and "hidden" in a for a in self.page.attributes("div")))
+        script = self.page.scripts["main"]
+        self.assertIn("byId('allowList').hidden = networkMode !== 'allowlist'", script)
+        self.assertIn("networkMode === 'allowlist' ? domains('allowHosts') : []", script)
+        self.assertIn("networkMode === 'allowlist' && !allowHosts.length", script)
+        self.assertIn("'[network]', 'mode = ' + q(networkMode)", script)
+        self.assertIn("if (networkMode === 'allowlist') lines.push('allowed_domains = ' + q(allowHosts))", script)
+        self.assertNotIn("[always_allow]", script)
+        self.assertIn("byId('toml').textContent", script.split("function instructions()")[1].split("function clearFeedback")[0])
+
     def test_scope_is_independent_of_the_policy_root(self):
         inputs = self.page.attributes("input")
         scopes = [a for a in inputs if a.get("name") == "scope"]
@@ -151,7 +165,7 @@ class ConfiguratorTest(unittest.TestCase):
                 self.assertEqual(valid, host in good)
                 self.assertEqual(bool(pattern.fullmatch(host)), valid)
         data = tomllib.loads('mode = "normal"\nworkspaces = ["~/project"]\n'
-                             '[always_allow]\ndomains = ["docs.example.org"]\n'
+                             '[network]\nmode = "allowlist"\nallowed_domains = ["docs.example.org"]\n'
                              '[always_deny]\ndomains = ["ads.example.org"]\ncommand_prefixes = [["curl"]]')
         cfg = common.parse(data, str(ROOT))
         now = datetime.now(timezone.utc)
@@ -160,7 +174,9 @@ class ConfiguratorTest(unittest.TestCase):
         self.assertEqual(profile["network"]["domains"], {"docs.example.org": "allow", "ads.example.org": "deny"})
         self.assertEqual(result.decisions, {("curl",): "forbidden"})
         rules = json.loads(claude.translate(cfg, now).snippet)["permissions"]
-        self.assertIn("WebFetch(domain:docs.example.org)", rules["allow"])
+        self.assertNotIn("WebFetch(domain:docs.example.org)", rules["allow"])
+        sandbox = json.loads(claude.translate(cfg, now, autonomy=True).snippet)["sandbox"]
+        self.assertEqual({"allowedDomains": ["docs.example.org"]}, sandbox["network"])
         self.assertIn("WebFetch(domain:ads.example.org)", rules["deny"])
         self.assertIn("Bash(curl *)", rules["deny"])
         rules = json.loads(agy.translate(cfg, now).snippet)["permissions"]

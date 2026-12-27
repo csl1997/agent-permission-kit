@@ -547,6 +547,8 @@ def show_diff(plan, choices, extra, say):
               "命令前缀也覆盖后续带参数的命令，删除规则也匹配临时文件。"))
     print(say("Messages, payments and disclosures require separate instructions. No AGENTS.md or logging changes.",
               "外发、付款及任务结束汇报需另行启用行为规则。这里不改 AGENTS.md 或日志设置。"))
+    print(say("Network policy · unrestricted for a future profile. This wizard installs command rules only.",
+              "网络策略 · unrestricted 仅用于后续生成的配置档。此向导只安装命令规则。"))
     for item in plan.files:
         print(f"\n{item.target}")
         print(item.diff or say("  Unchanged.", "  已一致。"))

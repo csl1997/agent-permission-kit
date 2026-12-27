@@ -202,7 +202,7 @@ def merge(items, previous):
 
 
 def selections(draft):
-    """Convert reviewed edits to the same inputs as the manual questionnaire."""
+    """Convert reviewed action rules only. The shared starter policy supplies network.mode for both flows."""
     if not draft or any(action not in ACTIONS for action in draft.values()):
         raise DraftError("unresolved")
     choices = {key: draft.get(key, "inherit") for key in core.CATEGORIES}

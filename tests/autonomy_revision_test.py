@@ -343,9 +343,11 @@ class CodexAutonomyTest(Shared, CT.Base):
         self.assertEqual({"listed.example.com": "allow", "extra.example.com": "allow", "both.example.com": "deny"},
                          self.profile(both)["network"]["domains"])
         self.assertNotIn("would widen", self.report(both))
-        denied = self.profile(self.ok(allow={"domains": ["both.example.com"]}, deny={"domains": ["both.example.com"]}))
+        result = self.ok(allow={"domains": ["both.example.com"]}, deny={"domains": ["both.example.com"]})
+        self.assertIn("every allowed host is also denied", self.report(result))
+        denied = self.profile(result)
         self.assertEqual({"both.example.com": "deny"}, denied["network"]["domains"])
-        self.assertFalse(denied["network"]["enabled"], "a denied host enables nothing")
+        self.assertTrue(denied["network"]["enabled"], "allowlist keeps the proxy active even when deny wins")
 
 
 class ClaudeAutonomyTest(Shared, CC.Base):

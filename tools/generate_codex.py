@@ -213,8 +213,6 @@ def translate(cfg, now, autonomy=None):
     explicit_net = cfg.net_explicit or cfg.allow_domains_explicit or bool(cfg.deny["domains"])
     full_auto = autonomy is not None and cfg.mode == "full"
     unsandboxed = full_auto and not autonomy.protect and not explicit_net
-    # Protected full without any network policy: enable the profile network and leave the proxy to existing layers.
-    network_default_on = full_auto and autonomy.protect and not explicit_net
     allow_items, full_notes = list(enumerate(cfg.allow["command_prefixes"])), []
     if unsandboxed:
         allow_items = []
@@ -291,11 +289,11 @@ def translate(cfg, now, autonomy=None):
         pattern = ", ".join(literal(token) for token in argv)
         rules.append(f'prefix_rule(pattern = [{pattern}], decision = "{decision}")')
 
-    # Explicit always_allow hosts join the baseline allowlist; deny wins for any host in both.
-    allowed = list(dict.fromkeys([*cfg.domains, *cfg.allow["domains"]]))
-    table = {h: "allow" for h in allowed}
-    table.update({h: "deny" for h in dict.fromkeys(cfg.deny["domains"])})
-    enabled = network_default_on or "allow" in table.values()
+    enabled = cfg.network_mode != "offline"
+    table = {}
+    if cfg.network_mode == "allowlist":
+        table = dict.fromkeys(cfg.allowlist, "allow")
+        table.update(dict.fromkeys(cfg.deny["domains"], "deny"))
     snippet = [f'default_permissions = "{PROFILE}"', ""]
     if table:
         snippet += ["[features]", "network_proxy = true", ""]
@@ -315,28 +313,34 @@ def translate(cfg, now, autonomy=None):
         else:
             snippet[1:1] = head
             snippet += ["", *fs_tables]
-    if full_auto and not unsandboxed:
-        # Exactly one summary line for sandboxed full; the per-host lines below keep the detail.
-        if network_default_on:
-            auto_report.append(
-                "network: network fields omitted: network.enabled = true, no proxy key or domain table; sandboxed "
-                "commands get direct outbound network unless an existing config layer or managed policy enables "
-                "the proxy (runtime unverified)")
-        elif not enabled:
-            auto_report.append(
-                "network: offline: no effective allowed hosts (empty or absent allowlists, or every host denied); "
-                "profile network.enabled = false for sandboxed commands")
-        else:
-            n = sum(1 for d in table.values() if d == "allow")
-            auto_report.append(
-                f"network: generated allowlist: {n} exact host(s) allowed through features.network_proxy for "
-                "sandboxed commands; per-host and deny-wins details are listed separately")
-
-    hosts_added = [] if not applied else [f"always_allow.domains[{i}]: also denied; deny wins" if table[h] == "deny" else
-                   f"always_allow.domains[{i}]: exact host added to the profile network allowlist (sandboxed commands only)"
-                   for i, h in enumerate(cfg.allow["domains"])]
-    gaps = [f"network.allowed_domains[{i}]: also denied; deny wins" for i, h in enumerate(cfg.domains)
-            if applied and table[h] == "deny"]
+    hosts_added, gaps = [], []
+    if not applied:
+        auto_report.append(f"network: {cfg.network_mode} not applied; no workspace profile generated")
+        gaps += [f"always_deny.domains[{i}]: not enforced without a profile" for i in range(len(cfg.deny["domains"]))]
+    elif cfg.network_mode == "unrestricted":
+        origin = "" if explicit_net else " (network fields omitted)"
+        auto_report.append(
+            f"network: unrestricted{origin}: network.enabled = true, no proxy key or domain table; sandboxed "
+            "commands get direct outbound network unless existing settings or managed policy restrict it "
+            "(runtime unverified)")
+        gaps += [f"always_deny.domains[{i}]: not enforced in unrestricted mode; enabling the proxy could "
+                 "block unlisted hosts" for i in range(len(cfg.deny["domains"]))]
+        hosts_added = [f"always_allow.domains[{i}]: redundant in unrestricted mode; no domain table"
+                       for i in range(len(cfg.allow["domains"]))]
+    elif cfg.network_mode == "offline":
+        auto_report.append("network: offline: network.enabled = false for sandboxed commands only; "
+                           "no proxy key or domain table")
+    else:
+        n = sum(d == "allow" for d in table.values())
+        auto_report.append(f"network: allowlist: {n} exact host(s) allowed through features.network_proxy for "
+                           "sandboxed commands; runtime unverified")
+        if not n:
+            auto_report.append("WARNING: every allowed host is also denied; no listed host remains allowed.")
+        hosts_added = [f"always_allow.domains[{i}]: also denied; deny wins" if table[h] == "deny" else
+                       f"always_allow.domains[{i}]: exact host added to the profile network allowlist (sandboxed commands only)"
+                       for i, h in enumerate(cfg.allow["domains"])]
+        gaps = [f"network.allowed_domains[{i}]: also denied; deny wins" for i, h in enumerate(cfg.domains)
+                if table[h] == "deny"]
     for name, section in (("always_allow", cfg.allow), ("always_deny", cfg.deny)):
         for key in ("paths", "tools", "categories"):
             gaps += [f"{name}.{key}[{i}] = {safe(v)}: {GAP_REASONS[key]}" for i, v in enumerate(section[key])]

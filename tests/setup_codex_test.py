@@ -136,6 +136,7 @@ class SetupTest(unittest.TestCase):
                 first = self.cli(*args, stdin=line)
                 self.assertEqual(0, first.returncode, first.stderr)
                 self.assertEqual(2, first.stdout.count("--- /dev/null"))
+                self.assertIn('+mode = "unrestricted"', first.stdout)
                 self.assertIn(str(config), first.stdout)
                 self.assertIn(str(rules), first.stdout)
                 self.assertEqual(first.stdout, self.cli(*args, stdin=line).stdout)
@@ -264,6 +265,11 @@ class SetupTest(unittest.TestCase):
             for p in (self.config, self.rules):
                 self.assertEqual(0o600, stat.S_IMODE(p.stat().st_mode))
         policy = tomllib.loads(self.config.read_text())
+        self.assertEqual({"mode": "unrestricted"}, policy["network"])
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            data = tomllib.loads(core.G.build(self.config, autonomy=True).snippet)
+        self.assertEqual({"enabled": True}, data["permissions"][core.G.PROFILE]["network"])
+        self.assertNotIn("features", data)
         self.assertFalse(policy["learning"]["enabled"])
         self.assertEqual(["codex"], policy["sync_targets"])
         self.assertNotIn("always_allow", policy)

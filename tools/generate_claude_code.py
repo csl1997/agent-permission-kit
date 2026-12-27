@@ -177,7 +177,7 @@ AUTONOMY_WORKSPACES = {
     "full": "under --autonomy full they are not written to additionalDirectories or sandbox paths. ",
 }
 AUTONOMY_NETWORK = {
-    "normal": "network.allowed_domains is emitted to sandbox.network.allowedDomains; runtime acceptance pending.",
+    "normal": "Only allowlist pre-approves hosts in sandbox.network.allowedDomains; runtime pending.",
     "full": "network.allowed_domains is report-only and not enforced; no network rule is generated.",
 }
 
@@ -423,6 +423,7 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
     unemitted = []
     used_roots = set()
     drop_allow = autonomy and cfg.mode == "full"
+    denied_hosts = set(cfg.deny["domains"])
     allows = cfg.allow["command_prefixes"]
     labels = {cid: cid if cid in C.BUILTIN else f"custom entry {i}" for i, cid in enumerate(cfg.cats)}
 
@@ -525,8 +526,8 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
                                    "and Bash keeps the ask entry; scoped Bash asks are unchanged; runtime pending")
             if writable:
                 sandbox["filesystem"] = {"allowWrite": writable}
-            if cfg.domains:
-                sandbox["network"] = {"allowedDomains": list(cfg.domains)}
+            if cfg.network_mode == "allowlist":
+                sandbox["network"] = {"allowedDomains": [h for h in cfg.allowlist if h not in denied_hosts]}
         elif cfg.mode == "strict":
             auto_report.append("autonomy: strict adds no settings keys beyond the permission arrays")
         else:
@@ -669,13 +670,28 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
             state += f"; {plural(k, 'built-in prefix', 'built-in prefixes')} covered by owner allow, not emitted"
         categories.append(f"category {labels[cid]}: {state}")
 
+    network = []
     if autonomy and cfg.mode == "normal":
-        network = [f"network.allowed_domains[{i}]: emitted to sandbox.network.allowedDomains; runtime pending"
-                   for i in range(len(cfg.domains))]
+        if cfg.network_mode == "allowlist":
+            network.append("network: allowlist: sandbox.network.allowedDomains pre-approves hosts from both "
+                           "allow lists except denied hosts; other hosts may prompt; runtime pending")
+            for i, host in enumerate(cfg.domains):
+                status = ("also denied; omitted" if host in denied_hosts else
+                          "emitted to sandbox.network.allowedDomains; runtime pending")
+                network.append(f"network.allowed_domains[{i}]: {status}")
+        else:
+            network.append(f"network: {cfg.network_mode} not enforced: sandbox enabled without sandbox.network "
+                           "keys; loaded rules and permission mode decide access to new hosts, which may prompt")
     else:
-        network = [f"network.allowed_domains[{i}]: report-only; no sandbox or network rule generated; not enforced"
-                   for i in range(len(cfg.domains))]
+        state = "sandbox enabled" if sandbox.get("enabled") else "sandbox unchanged"
+        network.append(f"network: {cfg.network_mode} not enforced: {state}, no sandbox network settings "
+                       "generated; access depends on loaded rules and permission mode")
+        network += [f"network.allowed_domains[{i}]: report-only; no sandbox or network rule generated; not enforced"
+                    for i in range(len(cfg.domains))]
         unemitted += [f"network.allowed_domains[{i}]" for i in range(len(cfg.domains))]
+    if cfg.deny["domains"]:
+        network.append("always_deny.domains: WebFetch deny rules can also feed sandbox restrictions; "
+                       "no general outbound block guaranteed")
     if isinstance(cfg.learned, list):
         notes = [f"learned_rules[{i}]: {LEARNED_TEXT[learned_state(e, now)]}" for i, e in enumerate(cfg.learned)]
         unemitted += [f"learned_rules[{i}]" for i in range(len(cfg.learned))]

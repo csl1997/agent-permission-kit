@@ -25,6 +25,7 @@ Claude Code 和 Antigravity 可以把类别 `matchers` 里列出的 MCP 工具�
 ## 快速开始
 
 **获取工具包** · 克隆本仓库，或在 GitHub 选择 **Code → Download ZIP** 后解压。双击工具包目录中的 [`docs/configurator.html`](docs/configurator.html) 打开离线可视化配置页。选好平台、范围和规则，下载 `agent-permission.toml`，或复制完整指令给 AI 助手。指令包含策略全文，请核对后再分享。
+已有 `[network]` 表的用户请在升级前[明确填写联网模式](policy/POLICY.md#network-access)，新默认值为 `unrestricted`。
 
 **命令行方式** · 使用 Python 3.11+。将下载的策略或[示例](templates/agent-permission.example.toml)副本保存为目标 Git 根目录（`<repo>`）下的 `agent-permission.toml`，设置 `workspaces = ["."]`，在该目录运行。将 `<kit>` 换成工具包的绝对路径，从配置页复制的命令也要补全路径，如将 `tools/sync.py` 改为 `"<kit>/tools/sync.py"`。以下示例默认使用项目级范围，选择用户级时请保留配置页生成的 `--scope user`。
 

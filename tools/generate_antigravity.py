@@ -291,7 +291,19 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
         categories.append(f"category {labels[cid]}: {state}" + (f"; {plural(k, 'built-in prefix', 'built-in prefixes')} covered by owner allow, not emitted" if k and cfg.mode != "full" else ""))
     network = [f"network.allowed_domains[{i}]: " + ("also denied; deny wins" if final.get(f"read_url({h})") == "deny"
                else "emitted as read_url allow (feeds sandbox egress when sandbox is enabled)" if final.get(f"read_url({h})") == "allow"
+               else "overridden by ask" if final.get(f"read_url({h})") == "ask"
                else "dropped in unprotected full") for i, h in enumerate(cfg.domains)]
+    if top.get("enableTerminalSandbox"):
+        boundary = ("terminal sandbox normally blocks outbound access except for read_url grants, "
+                    "which can include subdomains; other grants and unsandboxed commands may still allow access")
+    elif drop_allow:
+        boundary = "terminal sandbox disabled in unprotected full; URL allows dropped"
+    else:
+        boundary = "terminal sandbox unchanged; read_url grants can expand sandbox access when enabled"
+    network.append(f"network: {cfg.network_mode}: {boundary}; no global egress guarantee; runtime pending")
+    if cfg.deny["domains"]:
+        network.append("always_deny.domains: read_url and execute_url deny rules do not guarantee "
+                       "a terminal network block")
     if isinstance(cfg.learned, list):
         notes = [f"learned_rules[{i}]: {LEARNED_TEXT[C.learned_status(e, now) if not (isinstance(e, dict) and set(e) - LEARNED_KEYS) else 'invalid']}" for i, e in enumerate(cfg.learned)]
         unemitted += [f"learned_rules[{i}]" for i in range(len(cfg.learned))]

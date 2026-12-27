@@ -229,7 +229,8 @@ class ClaudeCodeReportTest(Shared, CC.Base):
         domain = RICH["domains"][0]
         if (mode, autonomy) == ("normal", True):
             # Negative control: the domain is emitted here, so it is not counted.
-            self.assertEqual([domain], json.loads(section(out, "JSON SNIPPET"))["sandbox"]["network"]["allowedDomains"])
+            self.assertEqual([domain, *RICH["allow"]["domains"]],
+                             json.loads(section(out, "JSON SNIPPET"))["sandbox"]["network"]["allowedDomains"])
         else:
             self.assertNotIn(domain, section(out, "JSON SNIPPET"))
         return self.OMITTED[(mode, autonomy)]

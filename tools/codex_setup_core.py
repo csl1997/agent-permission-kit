@@ -48,7 +48,7 @@ def policy(scope, choices, extra):
     else:
         lines += ['# Replace ~/project with your project path before syncing or configuring the sandbox.',
                   'workspaces = ["~/project"]']
-    lines += ['sync_targets = ["codex"]', '', '[learning]', 'enabled = false']
+    lines += ['sync_targets = ["codex"]', '', '[network]', 'mode = "unrestricted"', '', '[learning]', 'enabled = false']
     if denied:
         commands = [p for key in denied for p in categories[key]]
         lines += ['', '[always_deny]', f'categories = {json.dumps(denied)}',

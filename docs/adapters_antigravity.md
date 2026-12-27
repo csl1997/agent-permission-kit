@@ -133,6 +133,15 @@ parentheses, no accidental `regex:` command prefix).
 | `paths` (glob-free exact file or directory paths) | `read_file(<path>)`, `write_file(<path>)` | Relative paths anchor to supported workspace roots. Paths with globs (`*`, `?`, `[]`, `{}`) are omitted and reported as `not translated:` (use a plain directory path without `/**` to match recursively). |
 | `categories`, `learned_rules`, `presets` | Not emitted | Report-only or Claude Code only (`presets` validated for cross-platform configs). |
 
+**[Network mode](../policy/POLICY.md#network-access).** `allowlist` adds
+`read_url` grants, except in unprotected `full` with `--autonomy`. The
+[CLI permission guide](https://antigravity.google/docs/permissions/?tab=cli)
+describes sandboxed commands as having no outbound access by default.
+Grants can also cover subdomains. Neither `unrestricted` nor `offline` adds
+a network switch. The former may still face sandbox blocks and the latter
+cannot prevent existing grants or out-of-sandbox access. URL denies do
+not guarantee terminal isolation. Runtime verification is pending.
+
 - `unsandboxed(...)` is never emitted (business/enterprise only; ignored with a
   warning on personal accounts).
 - `hooks` is never emitted into `settings.json` (deprecated in schema; CLI

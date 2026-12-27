@@ -39,6 +39,7 @@ learned_rules = []
 approval_timeout_seconds = 120
 
 [network]
+mode = "unrestricted"
 allowed_domains = []
 
 [always_allow]
@@ -140,7 +141,7 @@ TEMPLATE_DEFAULTS = {
     "temp_file_patterns": [],
     "approval_timeout_seconds": 120,
     "learned_rules": [],
-    "network": {"allowed_domains": []},
+    "network": {"mode": "unrestricted", "allowed_domains": []},
     "always_allow": {
         "command_prefixes": [],
         "paths": [],
@@ -1070,6 +1071,11 @@ class CheckPublicFilesTest(unittest.TestCase):
             BASE.replace("enabled = false\n", "enabled = true\n", 1),
             "learning.enabled must default to false",
         )
+
+    def test_template_requires_explicit_unrestricted_default(self):
+        self.assert_error(BASE.replace('mode = "unrestricted"', ''), "missing field network.mode")
+        self.assert_error(BASE.replace('mode = "unrestricted"', 'mode = "offline"'),
+                          "network.mode must default to unrestricted")
 
     def test_original_field_checks_preserved(self):
         self.assert_error(

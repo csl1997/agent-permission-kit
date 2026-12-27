@@ -574,8 +574,16 @@ output is BASE and unchanged, except for presets.
 - **`normal`.** `permissions.defaultMode` `acceptEdits`; `sandbox.enabled`
   and `sandbox.autoAllowBashIfSandboxed` true; `workspaces` as
   `permissions.additionalDirectories` and `sandbox.filesystem.allowWrite`;
-  `network.allowed_domains` as `sandbox.network.allowedDomains`. `ask`
-  entries that translate are preserved.
+  translatable `ask` entries are preserved.
+- **[Network mode](../policy/POLICY.md#network-access).** Only `normal` with
+  `--autonomy` and `allowlist` emits `sandbox.network.allowedDomains`.
+  It combines both allow lists and excludes denied hosts. This
+  [pre-approves hosts](https://code.claude.com/docs/en/settings-reference#sandbox-network)
+  for sandboxed commands. Other hosts may still prompt. For `unrestricted`
+  and `offline` the fragment omits `sandbox.network`. Loaded settings,
+  WebFetch rules and permission mode can still affect access. Neither
+  unrestricted egress nor isolation is guaranteed. Runtime verification
+  of these modes is pending.
 - **Whole-tool `Bash` ask.** When a category matcher records the exact tool
   `Bash` and no `deny` overrides it, `sandbox.autoAllowBashIfSandboxed` is
   written as `false` wherever the generated sandbox would otherwise

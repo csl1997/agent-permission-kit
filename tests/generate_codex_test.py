@@ -36,6 +36,7 @@ GENERATE = ROOT / "tools" / "generate_codex.py"
 INSTALL = ROOT / "tools" / "install_codex.py"
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
+import _common as common
 import generate_codex as G  # noqa: E402
 import install_codex as I  # noqa: E402
 
@@ -52,7 +53,7 @@ def toml_value(value):
     return json.dumps(value)
 
 
-def config(mode="normal", workspaces=("~/project",), domains=(), allow=None, deny=None, cats=None, tail=""):
+def config(mode="normal", workspaces=("~/project",), domains=(), allow=None, deny=None, cats=None, tail="", network_mode=None):
     def table(name, given):
         given = given or {}
         return f"[{name}]\n" + "".join(
@@ -62,7 +63,8 @@ def config(mode="normal", workspaces=("~/project",), domains=(), allow=None, den
 
     cats = {c: {} for c in G.BUILTIN} | (cats or {})
     text = f"mode = {toml_value(mode)}\nworkspaces = {toml_value(list(workspaces))}\n"
-    text += f"[network]\nallowed_domains = {toml_value(list(domains))}\n"
+    network_mode = network_mode or ("allowlist" if domains or (allow or {}).get("domains") else "unrestricted")
+    text += f'[network]\nmode = "{network_mode}"\nallowed_domains = {toml_value(list(domains))}\n'
     text += table("always_allow", allow) + table("always_deny", deny)
     for cid, matchers in cats.items():
         text += f'[dangerous_categories.{cid}]\ndescription = "Fake."\nmatchers = {toml_value(matchers)}\n'
@@ -168,6 +170,41 @@ class Base(unittest.TestCase):
             self.assertNotIn(secret, result.out + result.err)
 
 
+class NetworkPolicyTest(unittest.TestCase):
+    def parse(self, **fields):
+        return common.parse({"mode": "normal", "workspaces": ["."], **fields}, str(ROOT))
+
+    def test_defaults_and_domain_sources(self):
+        allow = {"domains": ["Example.org"]}
+        for fields in ({}, {"always_allow": {"domains": []}}, {"always_deny": allow}):
+            self.assertEqual("unrestricted", self.parse(**fields).network_mode)
+        for fields in ({}, {"network": {"mode": "allowlist"}}):
+            cfg = self.parse(always_allow=allow, **fields)
+            self.assertEqual("allowlist", cfg.network_mode)
+            self.assertEqual(["example.org"], cfg.allow["domains"])
+        cfg = self.parse(network={"mode": "unrestricted"}, always_allow=allow)
+        self.assertEqual("unrestricted", cfg.network_mode)
+
+    def test_invalid_network_diagnostics(self):
+        for network in ({}, {"allowed_domains": []}, {"allowed_domains": ["example.org"]},
+                        {"mode": "private_marker"}, {"mode": False}, {"mode": []}):
+            with self.subTest(network=network), self.assertRaises(common.Failure) as caught:
+                self.parse(network=network)
+            for name in common.NETWORK_MODES:
+                self.assertIn(name, str(caught.exception))
+            self.assertNotIn("private_marker", str(caught.exception))
+        for network, extra, hint in (
+            ({"mode": "allowlist"}, {}, "offline.*unrestricted"),
+            ({"mode": "offline", "allowed_domains": ["example.org"]}, {}, "offline"),
+            ({"mode": "offline"}, {"always_allow": {"domains": ["example.org"]}}, "always_allow.domains"),
+            ({"mode": "unrestricted", "allowed_domains": ["example.org"]}, {}, "allowlist"),
+            ({"mode": "offline", "unknown": True}, {}, "unknown field"),
+            ({"mode": "allowlist", "allowed_domains": ["*.example.org"]}, {}, "valid host"),
+        ):
+            with self.subTest(network=network), self.assertRaisesRegex(common.Failure, hint):
+                self.parse(network=network, **extra)
+
+
 class GeneratorTest(Base):
     def test_three_blocks_and_determinism(self):
         first = self.gen()
@@ -225,13 +262,14 @@ class GeneratorTest(Base):
         self.assertRegex(report, r"workspaces\[2\].*relative.*config")
         self.assertRegex(report, r"always_allow\.domains\[0\].*deny wins")
 
-    def test_snippet_without_domains_denies_network(self):
-        data = tomllib.loads(section(self.gen().out, "TOML SNIPPET"))
-        self.assertNotIn("features", data)
-        network = data["permissions"]["agent_permission_kit"]["network"]
-        self.assertEqual({"enabled": False}, network)
-        deny_only = tomllib.loads(section(self.gen(deny={"domains": ["blocked.example.com"]}).out, "TOML SNIPPET"))
-        self.assertFalse(deny_only["permissions"]["agent_permission_kit"]["network"]["enabled"])
+    def test_unrestricted_deny_only_does_not_enable_proxy(self):
+        for deny in (None, {"domains": ["blocked.example.com"]}):
+            result = self.gen(deny=deny)
+            data = tomllib.loads(section(result.out, "TOML SNIPPET"))
+            self.assertNotIn("features", data)
+            self.assertEqual({"enabled": True}, data["permissions"][G.PROFILE]["network"])
+            if deny:
+                self.assertIn("always_deny.domains[0]: not enforced", result.out)
 
     def test_report_gaps_warnings_and_categories(self):
         cats = {"fake_site": {"paths": ["site/**"], "tools": ["FakeTool"], "domains": ["site.example.com"]}}
@@ -647,14 +685,14 @@ class AutonomyTest(unittest.TestCase):
         self.assertEqual("user", data["approvals_reviewer"])
         self.assertNotIn("network_proxy", data.get("features", {}))
         profile = data["permissions"]["agent_permission_kit"]
-        self.assertFalse(profile["network"]["enabled"])
+        self.assertTrue(profile["network"]["enabled"])
         self.assertNotIn("domains", profile["network"])
         for rel in ("agent-permission.toml", "AGENTS.md", ".codex/rules", ".codex/config.toml"):
             self.assertEqual("read", profile["filesystem"][":workspace_roots"][rel], rel)
         self.assertIn("control-plane protection keeps the workspace sandbox", result.report)
         lines = [l for l in result.report.splitlines() if l.startswith("network:")]
         self.assertEqual(1, len(lines), result.report)
-        self.assertIn("offline", lines[0])
+        self.assertIn("unrestricted", lines[0])
 
     def test_protected_full_mode_only_enables_unproxied_network(self):
         text = 'mode = "full"\nworkspaces = ["/fake/apk-ws"]\n'
@@ -691,25 +729,50 @@ class AutonomyTest(unittest.TestCase):
         self.assertEqual(1, len(lines), result.report)
         self.assertIn("allowlist", lines[0])
 
-    def test_protected_full_explicit_empty_allow_domains_stays_offline(self):
+    def test_protected_full_empty_allow_domains_do_not_disable_network(self):
         text = 'mode = "full"\nworkspaces = ["/fake/apk-ws"]\n[always_allow]\ndomains = []\n'
         data = self.snippet(text)
         self.assertEqual("agent_permission_kit", data["default_permissions"])
         self.assertEqual("never", data["approval_policy"])
         self.assertNotIn("network_proxy", data.get("features", {}))
         network = data["permissions"]["agent_permission_kit"]["network"]
-        self.assertIs(False, network["enabled"])
+        self.assertIs(True, network["enabled"])
         self.assertNotIn("domains", network)
 
-    def test_normal_mode_only_stays_offline(self):
+    def test_normal_mode_only_enables_direct_network(self):
         data = self.snippet('mode = "normal"\nworkspaces = ["/fake/apk-ws"]\n')
         self.assertEqual("agent_permission_kit", data["default_permissions"])
         self.assertEqual("on-request", data["approval_policy"])
         self.assertEqual("user", data["approvals_reviewer"])
         self.assertNotIn("network_proxy", data.get("features", {}))
-        network = data["permissions"]["agent_permission_kit"]["network"]
-        self.assertIs(False, network["enabled"])
-        self.assertNotIn("domains", network)
+        self.assertEqual({"enabled": True}, data["permissions"][G.PROFILE]["network"])
+
+    def test_explicit_unrestricted_never_turns_on_proxy_for_selectors(self):
+        for mode in ("normal", "full"):
+            text = config(mode=mode, network_mode="unrestricted", allow={"domains": ["allow.example.org"]},
+                          deny={"domains": ["deny.example.org"]})
+            result = self.build(text, autonomy=True)
+            data = tomllib.loads(result.snippet)
+            self.assertNotIn("features", data)
+            self.assertEqual({"enabled": True}, data["permissions"][G.PROFILE]["network"])
+            self.assertIn("always_deny.domains[0]: not enforced", result.brief)
+
+    def test_offline_has_no_proxy_or_domains(self):
+        for mode in ("normal", "full"):
+            for auto in (False, True):
+                text = config(mode=mode, network_mode="offline", deny={"domains": ["x.example.org"]})
+                result = self.build(text, autonomy=auto)
+                data = tomllib.loads(result.snippet)
+                self.assertNotIn("features", data)
+                self.assertEqual({"enabled": False}, data["permissions"][G.PROFILE]["network"])
+                self.assertIn("network: offline", result.brief)
+
+    def test_explicit_network_table_keeps_full_sandbox_even_without_selector_keys(self):
+        base = 'mode = "full"\nworkspaces = ["."]\n' + OPT_OUT_TAIL
+        for mode in ("unrestricted", "offline"):
+            data = self.snippet(base + f'[network]\nmode = "{mode}"\n')
+            self.assertEqual(G.PROFILE, data["default_permissions"])
+            self.assertEqual({"enabled": mode == "unrestricted"}, data["permissions"][G.PROFILE]["network"])
 
     def test_full_keeps_workspace_profile_with_network_keys(self):
         for text in (config(mode="full"), config(mode="full", deny={"domains": ["x.example.com"]})):
@@ -770,7 +833,7 @@ class AutonomyTest(unittest.TestCase):
                            autonomy=True)
 
     def test_sandboxed_full_allow_conflict_respects_network_after_control_plane_opt_out(self):
-        text = config(mode="full", domains=(), allow={"command_prefixes": [["fakecli"]]}, tail=OPT_OUT_TAIL)
+        text = config(mode="full", network_mode="offline", allow={"command_prefixes": [["fakecli"]]}, tail=OPT_OUT_TAIL)
         self.assertIn("allowed_domains = []", text)
         result = self.build(text, autonomy=True)
         data = tomllib.loads(result.snippet)
