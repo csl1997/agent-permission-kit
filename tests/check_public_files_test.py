@@ -1645,6 +1645,15 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertEqual(["doc.md: macOS home path detected on line(s) 2"], errors)
         self.assertEqual([], C.scan_privacy("doc.md", "~/project\n"))
 
+    def test_only_one_exact_inspector_persona_constant_is_public(self):
+        label = "private persona file mention"
+        rel = "tools/inspect_local.py"
+        line = f'HERMES_PERSONA = ".hermes/{SENSITIVE_SAMPLES[label][0]}.md"'
+        self.assertEqual([], C.scan_privacy(rel, line + "\n"))
+        self.assertTrue(C.scan_privacy("other.py", line))
+        for extra in (line, " " + line, line + " # extra", line.lower(), line.replace(".hermes", "other")):
+            self.assertEqual([f"{rel}: {label} detected on line(s) 2"], C.scan_privacy(rel, line + "\n" + extra))
+
     def test_home_path_detected_in_account_allowed_files(self):
         for rel in ("LICENSE", "README.md", T):
             self.assertEqual(
@@ -1884,8 +1893,10 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertIn("tests/generate_antigravity_test.py", C.FILES)
         self.assertIn("docs/configurator.html", C.FILES)
         self.assertIn("tests/configurator_test.py", C.FILES)
-        self.assertEqual(58, len(set(C.FILES)))
-        self.assertEqual(58, len(C.FILES))
+        self.assertIn("tools/inspect_local.py", C.FILES)
+        self.assertIn("tests/inspect_local_test.py", C.FILES)
+        self.assertEqual(60, len(set(C.FILES)))
+        self.assertEqual(60, len(C.FILES))
 
     def test_first_setup_guidance(self):
         front, body = self.skill_parts()

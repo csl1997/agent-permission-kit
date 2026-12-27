@@ -7,6 +7,11 @@ compatibility or prompt-reduction claim: what each installer produces, and its
 limits, are in the platform guides. Python 3.11 or later, standard library
 only.
 
+Before setup or for a checkup, run `python3 -B "<kit>/tools/inspect_local.py" --repo "<target-repo>"`.
+This read-only inventory lists policy files, rule summaries and configured MCP server names
+with `inherit` as the default. Add `--json` for structured output or `--scope project` or
+`--scope user` to limit the scan (default `both`). It cannot verify which settings are active.
+
 ## Targets
 
 Use these canonical names exactly (lowercase, with the underscore):

@@ -69,6 +69,8 @@ FILES = (
     "tests/configurator_test.py",
     "tools/permission_presets.py",
     "tools/_common.py",
+    "tools/inspect_local.py",
+    "tests/inspect_local_test.py",
     "tools/sync.py",
     "tools/apk_observe.py",
     "tools/codex_desktop.py",
@@ -948,6 +950,11 @@ def scan_privacy(rel, text):
     lines = split_lf_lines(text)
     for label, regex in SENSITIVE_PATTERNS.items():
         hits = [n for n, line in enumerate(lines, 1) if folded_search(regex, line)]
+        if rel == "tools/inspect_local.py" and label == "private persona file mention":
+            for n in hits:
+                if re.fullmatch(r'HERMES_PERSONA = "\.hermes/SO[U]L\.md"', strip_line_ending(lines[n - 1])):
+                    hits.remove(n)
+                    break
         if hits:
             errors.append(f"{rel}: {label} detected on line(s) {', '.join(map(str, hits))}")
     hits = [n for n, line in enumerate(lines, 1) if account_line(rel, line)]

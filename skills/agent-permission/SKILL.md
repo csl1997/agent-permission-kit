@@ -11,6 +11,7 @@ description: Use for first-time permission setup on Codex, Claude Code, Antigrav
   Do not read files, run commands, include secrets or approve anything.
 - **Existing policy:** to explain the existing permissions, stay read-only. For edits, draft only the requested changes.
 - **First setup:** first check the existing policy, local rules and available tools read-only within authorized scope.
+  Prefer `python3 -B "<kit>/tools/inspect_local.py" --repo "<target-repo>" --json` over opening secret-bearing files by hand.
   Batch the checks. Skip credentials and unrelated files. Inherit existing rules and tools by default.
   Flag conflicts and unknowns. Never ask people to recall internal tool names.
   Start a new draft from the [starter](../../templates/agent-permission.starter.toml) alone.
