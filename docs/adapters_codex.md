@@ -69,8 +69,9 @@ blocks to standard output. It writes nothing.
 
 1. **RULES**: the full text of `agent_permission_kit.rules`, a list of
    `prefix_rule(pattern = [...], decision = "...")` lines.
-2. **TOML SNIPPET**: a permission profile named `agent_permission_kit` for you
-   to merge into your own `config.toml` by hand.
+2. **TOML SNIPPET**: If your existing `config.toml` works for you, keep it
+   unchanged. Use the generated `agent_permission_kit` profile only as a
+   reference for settings you want to merge by hand.
 3. **COVERAGE REPORT**: the mode, rule counts, warnings, conflicts, every
    selector that was not translated, learned-rule status and the fixed list of
    advisory gaps. By default the fixed advisory list is replaced by one
@@ -569,8 +570,8 @@ The installer prints the TOML snippet but never touches `config.toml`. After
 installing:
 
 1. Review the rules file.
-2. Merge the snippet into your own `config.toml` by hand (see
-   [Profile merge](#profile-merge-beta)); avoid duplicate keys.
+2. If you want the profile, [merge it by hand](#profile-merge-beta) into
+   `config.toml` and avoid duplicate keys.
 3. For project scope, mark the project as trusted in Codex; check the official
    docs above for how trust gates project-level configuration and rules.
 4. Restart Codex so it reloads rules and configuration.
@@ -762,9 +763,11 @@ see [Profile path and proxy domain limits](#profile-path-and-proxy-domain-limits
     domain table. The report flags unenforced `always_deny.domains` because
     switching on a proxy could block unrelated hosts. Check existing layers
     and managed policies for proxy settings that still apply.
-  - `allowlist` sets `network.enabled = true` and `[features] network_proxy = true`.
-    The profile's `network.domains` table combines `network.allowed_domains`
-    and `always_allow.domains`. Matching `always_deny.domains` entries win.
+  - `allowlist` combines `network.allowed_domains` and `always_allow.domains`.
+    Matching `always_deny.domains` entries win. If any host remains allowed,
+    the profile enables networking and emits `[features] network_proxy = true`
+    and the `network.domains` table. If all are denied, the generator warns,
+    sets `network.enabled = false` and omits both the proxy key and the table.
   - `offline` sets `network.enabled = false` without a proxy key or domain table.
 - Network limits apply only to commands that run in the sandbox. Commands
   allowed by an `allow` rule run outside it. Domain matchers inside dangerous

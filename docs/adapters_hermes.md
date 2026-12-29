@@ -35,6 +35,9 @@ to the existing instructions rather than replacing them. In the block, point
 the model to your descriptive `agent-permission.toml`; Hermes does not load
 or enforce that file.
 
+The global persona file has a character limit. If space is tight, keep the
+rule block in a project context file that Hermes loads, such as `AGENTS.md`.
+
 Create a separate `.hermes.md` only after verifying that it does not shadow
 existing instructions for the working directory and the subdirectories you
 use, because project context types are not all merged.

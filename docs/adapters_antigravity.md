@@ -12,9 +12,10 @@ Requirements: Python 3.11 or later, standard library only.
 
 ## Status and verification
 
-Updated on 2026-12-25 against Antigravity CLI (`agy`) `1.6.4` on Linux x86_64
+CLI checks on 2026-12-25 covered Antigravity CLI (`agy`) `1.6.4` on Linux x86_64
 and macOS, and the public documentation and schema
 (`https://antigravity.google/schemas/v1/settings.json`).
+The desktop results below come from a separate isolated test on macOS.
 
 | Item | Status | Evidence / scope |
 | --- | --- | --- |
@@ -30,7 +31,9 @@ and macOS, and the public documentation and schema
 | Sandbox coverage against shell commands bypassing `write_file(...)` to edit control-plane files | **pending** | Not tested across shell/sandbox routes. |
 | `Project` and `Shared` permission scope storage paths and cross-scope merge precedence | **pending** | Documented in `/permissions`, but disk paths and cross-scope override behavior are not documented or runtime-tested. |
 | Runtime activation order of `.agents/rules/agent-permission.md` with `AGENTS.md` and `GEMINI.md` | **pending** | Documented as cumulative; interaction order not runtime-tested. |
-| Antigravity App GUI presets, Remote Agents permissions, and full prompt benchmarks | **pending** | App runtime behavior not tested; Remote Agents use separate settings (`Settings > Permissions > Remote`, defaulting to Turbo without Auto). |
+| Desktop App rule block in `~/.gemini/GEMINI.md` | verified (macOS Antigravity App `2.43.1`) | The block took effect without restarting the App. In `normal` mode, routine work proceeded and the agent stopped to ask in chat before `rm` and `git push` in the isolated repository. |
+| CLI settings and desktop terminal prompts | verified (macOS Antigravity App `2.43.1`) | In the isolated desktop test, `~/.gemini/antigravity-cli/settings.json` did not trigger a native confirmation dialog in the App's sandboxed terminal. The `agy` CLI uses this file. |
+| App GUI preset switching, Remote Agents permissions and full prompt benchmarks | **pending** | The isolated desktop test did not cover these cases. |
 
 ## Hard rule 1 applies here too
 
@@ -206,7 +209,9 @@ note where `agent-permission.toml` lives. Antigravity does not load or enforce
 
 ## 5. App permission preset (manual GUI)
 
-For the desktop Antigravity App, review presets in the UI:
+In the desktop App, the agent's questions came from the rule text in
+`~/.gemini/GEMINI.md`. For native enforcement, the App relies on its built-in
+terminal sandbox and `Settings > Permissions`. Review presets in the UI:
 
 - Global: `Settings > Permissions > Permission Preset` (`This Computer` when
   Remote Agents are available).
@@ -214,7 +219,7 @@ For the desktop Antigravity App, review presets in the UI:
 - Remote Agents: `Settings > Permissions > Remote` (defaults to Turbo and does
   not support Auto).
 
-In current App versions (2.39.0+, including 2.43.0), presets are `Request
+The documented presets for App versions 2.39.0+ (including 2.43.0) are `Request
 Review` (sandboxed when available; asks outside), `Auto` (AI-evaluated outside
 sandbox — not mapped by this kit due to hard rule 2), and `Turbo` (sandbox
 disabled, permissive defaults). Explicit `allow`, `ask` and `deny` rules layer

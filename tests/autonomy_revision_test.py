@@ -343,11 +343,28 @@ class CodexAutonomyTest(Shared, CT.Base):
         self.assertEqual({"listed.example.com": "allow", "extra.example.com": "allow", "both.example.com": "deny"},
                          self.profile(both)["network"]["domains"])
         self.assertNotIn("would widen", self.report(both))
-        result = self.ok(allow={"domains": ["both.example.com"]}, deny={"domains": ["both.example.com"]})
-        self.assertIn("every allowed host is also denied", self.report(result))
-        denied = self.profile(result)
-        self.assertEqual({"both.example.com": "deny"}, denied["network"]["domains"])
-        self.assertTrue(denied["network"]["enabled"], "allowlist keeps the proxy active even when deny wins")
+        self.assertNotIn("every allowed host is also denied", self.report(both))
+
+    def test_fully_denied_allowlist_disables_network_without_proxy(self):
+        for mode, flags, listed, extra in (
+            ("normal", (), [], ["extra.example.com"]),
+            ("normal", ("--autonomy",), ["listed.example.com"], []),
+            ("full", ("--autonomy", "--verbose"), ["Listed.example.com"], ["extra.example.com"]),
+        ):
+            with self.subTest(mode=mode, flags=flags):
+                result = self.gen(*flags, mode=mode, domains=listed, allow={"domains": extra},
+                                  deny={"domains": ["listed.example.com", "extra.example.com"]})
+                snippet = section(result.out, self.NATIVE)
+                self.assertEqual({"enabled": False}, self.profile(result)["network"])
+                self.assertNotIn("[features]", snippet)
+                self.assertNotIn("network_proxy", snippet)
+                report = self.report(result)
+                self.assertRegex(report, r"WARNING: every allowed host is also denied.*network\.enabled = false")
+                self.assertNotIn("features.network_proxy", report)
+                if listed:
+                    self.assertIn("network.allowed_domains[0]: also denied; deny wins", report)
+                if extra:
+                    self.assertIn("always_allow.domains[0]: also denied; deny wins", report)
 
 
 class ClaudeAutonomyTest(Shared, CC.Base):

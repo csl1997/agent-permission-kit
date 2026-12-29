@@ -289,20 +289,22 @@ def translate(cfg, now, autonomy=None):
         pattern = ", ".join(literal(token) for token in argv)
         rules.append(f'prefix_rule(pattern = [{pattern}], decision = "{decision}")')
 
-    enabled = cfg.network_mode != "offline"
     table = {}
     if cfg.network_mode == "allowlist":
         table = dict.fromkeys(cfg.allowlist, "allow")
         table.update(dict.fromkeys(cfg.deny["domains"], "deny"))
+    # Keep denied entries for conflict diagnostics even when no proxy table is emitted.
+    allowed_hosts = sum(decision == "allow" for decision in table.values())
+    enabled = cfg.network_mode == "unrestricted" or allowed_hosts > 0
     snippet = [f'default_permissions = "{PROFILE}"', ""]
-    if table:
+    if allowed_hosts:
         snippet += ["[features]", "network_proxy = true", ""]
     snippet += [f"[permissions.{PROFILE}]", 'extends = ":workspace"', ""]
     if cfg.roots:
         snippet += [f"[permissions.{PROFILE}.workspace_roots]"]
         snippet += [f"{json.dumps(r, ensure_ascii=False)} = true" for r in cfg.roots] + [""]
     snippet += [f"[permissions.{PROFILE}.network]", f"enabled = {str(enabled).lower()}", ""]
-    if table:
+    if allowed_hosts:
         snippet += [f"[permissions.{PROFILE}.network.domains]"]
         snippet += [f'"{h}" = "{d}"' for h, d in table.items()]
     auto_report = []
@@ -331,11 +333,13 @@ def translate(cfg, now, autonomy=None):
         auto_report.append("network: offline: network.enabled = false for sandboxed commands only; "
                            "no proxy key or domain table")
     else:
-        n = sum(d == "allow" for d in table.values())
-        auto_report.append(f"network: allowlist: {n} exact host(s) allowed through features.network_proxy for "
-                           "sandboxed commands; runtime unverified")
-        if not n:
-            auto_report.append("WARNING: every allowed host is also denied; no listed host remains allowed.")
+        if allowed_hosts:
+            auto_report.append(f"network: allowlist: {allowed_hosts} exact host(s) allowed through "
+                               "features.network_proxy for sandboxed commands; runtime unverified")
+        else:
+            auto_report.append("network: allowlist: no proxy key or domain table")
+            auto_report.append("WARNING: every allowed host is also denied. Falling back to "
+                               "network.enabled = false for sandboxed commands.")
         hosts_added = [f"always_allow.domains[{i}]: also denied; deny wins" if table[h] == "deny" else
                        f"always_allow.domains[{i}]: exact host added to the profile network allowlist (sandboxed commands only)"
                        for i, h in enumerate(cfg.allow["domains"])]
