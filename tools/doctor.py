@@ -22,6 +22,7 @@ import doctor_rules as rules  # noqa: E402
 import generate_antigravity as agy  # noqa: E402
 import generate_claude_code as claude  # noqa: E402
 import generate_codex as codex  # noqa: E402
+import generate_hermes as hermes_adapter  # noqa: E402
 import inspect_local as inventory  # noqa: E402
 import review_html  # noqa: E402
 import sync  # noqa: E402
@@ -29,8 +30,10 @@ import sync  # noqa: E402
 NAMES = {k: v[0] for k, v in inventory.PLATFORMS.items()}
 CLI_ONLY = ("Static agy CLI settings only. The Antigravity desktop App sandbox and GUI presets are outside scope.",
             "仅静态检查 agy CLI 配置，不代表 Antigravity 桌面 App 沙箱或 GUI 预设。")
-PREVIEW = ("Preview changes with tools/sync.py. Review unreadable files and Hermes manually.",
-           "可用 tools/sync.py 预览差异。无法读取的文件和 Hermes 需人工核对。")
+PREVIEW = ("Preview changes with tools/sync.py. Review unreadable files manually.",
+           "可用 tools/sync.py 预览差异。无法读取的文件需人工核对。")
+HERMES_NOTE = (inventory.PLATFORMS["hermes"][1],
+               "仅静态检查策略快照，config.yaml 挂载与首次 hook 确认仍需人工核对，运行时未实测。")
 ERRORS = (C.Failure, OSError, ValueError, TypeError, RuntimeError, OverflowError)
 STAMP = re.compile(r"(?im)^#[ \t]*(?:generated(?: at| on)?|timestamp)[ \t:]+"
                    r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d[\d:.+Z-]*)?[ \t]*$\n?")
@@ -46,6 +49,8 @@ def typed_toml(value):
 
 
 def canonical(text, platform):
+    if platform == "hermes":
+        return hermes_adapter.gate.parse_policy(text.encode("utf-8"))
     if platform == "codex_toml":
         return typed_toml(tomllib.loads(text))
     if platform == "codex":
@@ -85,9 +90,10 @@ def drift(args, repo, home):
         roots = {args.scope: roots[args.scope]}
     targets = []
     for scope, root in roots.items():
-        dirs = {"codex": ".codex/rules", "claude_code": ".claude",
+        dirs = {"codex": ".codex/rules", "claude_code": ".claude", "hermes": ".hermes/agent-hooks",
                 "antigravity": ".agents" if scope == "project" else ".gemini/antigravity-cli"}
-        for platform, generator in (("codex", codex), ("claude_code", claude), ("antigravity", agy)):
+        for platform, generator in (("codex", codex), ("claude_code", claude), ("antigravity", agy),
+                                    ("hermes", hermes_adapter)):
             folder = root if scope == "custom" else root / dirs[platform]
             if platform == "codex":
                 path = folder / codex.RULES_NAME
@@ -102,11 +108,10 @@ def drift(args, repo, home):
                     elif status != profile_status:
                         status = "drifted"
             else:
-                path = folder / generator.SETTINGS_NAME
+                path = folder / (generator.POLICY_NAME if platform == "hermes" else generator.SETTINGS_NAME)
                 expected = generator.build_from_data(*context, str(path), str(repo)).snippet
                 status = compare(path, platform, expected)
             targets.append({"platform": platform, "scope": scope, "status": status})
-    targets.append({"platform": "hermes", "scope": "manual", "status": "manual_only"})
     return {"enabled": True, "autonomy": args.autonomy, "targets": targets, "advice": PREVIEW[0]}
 
 
@@ -130,8 +135,9 @@ def diagnose(args):
     for name, platform in report["platforms"].items():
         files = platform["files"]
         if name == "hermes":
-            platform["inventory_status"] = platform["status"]
-            platform["status"] = "manual_only"
+            platform["snapshot_status"] = {
+                row["path"].split("/")[0]: row["status"] for row in files
+                if row["path"].endswith(hermes_adapter.POLICY_NAME)}
             continue
         if name == "codex":
             platform.update(rules.codex_review(files, repo, home))
@@ -208,14 +214,15 @@ def presentation(report, say):
         if platform.get("dangerous_allows"):
             notes.append(say("Codex · Dangerous allow matches, including shadowed rules · ",
                              "Codex · 命中危险放行规则，含被更严规则覆盖的情况 · ") + ", ".join(platform["dangerous_allows"]))
-        if platform["status"] == "partial" or platform.get("inventory_status") == "partial":
+        if platform["status"] == "partial":
             notes.append(title + say(" · Incomplete scan. Check unreadable or unsupported files.",
                                      " · 盘点不完整，请人工检查无法读取或解析的文件。"))
 
     hermes = platforms["hermes"]
-    summary = ["Hermes · manual_only"]
-    if not hermes["files"]:
-        summary.append(say("outside scope", "不在检查范围内"))
+    summary = ["Hermes", say(*HERMES_NOTE)]
+    for prefix, status in hermes["snapshot_status"].items():
+        scope_name = "user" if prefix == "~" else "project"
+        summary.append(scope_name + say(" snapshot ", " 快照 ") + status)
     for row in hermes["files"]:
         if row["path"].endswith(".yaml"):
             mode = row.get("mode", row["status"] if row["status"] != "found" else "—")
@@ -230,7 +237,7 @@ def presentation(report, say):
     check = report["drift"]
     if check["enabled"]:
         for name in NAMES:
-            states = [t["status"] if t["scope"] == "manual" else f"{t['scope']} {t['status']}"
+            states = [f"{t['scope']} {t['status']}"
                       for t in check["targets"] if t["platform"] == name]
             notes.append(say("Drift", "策略漂移") + " · " + NAMES[name] + " · " + " / ".join(states))
         notes.append(say(*PREVIEW))

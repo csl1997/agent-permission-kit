@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _common as C  # noqa: E402
+import hermes_gate  # noqa: E402
 
 HERMES_PERSONA = ".hermes/SOUL.md"
 AGY_MCP = ".gemini/config/mcp_config.json"
@@ -25,7 +26,8 @@ PLATFORMS = {
     "codex": ("Codex", "Keep an existing config.toml. No replacement is needed."),
     "claude_code": ("Claude Code", "A settings fragment may need explicit loading."),
     "antigravity": ("Antigravity", "CLI settings do not change the desktop App sandbox."),
-    "hermes": ("Hermes", "Check the size of the persona file before adding instructions."),
+    "hermes": ("Hermes", "Static snapshot only. Check config.yaml and first hook confirmation manually. "
+                         "Runtime unverified."),
 }
 
 
@@ -248,6 +250,8 @@ def hermes(text):
 
 
 def summarize(raw, kind, repo=None):
+    if kind == "hermes_policy":
+        return {"mode": hermes_gate.parse_policy(raw)["mode"]}
     text = raw.decode("utf-8")
     if kind in ("policy", "codex"):
         data = tomllib.loads(text)
@@ -341,6 +345,8 @@ SOURCES = (
     ("antigravity", "~/", AGY_LEGACY_MCP, "mcp"),
     ("hermes", "~/", ".hermes/config.yaml"),
     ("hermes", "~/", HERMES_PERSONA, "persona"),
+    ("hermes", "~/", hermes_gate.POLICY_REL, "hermes_policy"),
+    ("hermes", "<repo>/", hermes_gate.POLICY_REL, "hermes_policy"),
 )
 
 

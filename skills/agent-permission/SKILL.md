@@ -99,11 +99,11 @@ python3 -B "<kit>/tools/sync.py" --config "<approved-toml>"
 - Use only targets the human explicitly selected when adding `--target` and their names to the command above.
   Otherwise omit `--target` so `sync_targets` applies. If the human named none and the TOML has no
   `sync_targets`, ask the human which targets to run in section 2. Never preselect a target.
-- `hermes` only prints a pointer to its manual guide.
+- `hermes` installs only the JSON snapshot with `--apply`. Merge `config.yaml` manually and confirm the hook in a terminal.
 - Lead with the short explanation from section 3. Show the complete changes for every target.
   The Codex preview prints a unified diff. The Claude Code preview reports `differs` and prints only
   the new JSON, which is not a diff: compare it with the existing output file and show the full difference.
-  Reconstruct the Antigravity diff the same way. For new files show every added line.
+  Reconstruct the Antigravity and Hermes diffs the same way. For new files show every added line.
   If a diff would expose secrets, stop before displaying it or changing the file.
 
 ## 5. Approve generated files separately and recheck
@@ -114,7 +114,7 @@ After that approval and before `--apply`, rerun the preview: same current direct
 without `--apply`. It rereads the config and the targets and does not lock them.
 `--apply` rereads the config and the targets when it runs, and the preview does not lock them for it.
 Compare the actual targets and the full diffs with the approved ones, including the Claude Code
-difference you reconstruct from its JSON. Recheck Antigravity too.
+difference you reconstruct from its JSON. Recheck Antigravity and Hermes too.
 If they are identical, the earlier approval stands; do not ask again.
 If anything changed, show the new full diff, get fresh direct, on-the-spot approval, then repeat this pre-apply check.
 
@@ -134,7 +134,7 @@ Report each target as succeeded, failed or manual. Installers run independently.
 A failed run can leave some targets applied and others not, so never present a partial apply as complete.
 Distinguish previewed, written, loaded and verified. Report enforcement as unknown until observed.
 Codex rules need trust and a restart. Its profile snippet needs a separate merge. Load JSON fragments
-with `claude --settings <file>` or `agy --settings <file>`. Hermes requires manual setup.
+with `claude --settings <file>` or `agy --settings <file>`. Verify the Hermes hook separately.
 
 ## 7. Disclosure boundary
 

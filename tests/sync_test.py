@@ -8,7 +8,7 @@ and with Git isolated from any real configuration.
 
 Contract: sync.py --config FILE [--target T[,T...]]... [--scope project|user]
           [--target-dir DIR] [--autonomy] [--apply] [--verbose]
-  Targets: codex, claude_code, antigravity (automated); hermes (manual guide).
+  Targets: codex, claude_code, antigravity and hermes (automated).
   Targets come from --target (repeatable, comma-separated), else from the
   top-level TOML array sync_targets. The shared parser validates the shape of
   sync_targets even when --target is given; the CLI only overrides its names.
@@ -43,18 +43,19 @@ INSTALLERS = {
     "codex": ROOT / "tools" / "install_codex.py",
     "claude_code": ROOT / "tools" / "install_claude_code.py",
     "antigravity": ROOT / "tools" / "install_antigravity.py",
+    "hermes": ROOT / "tools" / "install_hermes.py",
 }
 # File names the installers write.
 OUTPUT_NAMES = {
     "codex": "agent_permission_kit.rules",
     "claude_code": "agent-permission-kit.settings.json",
     "antigravity": "agent-permission-kit.antigravity.settings.json",
+    "hermes": "agent-permission-kit.hermes.policy.json",
 }
 FLAG_SETS = ((), ("--autonomy",), ("--verbose",), ("--autonomy", "--verbose"))
 
 CHOICES = ("codex", "claude_code", "antigravity", "hermes")
-MANUAL = "Manual guide only; no files generated."
-GUIDES = {"hermes": "docs/adapters_hermes.md"}
+MERGE = "Manual step: review and merge config.yaml"
 BAD_SHAPES = {
     "not an array": 'sync_targets = "codex"',
     "non-string element": "sync_targets = [1]",
@@ -132,6 +133,10 @@ class SyncTest(unittest.TestCase):
     def planned_payload(self, target, stdout):
         """The file bytes a preview or apply plans: the Codex rules text rebuilt from the new-file diff, or JSON."""
         text = self.decoded(stdout)
+        if target == "hermes":
+            payload = self.block_body(text, "POLICY JSON")
+            self.assertEqual(json.loads(payload)["schema_version"], 1)
+            return payload.encode()
         if target in ("claude_code", "antigravity"):
             payload = self.block_body(text, "JSON SNIPPET")
             self.assertIn("permissions", json.loads(payload))
@@ -166,7 +171,7 @@ class SyncTest(unittest.TestCase):
 
     def test_toml_targets_run_in_listed_order(self):
         self.config('sync_targets = ["claude_code", "hermes", "antigravity", "codex"]')
-        self.assert_ok(self.run_sync(), ["claude_code", "hermes", "antigravity", "codex"], (3, 0, 1))
+        self.assert_ok(self.run_sync(), ["claude_code", "hermes", "antigravity", "codex"], (4, 0, 0))
 
     def test_starter_generates_six_command_checks_with_and_without_autonomy(self):
         starter = (ROOT / "templates" / "agent-permission.starter.toml").read_bytes()
@@ -190,6 +195,11 @@ class SyncTest(unittest.TestCase):
                              for cmd in commands],
                             [line for line in rules if line.startswith("prefix_rule(")],
                         )
+                    elif target == "hermes":
+                        snapshot = json.loads(self.block_body(out, "POLICY JSON"))
+                        self.assertCountEqual(snapshot["ask"]["command_prefixes"], [cmd.split() for cmd in commands])
+                        self.assertFalse(snapshot["allow"]["command_prefixes"])
+                        self.assertEqual(bool(snapshot["protected_paths"]), bool(flags))
                     else:
                         perms = json.loads(self.block_body(out, "JSON SNIPPET"))["permissions"]
                         fmt = "Bash({} *)" if target == "claude_code" else "command({})"
@@ -259,21 +269,20 @@ class SyncTest(unittest.TestCase):
                     self.assertEqual(bool(categories), marker in proc.stdout)
                 self.assert_untouched()
 
-    def test_manual_targets_name_guide_and_generate_nothing(self):
+    def test_hermes_preview_includes_manual_activation_and_writes_nothing(self):
         self.config('sync_targets = ["hermes"]')
         proc = self.run_sync()
-        self.assert_ok(proc, ["hermes"], (0, 0, 1))
+        self.assert_ok(proc, ["hermes"], (1, 0, 0))
         out = self.decoded(proc.stdout)
-        for target, guide in GUIDES.items():
-            section = re.search(rf"^=== {target} ===\n(.*?)(?=^=== |^Summary: )", out, re.M | re.S).group(1)
-            self.assertIn(MANUAL, section)
-            self.assertIn(guide, section)
+        self.assertIn(MERGE, out)
+        self.assertIn("docs/adapters_hermes.md", out)
+        self.assertIn("POLICY JSON", out)
         self.assertEqual([], list(self.home.iterdir()))
 
     def test_cli_repeats_and_commas_dedupe_in_first_seen_order(self):
         self.config()
         proc = self.run_sync("--target", "codex,claude_code,codex", "--target", "claude_code", "--target", "hermes,codex")
-        self.assert_ok(proc, ["codex", "claude_code", "hermes"], (2, 0, 1))
+        self.assert_ok(proc, ["codex", "claude_code", "hermes"], (3, 0, 0))
 
     def test_cli_overrides_unknown_but_well_formed_toml_names(self):
         self.config('sync_targets = ["bogus"]')
@@ -313,8 +322,9 @@ class SyncTest(unittest.TestCase):
                 self.assertIn(expected, self.decoded(proc.stderr))
                 self.assertNotIn("===", self.decoded(proc.stdout))
                 proc = self.run_tool(SYNC, "--scope", "user", "--config", str(cfg), "--target", "hermes")
-                self.assertEqual(0, proc.returncode, proc.stderr)
-                self.assertIn("Summary: 0 succeeded, 0 failed, 1 manual guides", self.decoded(proc.stdout))
+                self.assertNotEqual(0, proc.returncode)
+                self.assertIn("=== hermes ===", self.decoded(proc.stdout))
+                self.assertIn("Summary: 0 succeeded, 1 failed, 0 manual guides", self.decoded(proc.stdout))
 
     def test_unknown_names_fail_before_dispatch_and_list_choices(self):
         cases = {"toml": ('sync_targets = ["codex", "bogus"]', (), "bogus"),
@@ -333,7 +343,7 @@ class SyncTest(unittest.TestCase):
     def test_cli_replaces_valid_toml_targets(self):
         """A real, valid sync_targets list is replaced by --target, not merged with it."""
         cases = (('sync_targets = ["claude_code"]', "codex", ["codex"], (1, 0, 0)),
-                 ('sync_targets = ["codex", "claude_code"]', "hermes", ["hermes"], (0, 0, 1)),
+                 ('sync_targets = ["codex", "claude_code"]', "hermes", ["hermes"], (1, 0, 0)),
                  ('sync_targets = ["hermes"]', "antigravity,codex", ["antigravity", "codex"], (2, 0, 0)))
         for line, cli, headings, counts in cases:
             self.config(line)
@@ -360,7 +370,7 @@ class SyncTest(unittest.TestCase):
         self.config()
         cases = (("codex", "codex", (1, 0, 0)), ("claude_code", "claude_code", (1, 0, 0)),
                  ("antigravity", "antigravity", (1, 0, 0)),
-                 ("codex,hermes", "codex", (1, 0, 1)), ("hermes,antigravity", "antigravity", (1, 0, 1)))
+                 ("hermes", "hermes", (1, 0, 0)))
         for n, (names, auto, counts) in enumerate(cases):
             out = self.tmp / f"out-{n}"
             target_file = out / OUTPUT_NAMES[auto]
@@ -382,29 +392,30 @@ class SyncTest(unittest.TestCase):
                 self.assertEqual([OUTPUT_NAMES[auto]], sorted(p.name for p in out.iterdir()))
                 self.assert_untouched()
                 if "hermes" in names:
-                    self.assertIn(MANUAL.encode(), applied.stdout)
+                    self.assertIn(MERGE.encode(), applied.stdout)
 
     def test_target_dir_needs_exactly_one_automated_target(self):
         self.config()
         out = self.tmp / "out"
         rejected = {"two automated": ("--target", "codex,claude_code"),
                     "two automated (antigravity)": ("--target", "codex,antigravity"),
-                    "two automated and a manual guide": ("--target", "codex,claude_code,hermes"),
-                    "only a manual guide": ("--target", "hermes")}
+                    "three automated": ("--target", "codex,claude_code,hermes"),
+                    "two including Hermes": ("--target", "hermes,codex"),
+                    "Hermes and agy": ("--target", "hermes,antigravity")}
         for label, targets in rejected.items():
             for extra in ((), ("--apply",)):
                 with self.subTest(label, extra=extra):
                     self.assert_rejected(self.run_sync(*targets, "--target-dir", str(out), *extra), "--target-dir")
                     self.assertFalse(out.exists())
         for label, line in {"two in sync_targets": 'sync_targets = ["claude_code", "codex"]',
-                            "none in sync_targets": 'sync_targets = ["hermes"]'}.items():
+                            "with Hermes": 'sync_targets = ["hermes","antigravity"]'}.items():
             self.config(line)
             with self.subTest(label):
                 self.assert_rejected(self.run_sync("--target-dir", str(out), "--apply"), "--target-dir")
                 self.assertFalse(out.exists())
         self.config()
-        for names, headings, counts in (("codex,codex,hermes", ["codex", "hermes"], (1, 0, 1)),
-                                        ("antigravity,antigravity,hermes", ["antigravity", "hermes"], (1, 0, 1)),
+        for names, headings, counts in (("hermes,hermes", ["hermes"], (1, 0, 0)),
+                                        ("antigravity,antigravity", ["antigravity"], (1, 0, 0)),
                                         ("claude_code,claude_code", ["claude_code"], (1, 0, 0))):
             with self.subTest(names=names):
                 self.assert_ok(self.run_sync("--target", names, "--target-dir", str(out)), headings, counts)
@@ -432,15 +443,18 @@ class SyncTest(unittest.TestCase):
         self.assertNotIn("Traceback", err)
         self.assertIn("not a directory", err)
         self.assertEqual(["codex", "claude_code", "hermes"], re.findall(r"^=== (.+) ===$", out, re.M))
-        self.assertEqual("Summary: 1 succeeded, 1 failed, 1 manual guides", out.splitlines()[-1])
+        self.assertEqual("Summary: 2 succeeded, 1 failed, 0 manual guides", out.splitlines()[-1])
         self.assertEqual(1, out.count("Summary:"))
         claude = re.search(r"^=== claude_code ===\n(.*?)(?=^=== )", out, re.M | re.S).group(1)
         self.assertIn("mode: APPLY" if apply else "PREVIEW (no files were written", claude)
-        self.assertIn(MANUAL, out)
+        self.assertIn(MERGE, out)
         self.assertEqual(b"not a directory\n", blocker.read_bytes())
         self.assertEqual(["rules"], [p.name for p in (self.home / ".codex").iterdir()])
         settings = self.home / ".claude" / OUTPUT_NAMES["claude_code"]
+        installed = self.home / ".hermes/agent-hooks" / OUTPUT_NAMES["hermes"]
+        self.assertEqual(installed.exists(), apply)
         if apply:
+            self.assertEqual(self.planned_payload("hermes", proc.stdout), installed.read_bytes())
             self.assertEqual(self.planned_payload("claude_code", proc.stdout), settings.read_bytes())
         else:
             self.assertFalse((self.home / ".claude").exists())

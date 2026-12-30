@@ -1,152 +1,148 @@
-# Hermes Agent guide (manual: rule block and approval settings)
+# Hermes Agent adapter
 
-Hermes Agent only. This guide covers using the shared
-[rule block](../templates/rule_block.md) and [POLICY.md](../policy/POLICY.md)
-with Hermes Agent, plus an optional manual review of approval settings. This
-kit has no Hermes generator, installer, script or CLI, and no automatic
-injection, history integration or platform test. The Codex and
-Claude Code adapters are unchanged by this guide.
+The kit generates a JSON policy for a `pre_tool_call` shell hook. It prints a
+YAML merge example. Only the JSON snapshot is installed. The hook protocol
+and approval settings were checked against Hermes Agent v1.0.0 source.
+**Runtime verification is pending**, including CLI and gateway prompts,
+unattended behavior and enforcement. No reduction in prompts has been measured.
 
-Status: the context-loading and approval details below were checked
-statically against Hermes Agent v0.23.1 source and the public documentation.
-Runtime behavior is not validated, and no reduction in the number of
-prompts has been measured. The upstream documentation is rolling and is not
-proof of the exact behavior of the version you have installed.
+## Preview and install
 
-The [network mode](../policy/POLICY.md#network-access) in `[network]`
-(`unrestricted`, `allowlist` or `offline`) is a manual reference only.
-No Hermes network controls are generated or verified.
+Run from the target Git root with Python 3.11 or newer. Use a trusted,
+stable copy of the kit. The command in the YAML refers to its script by
+absolute path, so moving the kit requires a new review.
 
-## Hard rule 1 applies here too
+```sh
+python3 -B "<kit>/tools/generate_hermes.py" --config agent-permission.toml --verbose
+python3 -B "<kit>/tools/install_hermes.py" --config agent-permission.toml
+```
 
-Any change to permission settings, including Hermes `config.yaml`
-approval settings, `agent-permission.toml` and rule files, needs the
-human's direct approval of that specific change on the spot, after seeing
-its full diff. This holds in every mode, including `full`. After such
-approval the agent or a tool may write exactly the approved change; anything
-beyond it needs a new approval. See
-[POLICY.md section 3](../policy/POLICY.md#3-hard-rules).
+The generator uses the current directory as its example project root.
+Use the installer preview for the actual destination. The equivalent sync
+target is `python3 -B "<kit>/tools/sync.py" --target hermes`.
+Use the same options for preview, installation and subsequent drift checks.
 
-## 1. Add the rule block
+| Option | Destination directory |
+| --- | --- |
+| Default or `--scope project` | `<git-root>/.hermes/agent-hooks` |
+| `--scope user` | `~/.hermes/agent-hooks` |
+| `--target-dir DIR` | Exactly `DIR`, overriding scope |
 
-Prefer adding the [rule block](../templates/rule_block.md) to the project
-context file that Hermes already loads for your working directory, appended
-to the existing instructions rather than replacing them. In the block, point
-the model to your descriptive `agent-permission.toml`; Hermes does not load
-or enforce that file.
+Review the POLICY JSON, CONFIG.YAML SNIPPET and COVERAGE REPORT. Keep
+credentials out of selectors. Command tokens, tool names and protected
+paths appear in the snapshot. Keep it local and out of version control.
 
-The global persona file has a character limit. If space is tight, keep the
-rule block in a project context file that Hermes loads, such as `AGENTS.md`.
+[Hard rule 1](../policy/POLICY.md#3-hard-rules) applies in every mode.
+Compare the proposed snapshot with any existing file. Only after the
+human directly approves the complete diff on the spot, repeat the installer
+command with `--apply`. The installer writes
+`agent-permission-kit.hermes.policy.json` with mode `0600` on POSIX,
+backs up differing bytes in a timestamped `.bak`, replaces atomically and
+verifies by byte-for-byte readback. Use directories under your control.
+It refuses links in the directory chain and linked or non-regular targets.
 
-Create a separate `.hermes.md` only after verifying that it does not shadow
-existing instructions for the working directory and the subdirectories you
-use, because project context types are not all merged.
+## Activate manually
 
-Project context loading, as statically read from `agent/prompt_builder.py`
-in v0.23.1 ([context files](https://hermes-agent.nousresearch.com/docs/user-guide/features/context-files#how-context-files-are-loaded)):
-
-1. The nearest `.hermes.md` or `HERMES.md`, searched upward from the working
-   directory toward the Git root; in the same directory the dotfile wins.
-2. Otherwise the `AGENTS.md` chain from the root down to the working
-   directory, where an `AGENTS.override.md` replaces the `AGENTS.md` in the
-   same directory.
-3. Otherwise `CLAUDE.md` in the working directory.
-4. Then Cursor rule files.
-
-Not all of these types are merged into one context. Context from
-subdirectories may be added when the agent accesses files there. Behavior
-for other entrypoints is unverified; check which file is active before you
-rely on it.
-
-## 2. Optional: review approval settings
-
-This is the only YAML in this guide. It is a fragment, not a runnable
-command and not a replacement configuration, and Hermes does not load it
-from this repository:
+Review the full diff separately for each manual permission change. After
+direct approval, merge the printed keys into the active profile's
+`~/.hermes/config.yaml`, preserving existing entries. Avoid duplicate YAML
+keys. Keep the hook command from the preview, including its shell quoting.
+The following example uses placeholders.
 
 ```yaml
 approvals:
   mode: manual
-  timeout: 300
+  cron_mode: deny
+  single_query_mode: deny
+  unattended_mode: deny
+  deny:
+    - "git reset --hard"
+    - "git reset --hard *"
+hooks:
+  pre_tool_call:
+    - command: "python3 -B '<kit>/tools/hermes_gate.py' --policy '<dir>/agent-permission-kit.hermes.policy.json'"
+      timeout: 15
+      fail_closed: true
 ```
 
-`timeout` is in seconds, and 300 is the static default in
-`hermes_cli/config_defaults.py` for v0.23.1. The static default `mode` there
-is `smart`; `manual` here is an example, not the default and not a blanket
-recommended mode. If you want it, treat it as a per-key merge proposal into
-the `config.yaml` of your effective profile, reviewed by you:
+The hook timeout is in seconds (1–300). The example leaves out `matcher`
+so all tool names reach the gate. A custom matcher must match the entire
+tool name. On first use the human must confirm registration in a terminal.
+Hermes maintains `~/.hermes/shell-hooks-allowlist.json`. The kit never
+writes that file. Project scope selects a snapshot location only. Check
+which projects the active profile will use it for.
 
-- Confirm the effective Hermes home and profile first
-  ([profiles](https://hermes-agent.nousresearch.com/docs/user-guide/profiles),
-  [configuration precedence](https://hermes-agent.nousresearch.com/docs/user-guide/configuration#configuration-precedence)).
-- Consult your installed version and any
-  [managed scope](https://hermes-agent.nousresearch.com/docs/user-guide/managed-scope)
-  that may set or lock these values.
-- Preserve unrelated keys and existing controls. Do not lower or work
-  around any protection that is already enabled.
-- Hard rule 1 applies to the merge itself.
+Use `manual` when you need human approval. `smart` can delegate decisions
+to a model, which cannot provide human consent. `approvals.mode: off` and
+`--yolo` skip hook approval requests but do not bypass a hook block.
+For individual servers you can review `mcp_servers.<name>.trust: untrusted`
+separately. The generator does not edit server definitions.
 
-What the modes do ([approval modes](https://hermes-agent.nousresearch.com/docs/user-guide/security#approval-modes),
-`tools/approval.py`, `tools/approval_floors.py`):
+## Hook decisions
 
-- `manual` prompts only for commands that Hermes detects as dangerous and
-  that still require approval, not for every command. It is not native
-  write protection for `config.yaml`. In the documented flow an unanswered
-  approval expires and is denied; delivery of the prompt and unattended
-  behavior are unverified.
-- `smart`, the static default, can let an auxiliary model decide. The kit
-  does not map any mode from the policy to it, and model output never counts
-  as human approval (hard rule 2).
-- `off` skips the interactive approval layer for terminal commands, so
-  commands that Hermes detects as dangerous can proceed without a human
-  prompt. It is not the same as the kit's `full` mode, it is not a permission grant, and it does not
-  guarantee that other controls still apply. This guide gives no steps for
-  it.
+Hermes sends one JSON object on stdin with `hook_event_name` set to
+`pre_tool_call`, a `tool_name`, a `tool_input` object and context such as
+`cwd`, `session_id`, `profile` and `extra`. The gate reads only the local
+snapshot and the event. It does not execute the proposed command, write
+logs or contact a service.
 
-## 3. Native prompts and rule-text asks
+| Match in priority order | JSON response |
+| --- | --- |
+| Protected file write or matching deny | `action` is `block` with a fixed message |
+| Matching allow | `{}` leaves other Hermes checks in place |
+| Matching ask in normal or strict mode | `action` is `approve` with a fixed message and stable per-rule `rule_key` |
+| Other calls, including an ask in full mode | `{}` |
 
-A native Hermes approval prompt and a question the agent asks because of the
-rule text are different mechanisms. When the human has already given direct
-native approval for the same exact operation, and the prompt showed enough
-context for the decision under the policy, that approval counts for at most the one
-confirmation round it actually satisfies, so the agent does not repeat that
-round. Any confirmation still missing must be completed. In `strict`, a
-single native prompt cannot provide both required confirmations (intent,
-then a restatement of the exact targets and impact in different words), so
-the other one is still asked. The agent never attempts gated work just to find out whether
-Hermes will prompt, and never skips a policy or native approval that is
-required. If no native human approval covers a decision that the policy requires,
-the agent asks the human directly before acting. A native refusal is final
-for that operation ([POLICY.md section 8](../policy/POLICY.md#8-approval-workflow)).
+`approve` requests the native human decision. It does not grant permission.
+Hermes uses `action` here and ignores Claude Code's `decision` field.
+The CLI or gateway may offer once, session, always or deny. Prefer once
+for a single decision. A remembered choice can cover other arguments
+matching the same rule. Timeout or a missing human channel defaults to
+denial. Invalid snapshots and malformed events produce a block.
 
-## 4. Coverage and limits
+- For `terminal`, the gate checks prefixes separately across command
+  separators, pipelines, parentheses and newlines. Redirection alone
+  does not trigger a block. An allow covers only its own segment.
+  Any deny blocks the whole command. Otherwise an uncovered ask requests
+  approval in normal or strict mode. Multiple distinct asks share one
+  request with a separate key for that set of rules.
+- The lightweight lexer does not evaluate shell expansions. Unclosed
+  quotes and dynamic or complex syntax without a recognized match return
+  `{}` for Hermes to handle through `approval/gate.py` and `approvals.deny`.
+  Wrappers, aliases and indirect execution can escape prefix matching.
+  Native deny globs match text, so quoting and whitespace matter.
+- `mcp__server__tool`, `mcp_server_tool` and `server/tool` map to
+  `mcp_server_tool`. A final `*` matches all tools with that server
+  prefix. Check for overlapping names when server names contain underscores.
+  Unsupported selectors appear by field and index in the report.
+- `--autonomy` protects the source, snapshot, gate, shared helper,
+  standard Hermes configuration and registration paths, and instruction
+  files at workspace roots and the working directory. This covers
+  `write_file` and `patch` via `path` or `file_path`. For a V4A patch
+  without either field, the gate checks every `Update File`, `Add File`,
+  `Delete File` and `Move to` header. One protected target blocks the
+  whole patch. Paths are compared lexically without opening files or
+  resolving links. Symlink aliases, terminal writes and other tools are outside
+  that protection. Review `[autonomy]` flags before opting out.
+- Enabled deletion prefixes also ask about temporary files. Workspace
+  boundaries, arbitrary path and domain selectors, network controls and
+  expiring learned rules are not enforced by this adapter.
 
-Nothing in `agent-permission.toml` is converted to Hermes settings.
-Keep your intended selectors in the rule text. In v0.23.1, statically:
+## Rule text and verification
 
-- There is no native per-rule ask, and no native equivalent of arbitrary
-  resolved allow and deny path selectors for read and write across tools.
-  The file guardrails in `agent/file_safety.py` are limited and do not cover
-  every tool
-  ([file write safety](https://hermes-agent.nousresearch.com/docs/user-guide/security#file-write-safety)).
-- `terminal.cwd` is not a sandbox. `HERMES_WRITE_SAFE_ROOT` is an optional
-  write root for file tools, not a `config.yaml` setting; it limits only
-  file-tool writes, not arbitrary shell commands or reads. The working
-  directory and the profile are not isolation.
-- There is no domain allowlist or egress control across all tools. The
-  [website access policy](https://hermes-agent.nousresearch.com/docs/user-guide/security#website-access-policy)
-  blocklist is a limited deny surface.
-- The top-level `command_allowlist` and `approvals.deny` are text controls
-  for terminal commands, using text matching or globs rather than exact argv
-  prefixes, so they are not equivalent to the kit's `command_prefixes`.
-- There is no guarantee that native prompts cover the dangerous categories,
-  including ordinary `git push`, external messaging and payment.
-- The kit's learned rules and their `expires` are rule text; they are not a
-  persistent native allowlist.
-- `config.yaml` is not covered by the built-in fixed write deny, and
-  `agent-permission.toml`, rule files and the effective platform settings
-  are not uniformly protected across tools.
+Keep the [rule block](../templates/rule_block.md) in the project instructions
+that Hermes actually loads. Check for a nearer `.hermes.md` or `HERMES.md`
+before relying on `AGENTS.md`. Preserve existing instructions and check the
+global persona file's size. Hard rules 1, 2 and 3 and the second round of
+`strict` confirmation still rely on rule text. A native approval counts
+only for the exact operation the human reviewed. A refusal ends the request.
 
-Rule text is a soft guardrail, not OS isolation. If you want a stronger
-boundary, OS-level permissions or read-only mounts are one option you may
-consider; this kit does not require them.
+```sh
+python3 -B "<kit>/tools/inspect_local.py" --repo .
+python3 -B "<kit>/tools/doctor.py" --repo . --config agent-permission.toml
+```
+
+An `in_sync` result covers the snapshot only. Check the YAML binding and
+first confirmation manually. To roll back, review and undo the manual hook
+merge before removing a new snapshot, or restore the previous bytes from
+the backup. A dangling hook can block calls when the policy is missing.

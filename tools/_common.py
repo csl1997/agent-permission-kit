@@ -515,7 +515,7 @@ def write_backup(directory, data, name, reader=None):
 
 
 def install(directory, target, new, old, info, first_missing, name, reader=None, new_mode=0o644,
-            *, create_only=False):
+            *, create_only=False, preserve_mode=True):
     """Writes the file atomically; returns (backup path or None, created dir count)."""
     if create_only and (old is not None or info is not None):
         raise Failure(["refusing to replace an existing file"])
@@ -532,7 +532,7 @@ def install(directory, target, new, old, info, first_missing, name, reader=None,
             handle.write(new)
             handle.flush()
             if hasattr(os, "fchmod"):
-                os.fchmod(handle.fileno(), stat.S_IMODE(info.st_mode) if info else new_mode)
+                os.fchmod(handle.fileno(), stat.S_IMODE(info.st_mode) if info and preserve_mode else new_mode)
             os.fsync(handle.fileno())
         if check_chain(directory) is not None:
             raise Failure(["rules directory vanished during install"])

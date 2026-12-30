@@ -9,10 +9,10 @@
 | --- | --- | --- |
 | Codex | 生成器 + 安装器 | [Codex 指南](docs/adapters_codex.md) |
 | Claude Code | 生成器 + 安装器 | [Claude Code 指南](docs/adapters_claude_code.md) |
-| Hermes Agent | 规则块 + 手动指南（仅静态审阅，未经运行时测试） | [Hermes 指南](docs/adapters_hermes.md) |
+| Hermes Agent | 策略快照 + hook。已静态核对 v1.0.0 源码，运行时待实测。 | [Hermes 指南](docs/adapters_hermes.md) |
 | Antigravity | CLI 生成器 + 安装器。macOS 已实测 `agy 1.6.4` 核心 CLI 行为和 Antigravity App `2.43.1` 软性规则。MCP、URL、GUI 预设切换和 Remote Agents 待验证。 | [Antigravity 指南](docs/adapters_antigravity.md) |
 
-Claude Code 和 Antigravity 可以把类别 `matchers` 里列出的 MCP 工具名生成为原生 ask 规则；Codex 规则目前只能按命令匹配，因此在 Codex 上，通过 MCP 工具发消息和付款只靠规则文本约束。
+Claude Code 和 Antigravity 可以把类别 `matchers` 里列出的 MCP 工具名生成为原生 ask 规则。Hermes 启用 hook 后可请求原生审批。Codex 规则目前只能按命令匹配，因此在 Codex 上，通过 MCP 工具发消息和付款只靠规则文本约束。
 
 ## 为什么做这个项目
 
@@ -20,7 +20,7 @@ Claude Code 和 Antigravity 可以把类别 `matchers` 里列出的 MCP 工具�
 
 这个项目的思路是：与其每件事都问，不如只问真正可怕的那几件。日常读写、构建、测试全部放行；推送代码、对外发消息、付款、删除非临时文件这四类拦下来问你，并且任务结束时列出哪些危险操作被自动放行了。问得少，每一次才值得认真看。
 
-"顺畅自主"是目标，不是保证：kit 的规则不打断日常操作，但平台自身仍可能弹出提示（见[基准测试](#基准测试r3)）。`normal` 下四类危险操作仍会停下问你，`full` 下放行，但任务结束时列出。推送和删除可由命令规则拦截；发消息和付款需要你在类别的 `matchers` 里列出实际连接的 MCP 工具：Claude Code 和 Antigravity 会据此生成原生 ask 规则；在 Codex 上，以及没有列出时，只有规则文本约束。
+"顺畅自主"是目标，不是保证：kit 的规则不打断日常操作，但平台自身仍可能弹出提示（见[基准测试](#基准测试r3)）。`normal` 下四类危险操作仍会停下问你，`full` 下放行，但任务结束时列出。推送和删除可由命令规则拦截；发消息和付款需要你在类别的 `matchers` 里列出实际连接的 MCP 工具：Claude Code 和 Antigravity 会据此生成原生 ask 规则，Hermes 需手动启用 hook。在 Codex 上，以及没有列出时，只有规则文本约束。
 
 ## 快速开始
 
@@ -33,7 +33,7 @@ Claude Code 和 Antigravity 可以把类别 `matchers` 里列出的 MCP 工具�
 - **Claude Code** · 用 `python3 -B "<kit>/tools/install_claude_code.py" --config agent-permission.toml` 预览，安装后用 `claude --settings <file>` 加载片段。[离线体检](docs/adapters_claude_code.md#offline-rule-review)命令为 `python3 -B "<kit>/tools/review_claude_code.py" --project "<repo>" --lang zh`，仅静态检查，未真机实测。
 - **Antigravity CLI** · 用 `python3 -B "<kit>/tools/install_antigravity.py" --config agent-permission.toml` 预览。可选的 `--autonomy` 与图形界面手动设置见[指南](docs/adapters_antigravity.md)。安装后用 `agy --settings <file>` 加载到当前会话。
 
-[多平台同步](docs/sync.md)可运行 `python3 -B "<kit>/tools/sync.py" --config agent-permission.toml --target codex,claude_code,antigravity`。默认只预览。本人逐份审阅并确认完整差异后，再加 `--apply`。Codex 向导另需分别输入 `SAVE` 和 `INSTALL`。[Hermes](docs/adapters_hermes.md) 仍需手动配置。
+[多平台同步](docs/sync.md)可运行 `python3 -B "<kit>/tools/sync.py" --config agent-permission.toml --target codex,claude_code,antigravity,hermes`。默认只预览。本人逐份审阅并确认完整差异后，再加 `--apply`。Codex 向导另需分别输入 `SAVE` 和 `INSTALL`。[Hermes](docs/adapters_hermes.md) 仅安装 JSON 快照，需手动合并 `config.yaml`，首次在终端确认 hook。
 
 **撤销与恢复** · 预览不写入文件。首次安装后，可只删除本次新生成的 Codex 规则文件并重启 Codex，或停止加载新生成的设置片段。被替换的文件可从带时间戳的 `.bak` 备份恢复，手动合并的内容需自行撤回。
 
@@ -41,7 +41,7 @@ Claude Code 和 Antigravity 可以把类别 `matchers` 里列出的 MCP 工具�
 
 | 能做 | 不能做 |
 | --- | --- |
-| 生成 Codex 的 `.rules` 文件和权限 profile 片段，以及 Claude Code 和 Antigravity CLI 的 `permissions` 片段。 | 自行加载或执行任何东西；生成的输出由你加载或合并。 |
+| 生成 Codex 的 `.rules` 文件和权限 profile 片段、Claude Code 和 Antigravity CLI 的 `permissions` 片段，以及 Hermes 策略快照。 | 自行加载或执行任何东西；生成的输出由你加载或合并。 |
 | 按原样转换你的选择（`full` 作为模式设置；其按模式生成的原生自主度键需要 `--autonomy`、`always_allow` 中的 `rm` 或 `git push`、解释器放行、`~/` 这样的宽根目录），只在适配器指南写明的情形下提醒。 | 表达所有选择器；无法转换的会被省略并报告。模式语义、临时文件判定和学习仍只是建议性的。 |
 | 默认只预览；`--apply` 会备份内容不同的旧文件、原子写入并逐字节回读校验。 | 证明运行时行为：回读只校验磁盘上的文件，不证明平台接受或执行它。 |
 | 以供 Agent 遵守的规则文本给出固定的逐效果优先级和模式把关（[POLICY.md](policy/POLICY.md)）。 | 充当操作系统级安全边界；规则文本是软性护栏，也不保证零确认。 |

@@ -12,11 +12,11 @@ agent platforms.
 | --- | --- | --- |
 | Codex | Generator + installer | [Codex guide](docs/adapters_codex.md) |
 | Claude Code | Generator + installer | [Claude Code guide](docs/adapters_claude_code.md) |
-| Hermes Agent | Rule block + manual guide (static review only; not runtime-tested) | [Hermes guide](docs/adapters_hermes.md) |
+| Hermes Agent | Policy snapshot + hook. v1.0.0 source checked, runtime pending. | [Hermes guide](docs/adapters_hermes.md) |
 | Antigravity | CLI generator + installer. Tested on macOS with `agy 1.6.4` (core CLI) and Antigravity App `2.43.1` (rule text). MCP, URL, GUI presets and Remote Agents pending. | [Antigravity guide](docs/adapters_antigravity.md) |
 
 Claude Code and Antigravity can turn MCP tool names listed in a category's
-`matchers` into native ask rules. Codex rules match commands only, so on Codex
+`matchers` into native ask rules. The optional Hermes hook requests native approval. Codex rules match commands only, so on Codex
 sending messages and payments through MCP tools are covered by the rule text
 alone.
 
@@ -41,8 +41,8 @@ interrupt routine work, but a platform may still prompt on its own (see the
 and ask; in `full` they are allowed and listed at the end of the task. Pushes
 and deletions can be stopped by command rules. For messages and payments,
 list the MCP tools you actually connect in the category's `matchers`: Claude
-Code and Antigravity turn these into native ask rules; on Codex, and when
-nothing is listed, only the rule text applies.
+Code and Antigravity turn these into native ask rules. Hermes needs a manually
+activated hook. On Codex, and when nothing is listed, only the rule text applies.
 
 ## Quick start
 
@@ -70,9 +70,10 @@ Project scope is the default. Keep `--scope user` for user scope.
   The [guide](docs/adapters_antigravity.md) covers optional `--autonomy` and the manual GUI setup.
   Load the installed fragment for one session with `agy --settings <file>`.
 
-[Sync several platforms](docs/sync.md) with `python3 -B "<kit>/tools/sync.py" --config agent-permission.toml --target codex,claude_code,antigravity`.
+[Sync several platforms](docs/sync.md) with `python3 -B "<kit>/tools/sync.py" --config agent-permission.toml --target codex,claude_code,antigravity,hermes`.
 Preview first. Review and personally approve the complete diff for each file before adding
-`--apply`. The Codex wizard also asks for `SAVE` and `INSTALL`. [Hermes](docs/adapters_hermes.md) uses manual setup.
+`--apply`. The Codex wizard also asks for `SAVE` and `INSTALL`. [Hermes](docs/adapters_hermes.md)
+installs only a JSON snapshot. Merge `config.yaml` manually and confirm the hook in a terminal.
 
 **Undo** · Previews write nothing. For a first install, delete only the newly generated
 Codex rules file and restart Codex, or stop loading the new settings fragment.
@@ -82,7 +83,7 @@ Restore replaced files from their timestamped `.bak` backups and undo any manual
 
 | Can | Cannot |
 | --- | --- |
-| Generate a Codex `.rules` file and permission profile snippet, and Claude Code or Antigravity CLI `permissions` fragments. | Load or enforce anything by itself; you load or merge the generated output. |
+| Generate a Codex `.rules` file and permission profile snippet, Claude Code or Antigravity CLI `permissions` fragments, and a Hermes policy snapshot. | Load or enforce anything by itself; you load or merge the generated output. |
 | Translate your choices as written (`full` as a mode setting; its mode-specific native autonomy keys need `--autonomy`, `rm` or `git push` in `always_allow`, interpreter allows, broad roots such as `~/`), with a reminder only where the adapter guide documents one. | Express every selector; one it cannot translate is omitted and reported. Mode semantics, temp classification and learning stay advisory. |
 | Preview by default; `--apply` backs up a differing file, writes atomically and verifies by byte-for-byte readback. | Prove runtime behavior: readback verifies the file on disk, not that the platform accepts or enforces it. |
 | Follow fixed per-effect precedence and mode gates as rule text for the agent ([POLICY.md](policy/POLICY.md)). | Act as an OS security boundary; rule text is a soft guardrail, and there is no guarantee of zero confirmations. |

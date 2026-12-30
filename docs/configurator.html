@@ -232,7 +232,7 @@ button.primary:hover:enabled{background:#04584e}
     "codex":{"name":"Codex","installer":"install_codex.py"},
     "claude_code":{"name":"Claude Code","installer":"install_claude_code.py"},
     "antigravity":{"name":"Antigravity CLI","installer":"install_antigravity.py"},
-    "hermes":{"name":"Hermes","guide":"docs/adapters_hermes.md"}
+    "hermes":{"name":"Hermes","installer":"install_hermes.py"}
   },
   "root":".",
   "presets": {
@@ -502,7 +502,13 @@ function coverage(targets, active, networkMode, hasDenies) {
     const row = create(byId('coverage'),'div','coverage');
     create(row,'b','',platforms[id].name);
     const native = [], soft = [];
-    if (id === 'hermes') soft.push(t('全部项目，按指南手动添加','All items, manual setup'));
+    if (id === 'hermes') {
+      if (has('command_prefixes')) native.push(t('命令前缀（需启用 hook）','Commands via hook'));
+      if (has('tools')) native.push('MCP (hook)');
+      if (paths.length) soft.push(t('路径','Paths'));
+      if (active.some(r => !r.values.length)) soft.push(t('未列出的消息或付款工具','Unlisted messaging or payment tools'));
+      soft.push(t('联网策略未强制执行','Network policy unenforced'));
+    }
     else {
       const agy = id === 'antigravity', codex = id === 'codex';
       if (has('command_prefixes')) native.push(t('命令前缀','Commands'));
@@ -549,14 +555,14 @@ function nextSteps(targets,scope) {
     }
   }
   const steps = {
+    hermes:t('Hermes · 仅安装 JSON 快照。按 docs/adapters_hermes.md 手动合并 config.yaml，首次须在终端确认 hook。运行时待实测。','Hermes · JSON snapshot only. Merge config.yaml manually and confirm the hook in a terminal. Runtime unverified. See docs/adapters_hermes.md.'),
     codex:t('Codex · 信任项目后重启并验证。规则文本追加到 AGENTS.md。','Codex · Check project trust, restart and verify. Append rule text to AGENTS.md.'),
     claude_code:t('Claude Code · 用 claude --settings <file> 加载片段。规则文本追加到 CLAUDE.md。','Claude Code · Load with claude --settings <file>. Append rule text to CLAUDE.md.'),
     antigravity:t('Antigravity CLI · 用 agy --settings <file> 加载单次会话。MCP 与 URL 待实测，App 仍需手动配置。规则文本见 docs/adapters_antigravity.md。','Antigravity CLI · Load one session with agy --settings <file>. MCP and URL enforcement are unverified. The GUI remains manual. See docs/adapters_antigravity.md for rule text.')
   };
   byId('loadSteps').textContent = automated.length ? [t('规则文本取自 templates/rule_block.md。','Use templates/rule_block.md for text rules.'),...automated.map(x => steps[x])].join('\n') : '';
-  if (automated.some(x => x !== 'codex')) byId('loadSteps').textContent += t('\n将 <file> 换成对应安装器输出的片段路径。','\nReplace <file> with the fragment path printed by that installer.');
-  if (targets.includes('hermes')) byId('manual').textContent = t('Hermes · 仅手动。参照 docs/adapters_hermes.md，确认项目实际加载的指令文件，追加 templates/rule_block.md 并注明 TOML 位置。',
-    'Hermes · Manual only. Follow docs/adapters_hermes.md to append templates/rule_block.md to the active project instructions and identify the TOML location.');
+  if (automated.some(x => x === 'claude_code' || x === 'antigravity')) byId('loadSteps').textContent += t('\n将 <file> 换成对应安装器输出的片段路径。','\nReplace <file> with the fragment path printed by that installer.');
+  if (targets.includes('hermes')) byId('manual').textContent = t('将规则文本追加到实际加载的项目指令文件，并注明 TOML 位置。','Append the rule text to the active project instructions and identify the TOML location.');
 }
 document.addEventListener('input',refresh);
 function instructions() {

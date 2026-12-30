@@ -123,7 +123,8 @@ class DoctorTest(unittest.TestCase):
                                              "unknown": 0, "broad_warnings": 0, "drift": {}})
         for name, platform in report["platforms"].items():
             if name == "hermes":
-                self.assertEqual(platform["status"], "manual_only")
+                self.assertEqual(platform["status"], "missing")
+                self.assertEqual(platform["snapshot_status"], {"~": "missing", "<repo>": "missing"})
                 continue
             self.assertEqual(set(platform["samples"].values()), {"unmatched"})
             self.assertTrue(set(("git status", "git add", "python3 -m unittest", "npm test", "Read", "Write",
@@ -185,14 +186,14 @@ mcp_servers:
             self.assertEqual(platforms[key]["default"], "inherit")
         self.assertIn("desktop App", platforms["antigravity"]["note"])
         hermes = platforms["hermes"]
-        self.assertEqual(hermes["status"], "manual_only")
+        self.assertEqual(hermes["status"], "found")
         self.assertNotIn("samples", hermes)
-        config, info = hermes["files"]
+        config, info = hermes["files"][:2]
         self.assertEqual((config["mode"], config["deny"]), ("smart", 2))
         self.assertEqual((info["characters"], info["bytes"], info["kit_marker"]),
                          (len(persona), len(persona.encode()), True))
         html = self.html.read_text(encoding="utf-8")
-        for label in ("default-src 'none'", 'lang="en"', "Static agy CLI", "manual_only", "No protection",
+        for label in ("default-src 'none'", 'lang="en"', "Static agy CLI", "Static snapshot only", "No protection",
                       "tools/sync.py", "not_installed", "Offline report"):
             self.assertIn(label, html)
         for forbidden in ("<script", "src=", "href=", "hermes_tool", "project_name", "@scope/name"):
@@ -350,26 +351,27 @@ prefix_rule(pattern=["rm"], match=[], not_match=[], decision="forbidden")
     def test_drift_normalized_content_and_all_default_locations(self):
         rules, claude, agy = self.artifacts()
         report = self.report(*self.config)
-        self.assertEqual(report["summary"]["drift"], {"in_sync": 3, "not_installed": 3, "manual_only": 1})
+        self.assertEqual(report["summary"]["drift"], {"in_sync": 3, "not_installed": 5})
         self.assertEqual(report["summary"]["dangerous_unprotected"], 0)
         self.assertEqual(report["summary"]["without_fragments"]["dangerous_unprotected"], 12)
-        self.assertEqual(states(report)["hermes", "manual"], "manual_only")
+        self.assertEqual(states(report)["hermes", "project"], "not_installed")
+        self.assertEqual(states(report)["hermes", "user"], "not_installed")
         self.assertIn("tools/sync.py", report["drift"]["advice"])
         for platform in ("codex", "claude_code", "antigravity"):
             self.assertEqual(states(report)[platform, "project"], "in_sync")
             self.assertEqual(states(report)[platform, "user"], "not_installed")
         self.artifacts("user")
         report = self.report(*self.config, "--scope", "user")
-        self.assertEqual(report["summary"]["drift"], {"in_sync": 3, "manual_only": 1})
+        self.assertEqual(report["summary"]["drift"], {"in_sync": 3, "not_installed": 1})
         self.put(rules, rules.read_bytes() + prefix("git", decision="forbidden").encode())
         self.put(claude, settings(deny=[f"Bash(echo {SAMPLE})"]))
         obj = json.loads(agy.read_bytes())
         obj["permissions"]["ask"].reverse()
         self.put(agy, obj)
         report = self.report(*self.config)
-        self.assertEqual(report["summary"]["drift"], {"in_sync": 3, "drifted": 3, "manual_only": 1})
+        self.assertEqual(report["summary"]["drift"], {"in_sync": 3, "drifted": 3, "not_installed": 2})
         self.assertEqual(self.report(*self.config, "--scope", "project")["summary"]["drift"],
-                         {"drifted": 3, "manual_only": 1})
+                         {"drifted": 3, "not_installed": 1})
 
     def test_autonomy_uses_repo_even_from_another_cwd_and_exact_destinations(self):
         self.artifacts("user", autonomy=True)
@@ -445,10 +447,11 @@ prefix_rule(pattern=["rm"], match=[], not_match=[], decision="forbidden")
         flags = (*self.config, "--target-dir", folder, "--autonomy")
         self.artifacts(autonomy=True, target=folder)
         report = self.report(*flags)
-        self.assertEqual(report["summary"]["drift"], {"in_sync": 3, "manual_only": 1})
+        self.assertEqual(report["summary"]["drift"], {"in_sync": 3, "not_installed": 1})
         self.assertEqual(report["summary"]["dangerous_unprotected"], 18)
-        self.assertEqual({t["scope"] for t in report["drift"]["targets"]}, {"custom", "manual"})
-        self.assertEqual(self.report(*flags, "--scope", "project")["platforms"]["hermes"]["files"], [])
+        self.assertEqual({t["scope"] for t in report["drift"]["targets"]}, {"custom"})
+        self.assertEqual(self.report(*flags, "--scope", "project")["platforms"]["hermes"]["snapshot_status"],
+                         {"<repo>": "missing"})
         self.assertEqual(self.report(*flags, "--scope", "user")["summary"]["drift"], report["summary"]["drift"])
 
     def test_invalid_inputs_never_echo_or_export(self):
@@ -473,7 +476,7 @@ prefix_rule(pattern=["rm"], match=[], not_match=[], decision="forbidden")
             self.assertEqual(report["summary"]["drift"]["unreadable"], 3)
             for name in ("codex", "claude_code", "antigravity"):
                 self.assertEqual(set(report["platforms"][name]["samples"].values()), {"unknown"})
-            self.assertEqual([r["status"] for r in report["platforms"]["hermes"]["files"]], ["manual", "unparsed"])
+            self.assertEqual([r["status"] for r in report["platforms"]["hermes"]["files"]], ["manual", "unparsed", "missing", "missing"])
         self.assertIn("unreadable", self.cli(*self.config, export=True))
         self.assertIn("Incomplete scan", self.html.read_text(encoding="utf-8"))
 

@@ -369,7 +369,7 @@ SKILL_REQUIRED_LABELS = {
     "--target replaces sync_targets",
     "no targets fails",
     "no automatic full sync",
-    "manual guide for hermes",
+    "Hermes snapshot and manual activation",
     "Claude Code preview is not a diff",
     SKILL_INVOCATION,
     SKILL_REPREVIEW,
@@ -1898,8 +1898,11 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertIn("tools/doctor.py", C.FILES)
         self.assertIn("tools/doctor_rules.py", C.FILES)
         self.assertIn("tests/doctor_test.py", C.FILES)
-        self.assertEqual(63, len(set(C.FILES)))
-        self.assertEqual(63, len(C.FILES))
+        for path in ("tools/generate_hermes.py", "tools/hermes_gate.py", "tools/install_hermes.py",
+                     "tests/generate_hermes_test.py"):
+            self.assertIn(path, C.FILES)
+        self.assertEqual(67, len(set(C.FILES)))
+        self.assertEqual(67, len(C.FILES))
 
     def test_first_setup_guidance(self):
         front, body = self.skill_parts()

@@ -135,7 +135,9 @@ other:
         persona = MARKER + SAMPLE + "✓"
         self.put("~/" + scan.HERMES_PERSONA, persona)
         rows = self.cli("--repo", str(self.repo))
-        self.assertEqual(23, len(rows))
+        self.assertEqual(25, len(rows))
+        for prefix in ("~/", "<repo>/"):
+            self.assertEqual("missing", rows.pop(prefix + scan.hermes_gate.POLICY_REL)["status"])
         self.assertTrue(all(r["status"] == "found" for r in rows.values()), rows)
         self.assertEqual("strict", rows["~/.config/agent-permission/agent-permission.toml"]["mode"])
         self.assertEqual("normal", rows["<repo>/agent-permission.toml"]["mode"])
@@ -166,7 +168,7 @@ other:
         self.put("~/.claude.json", {"mcpServers": {"shared": {}, "user_only": {}}})
         self.assertTrue(all(k.startswith("<repo>/") for k in self.cli("--scope", "project")))
         self.assertNotIn("user_only", self.text)
-        self.assertEqual("not_scanned", self.platforms["hermes"]["status"])
+        self.assertEqual("missing", self.platforms["hermes"]["status"])
         self.assertTrue(all(k.startswith("~/") for k in self.cli("--scope", "user")))
         self.assertNotIn("project_only", self.text)
         self.cli("--scope", "both")
