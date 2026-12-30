@@ -161,6 +161,25 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(0, t["timed"] + t["ok"] + t["approved"] + t["repeat"])
         self.assertIn("observed wait no sample", self.weekly())
 
+    def test_weekly_origins_use_linked_evidence_without_changing_coverage(self):
+        self.pair()
+        desktop.observe(self.directory, dict(self.hook, hook_event_name="PreToolUse",
+                                             tool_input=dict(sandbox_permissions="require_escalated")))
+        desktop.observe(self.directory, self.hook)
+        self.clock.return_value = (START+5000)*1000000
+        self.deliver(self.decision, dict(self.decision, source="Config", call_id="auto"),
+                     dict(self.decision, source="Config", decision="denied", call_id="block",
+                          decision_source="sandbox"))
+        raw = self.path.read_bytes()
+        output = self.weekly()
+        self.assertIn("打扰来源分布", output)
+        self.assertIn("rule 0 | sandbox 1 | escalation 1 | unknown 0", output)
+        self.assertIn("| 0/0/1/0 |", output)
+        self.assertIn("| 0/1/0/0 |", output)
+        self.assertIn("双端关联 1 · 仅 Hook 0 · 仅遥测 2", output)
+        self.assertNotIn("secret", output + raw.decode())
+        self.assertEqual(raw, self.path.read_bytes())
+
     def test_otlp_and_hook_join_without_retaining_any_raw_fields(self):
         self.pair()
         desktop.observe(self.directory, self.hook)

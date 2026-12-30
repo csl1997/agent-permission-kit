@@ -17,6 +17,7 @@ from permission_presets import PRESETS
 
 
 DECISIONS = ("approved", "denied", "auto", "blocked", "timeout", "cancelled", "unknown", "shared")
+ORIGINS = ("rule", "sandbox", "escalation", "unknown")
 RESULTS = ("ok", "error")
 TASKS = ("completed", "failed", "abandoned")
 SOURCES = {"codex": ("hook", "user", "config", "reviewer", "otel", "manual"),
@@ -57,14 +58,16 @@ def valid(row):
     """Only the small versioned vocabulary may enter the journal or report."""
     if (not isinstance(row, dict) or type(row.get("v")) is not int
             or type(row.get("at")) is not int or not 0 <= row["at"] < 10**15
+            or ("origin" in row and (not isinstance(row["origin"], str) or row["origin"] not in ORIGINS))
             or not all(isinstance(row.get(k), str) for k in BASE_FIELDS - {"v", "at"})):
         return False
+    fields = set(row) - {"origin"}
     if row["platform"] == DESKTOP:
-        if (row["v"] != 2 or set(row) != BASE_FIELDS | {"clock"}
+        if (row["v"] != 2 or fields != BASE_FIELDS | {"clock"}
                 or row["clock"] not in ("event", "observed", "received")
                 or row["event"] not in DESKTOP_EVENTS.get(row["source"], ())):
             return False
-    elif (row["v"] != 1 or set(row) != BASE_FIELDS or row["source"] not in SOURCES.get(row["platform"], ())
+    elif (row["v"] != 1 or fields != BASE_FIELDS or row["source"] not in SOURCES.get(row["platform"], ())
           or row["event"] not in (*DECISIONS, *RESULTS, *TASKS, "request", "start", "finish", "gap", "request_gap")):
         return False
     return (bool(re.fullmatch("[0-9a-f]{24}", row["project"]))
@@ -186,14 +189,15 @@ class Journal:
         cats = policy_categories(config) if config else None
         return cls(directory, os.environ["APK_PROJECT"], cats)
 
-    def record(self, platform, source, event, session, call, tool="", command="", at=None, *, clock="received"):
+    def record(self, platform, source, event, session, call, tool="", command="", at=None, *,
+               clock="received", origin="unknown"):
         if at is None:
             at = time.time_ns() // 1_000_000
         if not all(isinstance(part, str) and part.strip() for part in (session, call)):
             event = "request_gap" if event == "request" else "gap"
         row = dict(v=1, at=at, platform=platform, project=self.project,
                    op=digest(platform, self.project, session, call), source=source,
-                   event=event, category=classify(self.cats, tool, command))
+                   event=event, category=classify(self.cats, tool, command), origin=origin)
         if platform == DESKTOP:
             row.update(v=2, clock=clock)
         if not valid(row):
@@ -212,6 +216,45 @@ class Journal:
                 raise OSError("short append")
         finally:
             os.close(fd)
+
+
+def unique_origin(labels):
+    known = set(labels) - {"unknown"}
+    return next(iter(known)) if len(known) == 1 else "unknown"
+
+
+def approval_origin(data, *, hermes=False, permissions=None):
+    """Use explicit provenance only. Neither a decision nor its actor explains why it happened."""
+    evidence = set()
+    fields = ("approval_source", "decision_source", "permission_source")
+    rule_labels = ("rule", "permission_rule", "prefix_rule", "deny_rule", "pre_tool_call")
+    boundaries = ("sandbox_denied", "sandbox_violation", "sandbox_restricted")
+    if hermes:
+        fields += ("surface",)
+        for key in ("pattern_key", "rule_key"):
+            value = data.get(key)
+            if value in rule_labels or (isinstance(value, str) and value.startswith("apk-") and len(value) > 4):
+                evidence.add("rule")
+    else:
+        fields += ("source",)
+        for value in (permissions, data.get("sandbox_permissions")):
+            if value == "require_escalated":
+                evidence.add("escalation")
+            elif value in boundaries:
+                evidence.add("sandbox")
+    for field in fields:
+        label = data.get(field)
+        if label in rule_labels:
+            evidence.add("rule")
+        elif label == "sandbox" or label in boundaries:
+            evidence.add("sandbox")
+        elif label in ("escalation", "require_escalated"):
+            evidence.add("escalation")
+    if any(data.get(k) is True for k in boundaries):
+        evidence.add("sandbox")
+    if data.get("escalation") is True or data.get("requires_escalation") is True:
+        evidence.add("escalation")
+    return unique_origin(evidence)
 
 
 def hermes(log, hook, data):
@@ -246,7 +289,7 @@ def hermes(log, hook, data):
     args = data.get("args")
     command = data.get("command") or (args.get("command") if isinstance(args, dict) else "")
     log.record("hermes", source, event, data.get("session_id"), data.get("tool_call_id"),
-               data.get("tool_name"), command)
+               data.get("tool_name"), command, origin=approval_origin(data, hermes=True))
 
 
 def codex(log, data, at=None, *, platform="codex", clock="received"):
@@ -290,7 +333,12 @@ def codex(log, data, at=None, *, platform="codex", clock="received"):
     command = (args.get("cmd") or args.get("command")) if isinstance(args, dict) else ""
     if tool == "apply_patch":
         command = ""  # a patch is never a shell command
-    log.record(platform, source, event, thread_id, call, tool, command, at, clock=clock)
+    # A third-party tool can define unrelated arguments with the same names.
+    permissions = None
+    if tool in ("", "Bash", "exec_command", "shell", "shell_command") and isinstance(args, dict):
+        permissions = args.get("sandbox_permissions")
+    log.record(platform, source, event, thread_id, call, tool, command, at, clock=clock,
+               origin=approval_origin(data, permissions=permissions))
 
 
 def read_hook(stream):

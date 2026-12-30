@@ -59,6 +59,96 @@ class ObservationTest(unittest.TestCase):
             obs.hermes(None, "post_approval_response", {})
             self.assertFalse(self.folder.exists())
 
+    def test_origin_is_optional_and_closed_on_both_journal_versions(self):
+        old = dict(v=1, at=BEGIN, platform="codex", project=self.log.project, op=obs.digest("old"),
+                   source="hook", event="request", category="other")
+        desktop = dict(old, v=2, platform=obs.DESKTOP, clock="received")
+        for row in (old, desktop):
+            self.assertTrue(obs.valid(row))
+            for label in ("rule", "sandbox", "escalation", "unknown"):
+                self.assertTrue(obs.valid(dict(row, origin=label)))
+            for bad in (None, True, 1, {}, ["rule"], "", "RULE", "rule secret", "other"):
+                self.assertFalse(obs.valid(dict(row, origin=bad)))
+            self.assertFalse(obs.valid(dict(row, origin="rule", justification="secret")))
+        totals, _ = report.summarize([old, desktop, dict(old, origin="secret")], END)
+        self.assertEqual((2, 2, 1), (totals["operations"], totals["origin_unknown"], totals["invalid"]))
+        self.assertNotIn("secret", report.render([dict(old, origin="secret")], END))
+        with self.assertRaises(ValueError):
+            self.log.record("codex", "hook", "request", "s", "c", origin="secret")
+        self.assertFalse(self.log.path.exists())
+
+    def test_codex_origin_requires_explicit_structured_evidence(self):
+        bait = "sandbox require_escalated prefix_rule secret-sentinel"
+        hook = dict(hook_event_name="PermissionRequest", tool_name="Bash")
+        hook[obs.HOOK_THREAD_FIELD] = self.ids["session_id"]
+        args = dict(command=bait, justification=bait)
+        for i, fields in enumerate([
+            dict(tool_input=dict(args, sandbox_permissions="require_escalated")),
+            dict(tool_input=args, approval_source="prefix_rule"),
+            dict(tool_input=args, sandbox_denied=True),
+            dict(tool_input=dict(args, sandbox_permissions="use_default"), prompt=bait,
+                 approval_source=bait, origin="rule", sandbox_denied="true"),
+            dict(tool_input=args, approval_source=[], escalation=True),
+            dict(tool_input=args, approval_source="rule", sandbox_denied=True),
+            dict(tool_name="mcp__sample", tool_input=dict(args, sandbox_permissions="require_escalated")),
+            dict(tool_input=dict(args, sandbox_permissions="sandbox_restricted")),
+        ]):
+            obs.codex(self.log, dict(hook, tool_use_id=str(i), **fields), BEGIN)
+        decision = dict(self.codex, decision="denied", source="Config")
+        obs.otlp(self.log, packet(dict(decision, decision_source="deny_rule"),
+                                  dict(decision, call_id="boundary", decision_source="sandbox"),
+                                  dict(decision, call_id="other", justification=bait, output=bait)))
+        rows = self.rows()
+        self.assertEqual([r["origin"] for r in rows],
+                         ["escalation", "rule", "sandbox", "unknown", "escalation", "unknown",
+                          "unknown", "sandbox", "rule", "sandbox", "unknown"])
+        self.assertTrue(all(set(row) == obs.BASE_FIELDS | {"origin"} for row in rows))
+        self.assertNotIn("secret", self.log.path.read_text() + report.render(rows, END))
+
+    def test_hermes_approval_origins_are_separate_from_the_channel(self):
+        hooks = {}
+        plugin = runpy.run_path(str(ROOT / "templates/hermes-observer/__init__.py"))
+        with patch.dict(os.environ, self.env, clear=True):
+            plugin["register"](SimpleNamespace(register_hook=hooks.__setitem__))
+        for i, fields in enumerate([dict(pattern_key="apk-secret"), dict(surface="pre_tool_call"),
+                                    dict(surface="gateway", pattern_key="secret-apk-rule"),
+                                    dict(pattern_key=None, rule_key="apk-secret")]):
+            data = dict(self.ids, tool_call_id=str(i), command="sandbox secret", **fields)
+            self.assertIsNone(hooks["pre_approval_request"](**data))
+            self.assertIsNone(hooks["post_approval_response"](**data, choice="once"))
+        rows = self.rows()
+        self.assertEqual([r["origin"] for r in rows], ["rule"]*4 + ["unknown"]*2 + ["rule"]*2)
+        self.assertEqual([r["source"] for r in rows[::2]], ["cli", "other", "gateway", "cli"])
+        self.assertNotIn("secret", self.log.path.read_text() + report.render(rows, rows[-1]["at"]+1))
+
+    def test_origin_counts_only_interrupted_operations_once(self):
+        def record(call, source, event, origin="unknown"):
+            self.log.record("codex", source, event, "s", call, at=BEGIN, origin=origin)
+
+        record("one", "hook", "start", "escalation")
+        record("one", "hook", "request")
+        record("one", "user", "approved")
+        record("one", "hook", "finish")
+        record("two", "config", "auto", "rule")
+        record("three", "config", "blocked", "rule")
+        record("four", "user", "denied", "sandbox")
+        record("five", "hook", "request", "rule")
+        record("five", "user", "approved", "sandbox")
+        record("six", "hook", "request")
+        record("six", "reviewer", "auto")
+        record(None, "hook", "request", "rule")
+        record("seven", "hook", "start", "sandbox")
+        self.log.record("hermes", "gateway", "shared", "s", "eight", at=BEGIN, origin="rule")
+        rows = self.rows()
+        rows += rows[::-1]
+        totals, groups = report.summarize(rows, END)
+        for counts in (totals, groups["codex", self.log.project, "unclassified"]):
+            self.assertEqual([counts["origin_" + label] for label in ("rule", "sandbox", "escalation", "unknown")],
+                             [1, 1, 1, 2])
+        output = report.render(rows, END)
+        self.assertIn("rule 1 | sandbox 1 | escalation 1 | unknown 2", output)
+        self.assertIn("| 1/1/1/2 |", output)
+
     def test_decision_and_result_join_out_of_order_without_storing_payloads(self):
         result = {**self.codex, "event.name": "codex.tool_result", "success": "false",
                   "arguments": json.dumps({"cmd": "git push secret-target"}), "output": "secret-output"}

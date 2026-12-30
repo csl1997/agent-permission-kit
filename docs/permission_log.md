@@ -119,7 +119,7 @@ python3 -I -B tools/codex_desktop.py preview --directory "$desk"
    decision counts or infer a click. The coverage summary separates
    operations seen by both channels from those seen on only one channel,
    per project. A post hook also runs on some failures.
-   Configuration and reviewer decisions cannot identify a specific rule,
+   Configuration and reviewer decisions alone cannot identify a specific rule,
    sandbox restriction or network cause. Only a linked single request and
    single user response with an event timestamp are timed. This interval
    can include processing time. Fallback clocks are excluded from timing.
@@ -218,6 +218,29 @@ distinct from smart review. Coalesced followers are shared operations, not
 additional clicks. Timeouts, withdrawn prompts and failed notifications are
 not human refusals. A missing decision stays unknown.
 
+## Interruption origins
+
+The weekly and desktop reports count each linked operation once if it has
+a request, a human approval or refusal, or a policy block. A request followed
+by automatic approval still counts. Automatic approvals alone, shared
+followers and unlinked callbacks are excluded. These counts cannot establish
+how many dialogs appeared. The table uses the same order as the summary.
+
+| Origin | Structured evidence |
+|---|---|
+| `rule` | An explicit rule label such as `prefix_rule`, `deny_rule` or `pre_tool_call`, or a Hermes `pattern_key` or `rule_key` beginning with `apk-` and a nonempty suffix. |
+| `sandbox` | An explicit sandbox boundary or refusal, such as `decision_source=sandbox` or a true `sandbox_denied` flag. The default sandbox mode alone provides no evidence. |
+| `escalation` | An explicit escalation request, such as Codex shell `tool_input.sandbox_permissions=require_escalated` or a true `escalation` flag. |
+| `unknown` | No recognized evidence, or conflicting known origins. |
+
+The observer checks exact provenance labels in hook and OTLP metadata and
+Hermes callbacks, including `surface`. A channel such as `cli` or an actor
+such as `Config` cannot establish the cause. Origin detection ignores
+command text, prompts, justifications, output and category matches.
+These mappings were tested offline with synthetic events. Platforms may
+omit the fields. The report uses a single known origin across linked events
+even if other events lack evidence. It never changes or recommends rules.
+
 ## Reading the numbers
 
 - Each operation is keyed by platform, pseudonymous project, session and
@@ -259,6 +282,9 @@ platform, source, category, event and truncated SHA-256 identifiers. Custom
 category names are also hashed. These identifiers are linkable, not anonymous.
 Desktop rows use version 2, a dedicated platform tag and a clock source.
 Existing version 1 rows are unchanged and have no desktop attribution.
+Both versions accept the optional `origin` field with only the four values
+above. Older rows contribute no origin evidence. Raw source labels and
+rule keys are discarded.
 No raw command, arguments, output, conversation text or account is saved.
 Choose a private directory and manage retention locally. No rotation or sync
 is performed. To stop, cease exporting, interrupt the listener and unset the

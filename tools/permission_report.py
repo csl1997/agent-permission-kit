@@ -10,7 +10,8 @@ import sys
 import time
 
 import _common as common
-from apk_observe import CATEGORIES, DECISIONS, DESKTOP, FILE, RESULTS, TASKS, category_id, digest, policy_categories, valid
+from apk_observe import (CATEGORIES, DECISIONS, DESKTOP, FILE, ORIGINS, RESULTS, TASKS,
+                         category_id, digest, policy_categories, unique_origin, valid)
 
 DAY = 86400 * 1000
 WEEK = 7 * DAY
@@ -106,10 +107,10 @@ def summarize(rows, end, *, days=7, executions=None):
             telemetry = any(e["source"] != "hook" for e in events)
             counts["joined" if hooked and telemetry else "hook_only" if hooked else "telemetry_only"] += 1
         if decision in ("auto", "blocked"):
-            origins = {e["source"] for e in events if e["event"] == decision}
-            if origins == {"config"}:
+            sources = {e["source"] for e in events if e["event"] == decision}
+            if sources == {"config"}:
                 counts["config_decisions"] += 1
-            elif origins == {"reviewer"}:
+            elif sources == {"reviewer"}:
                 counts["reviewer_decisions"] += 1
         if decision == "auto" and (category in common.BUILTIN or category.startswith("custom-")):
             counts["danger_auto"] += 1
@@ -122,6 +123,9 @@ def summarize(rows, end, *, days=7, executions=None):
             counts["missing_result"] += 1
         if decision == "shared":
             continue
+        if kinds.intersection(("request", "approved", "denied", "blocked")):
+            origin = unique_origin(e.get("origin", "unknown") for e in events)
+            counts["origin_" + origin] += 1
         requests = [e["at"] for e in events if e["event"] == "request"]
         if requests:
             counts["requests"] += 1
@@ -166,6 +170,10 @@ def repeat_count(counts):
     return str(counts["repeat"]) if counts["repeat_samples"] else "no sample"
 
 
+def origin_summary(counts):
+    return " | ".join(f"{label} {counts['origin_' + label]}" for label in ORIGINS)
+
+
 def render(rows, end, *, project=None, policy=None, days=7, executions=None):
     t, groups = summarize(rows, end, days=days, executions=executions)
     # Match full stored identifiers only after grouping. Never print policy values or paths.
@@ -188,6 +196,7 @@ def render(rows, end, *, project=None, policy=None, days=7, executions=None):
         "",
         f"- Operations {t['operations']} | human approval {rate(t['approved'], t['approved']+t['denied'])}"
         f" | auto {auto_rate(t)} (dangerous {t['danger_auto']}) | policy blocked {t['blocked']}",
+        f"- Interruption origins by operation · {origin_summary(t)} (missing or conflicting evidence = unknown)",
         f"- Linked requests {t['requests']} | unlinked request callbacks {t['unlinked_requests']}"
         f" | repeated review category {repeat_count(t)} | observed wait {wait_time(t)}"
         f" ({t['timed']} timed) | timeout {t['timeout']} | cancelled {t['cancelled']} | shared {t['shared']}",
@@ -208,17 +217,19 @@ def render(rows, end, *, project=None, policy=None, days=7, executions=None):
                          f"missing {t['exit_missing']} (separate from telemetry)")
     lines.extend([
         "",
-        "| Platform / project / category | Ops | Requests | Unlinked requests | Human approval | Auto share | Block | Timeout | Cancel | Unknown | Shared | Repeat | Wait |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Platform / project / category | Ops | Requests | Unlinked requests | Human approval | Auto share | "
+        f"Block | Timeout | Cancel | Unknown | Shared | Repeat | Wait | Origins ({'/'.join(ORIGINS)}) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ])
     for (platform, project_id, cat), c in sorted(groups.items(), key=lambda pair: (-pair[1]["request_gaps"],
                                                                                 -pair[1]["prompts"])):
         label = projects.get(project_id, project_id[:8])
+        distribution = "/".join(str(c["origin_" + name]) for name in ORIGINS)
         lines.append(f"| {platform}/{label}/{categories.get(cat, cat)} | {c['operations']} | "
                      f"{c['requests']} | {c['request_gaps']} | "
                      f"{rate(c['approved'], c['approved']+c['denied'])} | {auto_rate(c)} | {c['blocked']} | "
                      f"{c['timeout']} | {c['cancelled']} | {c['unknown']} | {c['shared']} | "
-                     f"{repeat_count(c)} | {wait_time(c)} |")
+                     f"{repeat_count(c)} | {wait_time(c)} | {distribution} |")
     lines.extend(["", "Requests do not prove a visible prompt. Unlinked callbacks may overlap other rows.",
                   "Only observed decisions count. Auto and shared responses are not human votes."])
     return "\n".join(lines)

@@ -285,6 +285,7 @@ def weekly(directory, project=None, policy=None, *, days=7, executions=None):
           totals["unlinked_requests"], "条。不能相加当作弹窗数。")
     print("有编号请求中 · 有人工选择", totals["request_user"], "· 自动裁决", totals["request_automatic"],
           "· 缺少明确裁决", totals["request_unresolved"])
+    print("打扰来源分布（按操作去重）·", report.origin_summary(totals), "· 来源缺失或冲突归为 unknown")
     if totals["spans"]:
         print("工具开始到结束最长", f"{totals['max_span_ms']/1000:.1f}", "秒 · 至少 5 分钟",
               report.rate(totals["spans_ge_5m"], totals["spans"]), "。包含执行时间，不能当作审批等待。")
