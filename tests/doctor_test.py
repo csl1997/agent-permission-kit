@@ -130,6 +130,29 @@ class DoctorTest(unittest.TestCase):
                                  "rm", "rmdir", "unlink", "git clean", "git rm", "git push"))
                             <= platform["samples"].keys())
 
+    @unittest.skipUnless(os.name == "posix", "requires POSIX links")
+    def test_antigravity_migration_link_is_informational(self):
+        current = self.put(self.home / ".gemini/config/mcp_config.json", {"mcpServers": {"shared": sensitive()}})
+        self.put(self.repo / ".agents/mcp_config.json", {"mcpServers": {"shared": {}, "local": sensitive()}})
+        label = "~/.gemini/antigravity/mcp_config.json"
+        old = self.home / label[2:]
+        old.parent.mkdir()
+        for target in (current, "../config/mcp_config.json"):
+            with self.subTest(absolute=os.path.isabs(target)):
+                old.symlink_to(target)
+                agy = self.report(audit=True)["platforms"]["antigravity"]
+                self.assertEqual("found", agy["status"])
+                self.assertEqual(["local", "shared"], agy["mcp_servers"])
+                self.assertEqual("legacy_link", next(r["status"] for r in agy["files"] if r["path"] == label))
+                text = self.cli("--lang", "zh", audit=True)
+                self.assertNotIn("盘点不完整", text)
+                self.assertNotIn(label, text)
+            old.unlink()
+        old.symlink_to(self.put(self.root / SAMPLE, {"mcpServers": {SAMPLE: {}}}))
+        text = self.cli(audit=True)
+        self.assertIn("Antigravity · Incomplete scan", text)
+        self.assertIn(label + " skipped", text)
+
     def test_four_platforms_mcp_and_redaction_every_format(self):
         self.put(self.policy, POLICY)
         self.put(self.home / ".codex/config.toml", f'[mcp_servers."@scope/name"]\ncommand = "{SAMPLE}"')

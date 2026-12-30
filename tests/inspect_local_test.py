@@ -17,6 +17,9 @@ import inspect_local as scan  # noqa: E402
 
 SAMPLE = f"sample_{uuid4().hex}"
 MARKER = "<!-- shared:hard-rules:start -->"
+AGY_MCP = "~/.gemini/config/mcp_config.json"
+AGY_LEGACY = "~/.gemini/antigravity/mcp_config.json"
+AGY_PROJECT = "<repo>/.agents/mcp_config.json"
 
 
 def sample_fields(*names):
@@ -50,7 +53,7 @@ class InventoryTest(unittest.TestCase):
         return {"~": self.home, "<repo>": self.repo}[prefix] / relative
 
     def snapshot(self):
-        return {p: (p.lstat().st_mtime_ns, p.read_bytes() if p.is_file() and not p.is_symlink() else None)
+        return {p: (p.lstat().st_mtime_ns, p.read_bytes() if not p.is_symlink() and p.is_file() else None)
                 for p in [self.root, *self.root.rglob("*")]}
 
     def cli(self, *args):
@@ -107,7 +110,7 @@ url = "{endpoint}"
                      "<repo>/.agents/agent-permission-kit.antigravity.settings.json"):
             self.put(path, {"agentMode": "accept-edits", "permissions": {"deny": [SAMPLE]}, **sensitive})
         for path, name in (("~/.claude.json", "alpha"), ("<repo>/.mcp.json", "beta"),
-                           ("~/.gemini/antigravity/mcp_config.json", "gamma")):
+                           (AGY_LEGACY, "gamma"), (AGY_MCP, "user"), (AGY_PROJECT, "project")):
             self.put(path, {"mcpServers": {name: sensitive}, "other": {"mcpServers": {SAMPLE: {}}}})
         self.put("~/.gemini/GEMINI.md", MARKER + SAMPLE)
         self.put("<repo>/.agents/rules/agent-permission.md", MARKER + SAMPLE)
@@ -132,7 +135,7 @@ other:
         persona = MARKER + SAMPLE + "✓"
         self.put("~/" + scan.HERMES_PERSONA, persona)
         rows = self.cli("--repo", str(self.repo))
-        self.assertEqual(21, len(rows))
+        self.assertEqual(23, len(rows))
         self.assertTrue(all(r["status"] == "found" for r in rows.values()), rows)
         self.assertEqual("strict", rows["~/.config/agent-permission/agent-permission.toml"]["mode"])
         self.assertEqual("normal", rows["<repo>/agent-permission.toml"]["mode"])
@@ -151,7 +154,7 @@ other:
                          (info["kit_marker"], info["characters"], info["bytes"]))
         for key, expected in (("codex", ["@playwright/mcp", "local-tool", "remote.v2"]),
                               ("claude_code", ["alpha", "beta"]),
-                              ("antigravity", ["gamma"]), ("hermes", ["search", "wiki"])):
+                              ("antigravity", ["gamma", "project", "user"]), ("hermes", ["search", "wiki"])):
             self.assertEqual(expected, self.platforms[key]["mcp_servers"])
             self.assertIn(", ".join(expected), self.text)
         self.assertIn("default: inherit", self.text)
@@ -172,6 +175,8 @@ other:
         self.assertEqual("missing", self.platforms["claude_code"]["status"])
 
     def test_project_mcp_discovery_respects_scope(self):
+        self.put(AGY_MCP, {"mcpServers": {"shared": {}, "global": sample_fields("command")}})
+        self.put(AGY_PROJECT, {"mcpServers": {"shared": {}, "project": sample_fields("url")}})
         self.put("<repo>/.codex/config.toml", '[mcp_servers."local:db tool"]')
         self.put("<repo>/.mcp.json", {"mcpServers": {"shared": {}}})
         self.put("~/.claude.json", {
@@ -187,6 +192,9 @@ other:
             with self.subTest(scope=scope):
                 self.cli("--scope", scope, "--repo", str(self.repo))
                 self.assertEqual(claude, self.platforms["claude_code"]["mcp_servers"])
+                expected = {"both": ["global", "project", "shared"], "project": ["project", "shared"],
+                            "user": ["global", "shared"]}
+                self.assertEqual(expected[scope], self.platforms["antigravity"]["mcp_servers"])
                 self.assertEqual([] if scope == "user" else ["local:db tool"],
                                  self.platforms["codex"]["mcp_servers"])
 
@@ -212,6 +220,77 @@ other:
         row = self.cli()["<repo>/.mcp.json"]
         self.assertEqual("partial", row["status"])
         self.assertEqual(["@scope/name", "local:db tool"], row["mcp_servers"])
+
+    def test_claude_manual_mode(self):
+        self.put("~/.claude/settings.json", {"permissions": {"defaultMode": "manual"}})
+        self.assertEqual("manual", self.cli()["~/.claude/settings.json"]["mode"])
+        self.assertIn("mode=manual", self.text)
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX links")
+    def test_antigravity_migration_link_requires_readable_user_file(self):
+        current, old = self.path(AGY_MCP), self.path(AGY_LEGACY)
+        old.parent.mkdir(parents=True)
+        self.put(AGY_PROJECT, {"mcpServers": {"shared": {}}})
+        for target in (current, "../config/mcp_config.json"):
+            with self.subTest(absolute=os.path.isabs(target)):
+                old.symlink_to(target)
+                self.put(AGY_MCP, {"mcpServers": {"shared": sample_fields("command")}})
+                rows = self.cli()
+                self.assertEqual("legacy_link", rows[AGY_LEGACY]["status"])
+                self.assertNotIn("mcp_servers", rows[AGY_LEGACY])
+                self.assertEqual("found", self.platforms["antigravity"]["status"])
+                self.assertEqual(["shared"], self.platforms["antigravity"]["mcp_servers"])
+                self.assertIn(AGY_LEGACY + "  legacy_link", self.text)
+                self.put(AGY_MCP, {"mcpServers": {"shared": {}, "?" + SAMPLE: {}}})
+                rows = self.cli()
+                self.assertEqual("partial", rows[AGY_MCP]["status"])
+                self.assertEqual("legacy_link", rows[AGY_LEGACY]["status"])
+                self.assertEqual("partial", self.platforms["antigravity"]["status"])
+            old.unlink()
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX links")
+    def test_antigravity_unusable_target_stays_skipped(self):
+        current, old = self.path(AGY_MCP), self.path(AGY_LEGACY)
+        old.parent.mkdir(parents=True)
+        old.symlink_to(current)
+        self.put(AGY_PROJECT, {"mcpServers": {"project": {}}})
+        for state in ("missing", "unparsed", "skipped"):
+            if state == "unparsed":
+                self.put(AGY_MCP, SAMPLE)
+            elif state == "skipped":
+                self.put(AGY_MCP, " " * (scan.C.MAX_RULES + 1))
+            rows = self.cli()
+            self.assertEqual(state, rows[AGY_MCP]["status"])
+            self.assertEqual("skipped", rows[AGY_LEGACY]["status"])
+            self.assertEqual("partial", self.platforms["antigravity"]["status"])
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX links")
+    def test_antigravity_unrelated_link_is_never_opened(self):
+        current = self.put(AGY_MCP, {"mcpServers": {"safe": {}}})
+        other = self.put("~/" + SAMPLE, {"mcpServers": {SAMPLE: {}}})
+        old = self.path(AGY_LEGACY)
+        old.parent.mkdir()
+        for target in (other, "../unknown/../config/mcp_config.json"):
+            old.symlink_to(target)
+            with (mock.patch.dict(os.environ, self.env, clear=True),
+                  mock.patch("os.open", wraps=os.open) as opened):
+                scan.inventory(self.repo, "user")
+                self.assertEqual([current], [call.args[0] for call in opened.call_args_list])
+            self.assertEqual("skipped", self.cli()[AGY_LEGACY]["status"])
+            self.assertEqual("partial", self.platforms["antigravity"]["status"])
+            old.unlink()
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX links")
+    def test_antigravity_unsafe_parent_prevents_readlink(self):
+        current = self.put(AGY_MCP, {})
+        old = self.path(AGY_LEGACY)
+        old.parent.symlink_to(self.repo, target_is_directory=True)
+        (self.repo / old.name).symlink_to(current)
+        with (mock.patch.dict(os.environ, self.env, clear=True),
+              mock.patch("os.readlink", side_effect=AssertionError)):
+            scan.inventory(self.repo, "user")
+        self.assertEqual("skipped", self.cli()[AGY_LEGACY]["status"])
+        self.assertEqual("partial", self.platforms["antigravity"]["status"])
 
     def test_unknown_platform_modes_preserve_other_fields(self):
         rules = {"allow": [SAMPLE], "ask": [SAMPLE, SAMPLE], "deny": [SAMPLE]}

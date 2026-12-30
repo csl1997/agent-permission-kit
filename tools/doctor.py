@@ -139,7 +139,7 @@ def diagnose(args):
             platform.update(rules.settings_review(name, files, repo, home))
         if name == "antigravity":
             platform["note"] = CLI_ONLY[0]
-        if any(row["status"] not in ("found", "missing") for row in files):
+        if any(row["status"] not in inventory.NORMAL_STATUSES for row in files):
             platform["status"] = "partial"
         platform["summary"] = counts(platform["samples"])
         totals.update(platform["summary"])
@@ -248,7 +248,7 @@ def show(report, page, say):
         print("\n" + NAMES[name], "·", platform["status"], "· MCP (default: inherit)",
               ", ".join(platform["mcp_servers"]) or "—")
         for row in platform["files"]:
-            if row["status"] not in ("found", "missing"):
+            if row["status"] not in inventory.NORMAL_STATUSES:
                 print(" ", row["path"], row["status"])
         buckets = defaultdict(list)
         for sample in platform.get("samples", {}):

@@ -39,6 +39,15 @@ Requirements: Python 3.11 or later, standard library only.
   `0.177.4`. See [Real-session results](#real-session-results-r4).
 - The [optional disposable-area hook](#optional-disposable-area-hook) was
   checked in four isolated desktop cases on 2026-12-21.
+- **Offline checks on `codex-cli 0.177.4`.** The generated `normal`,
+  network `allowlist` and `--autonomy` snippets all passed
+  `codex --strict-config doctor` in a temporary, isolated `CODEX_HOME`.
+  `codex features list` reported `hooks` as `stable`. These checks did
+  not start a live session or exercise network access.
+- On `0.177.4`, `-p <name>` and `--profile <name>` layer
+  `$CODEX_HOME/<name>.config.toml` over the base `$CODEX_HOME/config.toml`.
+  You can try a snippet without editing the base file. Check the
+  [MCP transport requirement](#native-mcp-approval-settings) before adding tool settings.
 - **Still unverified:** profile versus legacy
   sandbox settings, and network domain limits. Rows marked **pending** below
   are not yet checked; the owner updates the table with evidence (command,
@@ -53,6 +62,7 @@ Requirements: Python 3.11 or later, standard library only.
 | Rules file is loaded from the user rules directory | verified for the isolated test | 2026-12-13 (`0.172.0`): the test rule was placed only in the isolated `$CODEX_HOME/rules/` directory. Codex rejected the matching command in the workspace session. |
 | Profile and legacy sandbox settings are mutually exclusive as described below | pending | |
 | Network domain limits apply as described below | pending | |
+| [Native MCP approval settings](#native-mcp-approval-settings) | schema verified, runtime pending | Offline on `0.177.4`, `codex mcp get` accepted both approval fields and rejected invalid values. No MCP tool was invoked. |
 
 Official references (check these first; they, not this document, define Codex
 behavior):
@@ -570,8 +580,8 @@ The installer prints the TOML snippet but never touches `config.toml`. After
 installing:
 
 1. Review the rules file.
-2. If you want the profile, [merge it by hand](#profile-merge-beta) into
-   `config.toml` and avoid duplicate keys.
+2. If you want the profile, [load a separate config layer](#activation-manual)
+   or [merge it by hand](#profile-merge-beta) into `config.toml` and avoid duplicate keys.
 3. For project scope, mark the project as trusted in Codex; check the official
    docs above for how trust gates project-level configuration and rules.
 4. Restart Codex so it reloads rules and configuration.
@@ -721,8 +731,9 @@ native domain table is nonempty, the snippet also adds
 `[features] network_proxy = true` and a `network.domains` table of exact hosts;
 see [Profile path and proxy domain limits](#profile-path-and-proxy-domain-limits).)
 
-- **Beta and manual.** Permission profiles are treated as beta. Merge the
-  snippet yourself into your `config.toml`; the installer never edits it.
+- **Beta and manual.** Permission profiles are treated as beta. Use a
+  [named layer](#activation-manual) or merge the snippet yourself into
+  `config.toml`. The installer never edits it.
   Avoid duplicate keys (for example an existing `default_permissions`).
 - **Top-level selector first.** `default_permissions` is a top-level key. Put
   it before the first `[table]` header of `config.toml`; after a table header
@@ -1069,7 +1080,8 @@ counts them in its `summary:` line instead of printing them; they still apply.
   categories, are not translated.
 - There is no default-deny command allowlist.
 - Other tool integrations (MCP servers, browser, web search, editors, other
-  agents) are not covered by command rules.
+  agents) are not covered by command rules. Codex has separate
+  [native MCP approval settings](#native-mcp-approval-settings).
 - The end-of-task list of dangerous operations allowed automatically (hard
   rule 3) is rule text for the agent; the generator and installer do not
   produce it.
@@ -1081,6 +1093,29 @@ counts them in its `summary:` line instead of printing them; they still apply.
 As in the core policy, none of this is an OS security boundary beyond what the
 Codex sandbox itself provides, and no mode guarantees zero confirmations. See
 the [threat model](threat_model.md).
+
+### Native MCP approval settings
+
+Offline schema checks on `codex-cli 0.177.4` confirmed two settings.
+Both accept `auto`, `approve`, `prompt` and `writes`. Both reject `deny`.
+
+| TOML table | Key | Scope |
+| --- | --- | --- |
+| `[mcp_servers.<name>]` | `default_tools_approval_mode` | Default for the server's tools |
+| `[mcp_servers.<name>.tools.<tool>]` | `approval_mode` | One tool |
+
+To disable a tool, set `disabled_tools = ["<tool>"]` in the server table.
+
+**Warning for separate profiles.** If the base `config.toml` has no
+`command` or `url` for `[mcp_servers.<name>]`, adding only
+`[mcp_servers.<name>.tools.<tool>]` in a separate `-p <name>` profile
+causes an `invalid transport` error. Codex fails to load the entire
+configuration. For this reason the kit does not automatically add MCP
+tables to standalone profiles. Merge these settings by hand into the
+configuration that already defines the server and its transport.
+
+**Runtime verification is pending.** The offline checks covered configuration
+loading only. They did not test whether a tool call triggers a prompt or is blocked.
 
 ## Known limitations
 

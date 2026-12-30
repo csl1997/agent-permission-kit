@@ -18,6 +18,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _common as C  # noqa: E402
 
 HERMES_PERSONA = ".hermes/SOUL.md"
+AGY_MCP = ".gemini/config/mcp_config.json"
+AGY_LEGACY_MCP = ".gemini/antigravity/mcp_config.json"
+NORMAL_STATUSES = frozenset({"missing", "found", "legacy_link"})
 PLATFORMS = {
     "codex": ("Codex", "Keep an existing config.toml. No replacement is needed."),
     "claude_code": ("Claude Code", "A settings fragment may need explicit loading."),
@@ -98,7 +101,7 @@ def settings(text, kind, repo=None):
         result[key] = len(entries)
     if kind == "claude_code" and "defaultMode" in perms:
         result["mode"] = platform_mode(perms["defaultMode"], (
-            "default", "acceptEdits", "plan", "dontAsk", "bypassPermissions", "auto"))
+            "default", "manual", "acceptEdits", "plan", "dontAsk", "bypassPermissions", "auto"))
     if kind == "antigravity" and "agentMode" in data:
         result["mode"] = platform_mode(data["agentMode"], ("default", "accept-edits", "plan", "auto"))
     return result
@@ -333,10 +336,30 @@ SOURCES = (
     ("antigravity", "<repo>/", ".agents/rules/*.md", "instructions"),
     ("antigravity", "<repo>/", ".agents/agent-permission-kit.antigravity.settings.json"),
     ("antigravity", "~/", ".gemini/GEMINI.md", "instructions"),
-    ("antigravity", "~/", ".gemini/antigravity/mcp_config.json", "mcp"),
+    ("antigravity", "~/", AGY_MCP, "mcp"),
+    ("antigravity", "<repo>/", ".agents/mcp_config.json", "mcp"),
+    ("antigravity", "~/", AGY_LEGACY_MCP, "mcp"),
     ("hermes", "~/", ".hermes/config.yaml"),
     ("hermes", "~/", HERMES_PERSONA, "persona"),
 )
+
+
+def mark_legacy_link(home, rows):
+    """Recognize the migration link only after scanning the new file independently."""
+    by_path = {row["path"]: row for row in rows}
+    old = by_path["~/" + AGY_LEGACY_MCP]
+    if old["status"] != "skipped" or by_path["~/" + AGY_MCP]["status"] not in ("found", "partial"):
+        return
+    link, current = home / AGY_LEGACY_MCP, home / AGY_MCP
+    try:
+        if C.check_chain(link.parent) is not None or not link.is_symlink():
+            return
+        # Compare only the two expected spellings. Normalizing arbitrary ".."
+        # segments could hide a detour through another link or a missing directory.
+        if os.readlink(link) in (str(current), os.path.relpath(current, link.parent)):
+            old["status"] = "legacy_link"
+    except (C.Failure, OSError):
+        return  # Keep the original skipped status.
 
 
 def inventory(repo, scope):
@@ -351,12 +374,15 @@ def inventory(repo, scope):
             item = inspect_path(roots[prefix], path, override[0] if override else platform, roots.get("<repo>/"))
             files[platform].append({"path": prefix + path, "default": "inherit", **item})
 
+    if "~/" in roots:
+        mark_legacy_link(roots["~/"], files["antigravity"])
+
     platforms = {}
     for key, (_, note) in PLATFORMS.items():
         rows = files[key]
         states = {row["status"] for row in rows}
         status = "not_scanned" if not rows else "missing"
-        if states - {"missing", "found"}:
+        if states - NORMAL_STATUSES:
             status = "partial"
         elif "found" in states:
             status = "found"
