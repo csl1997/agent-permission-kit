@@ -12,6 +12,26 @@ This read-only inventory lists policy files, rule summaries and configured MCP s
 with `inherit` as the default. Add `--json` for structured output or `--scope project` or
 `--scope user` to limit the scan (default `both`). It cannot verify which settings are active.
 
+## Check permissions before syncing
+
+```sh
+python3 -B "<kit>/tools/doctor.py" --repo "<target-repo>" --scope both
+python3 -B "<kit>/tools/doctor.py" --repo "<target-repo>" --config agent-permission.toml --json
+```
+
+This read-only check runs no commands and makes no network requests. It counts fixed
+samples per platform, including simulated Claude Code and agy CLI fragments. Unknown
+results need manual review. Hermes is summary-only. The check cannot verify runtime
+behavior, desktop sandbox prompts or GUI presets.
+
+Only `--config` enables drift checks. Use the same `--autonomy` flag as the install.
+The comparison uses the repository as the working directory and checks the Codex
+rules and both JSON fragments, plus the adjacent Codex `agent-permission-kit.config.toml`
+with `--autonomy`. An optional `--target-dir DIR` checks the generated files directly
+in that directory once, leaving the inventory scope unchanged.
+Add `--lang zh` for Chinese or `--html review.html` to save a new offline summary
+with MCP counts only. Text and JSON include the configured server names.
+
 ## Targets
 
 Use these canonical names exactly (lowercase, with the underscore):

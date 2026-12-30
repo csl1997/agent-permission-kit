@@ -773,13 +773,17 @@ def autonomy_table(data):
 def build(path, now=None, autonomy=False, destination=None):
     """destination: the exact file the installer writes; the standalone generator cannot know it."""
     now = now or dt.datetime.now(dt.timezone.utc)
-    data = read_source(path)
+    return build_from_data(read_source(path), path, now, autonomy, destination, os.getcwd())
+
+
+def build_from_data(data, path, now, autonomy, destination, cwd):
+    """Translate an already loaded policy snapshot with the installer's context."""
     try:
         presets = PP.validate_presets(data.get("presets"))
     except ValueError as exc:
         raise Failure([str(exc)]) from None
     protect, instructions = autonomy_table(data)
-    context = SimpleNamespace(config=os.path.abspath(path).replace("\\", "/"), cwd=os.getcwd().replace("\\", "/"),
+    context = SimpleNamespace(config=os.path.abspath(path).replace("\\", "/"), cwd=cwd.replace("\\", "/"),
                               protect=protect, instructions=instructions, destination=destination.replace("\\", "/") if destination else None)
     return translate(C.parse(data, os.path.dirname(os.path.abspath(path))), now, presets, autonomy=autonomy,
                      context=context)

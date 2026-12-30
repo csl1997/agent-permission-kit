@@ -47,6 +47,8 @@ footer{font-size:13px;margin-top:24px}
 
 
 def tone(key, dangerous):
+    if key is None:  # No corresponding sample on this platform.
+        return "neutral"
     if key in ("allow", "unmatched"):
         return "risk" if dangerous else "good"
     if key in ("deny", "forbidden"):
@@ -102,9 +104,10 @@ def render(*, say, platform, scope, columns, groups, notes, footer, secondary_co
     return "\n".join(html) + "\n"
 
 
-def export(path, *, say, **data):
+def export(path, *, say, announce=True, protected_dirs=(), **data):
     """Publish once in an existing directory, then verify the exact bytes."""
     protected = {".git", ".codex", ".claude", ".codex.json", ".claude.json", ".credentials.json", "auth.json"}
+    protected.update(protected_dirs)
     try:
         target = Path(C.clean_path(os.fspath(path)))
         if target.suffix.lower() != ".html" or not os.fspath(path).lower().endswith(".html"):
@@ -138,4 +141,5 @@ def export(path, *, say, **data):
     except (C.Failure, ValueError, OSError):
         raise C.Failure([say("Could not create or verify the HTML report. Check the destination.",
                              "无法创建或核对 HTML 报告，请检查目标文件。")]) from None
-    print(say("Offline HTML report saved and verified.", "已导出并核对离线 HTML 报告。"))
+    if announce:
+        print(say("Offline HTML report saved and verified.", "已导出并核对离线 HTML 报告。"))

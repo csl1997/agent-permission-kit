@@ -46,7 +46,8 @@ def server_summary(*groups):
             invalid = True
             continue
         for key, entry in servers.items():
-            if (len(key) > 128 or "://" in key or re.match(r"[A-Za-z]:/", key)
+            # A label can also hide an absolute path after a space or colon.
+            if (len(key) > 128 or re.search(r"[ :]/", key)
                     or not re.fullmatch(r"[\w@-][\w@.:/-]*(?: [\w@.:/-]+)*", key)
                     or not isinstance(entry, dict)):
                 invalid = True

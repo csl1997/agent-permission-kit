@@ -332,6 +332,11 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
 def build(path, now=None, autonomy=False, destination=None):
     """destination: the exact file the installer writes; the standalone generator cannot know it."""
     now, data = now or dt.datetime.now(dt.timezone.utc), read_source(path)
+    return build_from_data(data, path, now, autonomy, destination, os.getcwd())
+
+
+def build_from_data(data, path, now, autonomy, destination, cwd):
+    """Translate an already loaded policy snapshot with the installer's context."""
     try:
         presets = PP.validate_presets(data.get("presets"))
     except ValueError as exc:
@@ -339,7 +344,7 @@ def build(path, now=None, autonomy=False, destination=None):
     protect, instructions = autonomy_table(data)
     home = os.path.expanduser("~")
     user_settings = os.path.join(home, ".gemini", "antigravity-cli", "settings.json").replace("\\", "/") if autonomy and os.path.isabs(home) else None
-    ctx = SimpleNamespace(config=os.path.abspath(path).replace("\\", "/"), cwd=os.getcwd().replace("\\", "/"),
+    ctx = SimpleNamespace(config=os.path.abspath(path).replace("\\", "/"), cwd=cwd.replace("\\", "/"),
                           destination=destination.replace("\\", "/") if destination else None,
                           user_settings=user_settings, protect=protect, instructions=instructions)
     return translate(C.parse(data, os.path.dirname(os.path.abspath(path))), now, presets, autonomy=autonomy, context=ctx)

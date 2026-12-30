@@ -1895,8 +1895,11 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertIn("tests/configurator_test.py", C.FILES)
         self.assertIn("tools/inspect_local.py", C.FILES)
         self.assertIn("tests/inspect_local_test.py", C.FILES)
-        self.assertEqual(60, len(set(C.FILES)))
-        self.assertEqual(60, len(C.FILES))
+        self.assertIn("tools/doctor.py", C.FILES)
+        self.assertIn("tools/doctor_rules.py", C.FILES)
+        self.assertIn("tests/doctor_test.py", C.FILES)
+        self.assertEqual(63, len(set(C.FILES)))
+        self.assertEqual(63, len(C.FILES))
 
     def test_first_setup_guidance(self):
         front, body = self.skill_parts()

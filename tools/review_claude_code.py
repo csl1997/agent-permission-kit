@@ -136,14 +136,14 @@ def matches(rule, sample, base, project, home):
     return sample == literal or (prefix and sample.startswith(literal + " "))
 
 
-def decision(layers, sample, project, home):
+def decision(layers, sample, project, home, *, matcher=matches):
     if any(layer.error for layer in layers):
         return UNKNOWN, ()
     for key in reversed(G.LISTS):  # deny, ask, allow
         hits, uncertain = [], False
         for layer in layers:
             for entry in layer.rules.get(key, ()):
-                match = matches(entry, sample, layer.base, project, home)
+                match = matcher(entry, sample, layer.base, project, home)
                 if match:
                     hits.append(layer.name)
                     break

@@ -405,7 +405,11 @@ def translate(cfg, now, autonomy=None):
 def build(path, now=None, autonomy=False, destinations=()):
     """destinations: absolute files the installer will write; the standalone generator cannot know them."""
     now = now or dt.datetime.now(dt.timezone.utc)
-    data = read_config(path)
+    return build_from_data(read_config(path), path, now, autonomy, destinations)
+
+
+def build_from_data(data, path, now, autonomy, destinations):
+    """Translate an already loaded policy snapshot with the installer's context."""
     auto = None
     if autonomy:
         protect, instruction = autonomy_table(data)
