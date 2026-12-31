@@ -209,6 +209,10 @@ def presentation(report, say):
                      .format(**total["without_fragments"]))
     for name, platform in platforms.items():
         title = NAMES[name]
+        if name in ("claude_code", "antigravity"):
+            for row in platform["files"]:
+                if "mode" in row:
+                    notes.append(f"{title} · {say('Detected mode', '检测到模式')} · {row['path']} {row['mode']}")
         if platform.get("broad"):
             notes.append(title + say(" · Broad permissions · ", " · 放行范围过宽 · ") + ", ".join(platform["broad"]))
         if platform.get("dangerous_allows"):

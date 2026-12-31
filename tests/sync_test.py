@@ -466,6 +466,36 @@ class SyncTest(unittest.TestCase):
     def test_first_installer_failure_continues_and_later_files_need_apply(self):
         self.check_first_installer_failure(apply=True)
 
+    def test_external_config_note_keeps_project_install_in_current_repo(self):
+        other = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="apk-other-"))).resolve()
+        for repo in (self.tmp, other):
+            subprocess.run(["git", "init", "-q", "--template="], check=True, cwd=repo, env=self.env,
+                           capture_output=True)
+        self.config_path.write_text('mode = "normal"\nworkspaces = ["."]\n', encoding="utf-8")
+        target = "claude_code"
+        args = ("--target", target)
+        local = self.run_sync(*args, scope="project")
+        self.assert_ok(local, [target], (1, 0, 0))
+        self.assertNotIn(b"note:", local.stderr)
+        external = other / self.config_path.name
+        external.write_bytes(self.config_path.read_bytes())
+        self.config_path = external
+        direct = self.run_installer(target, "--scope", "project")
+        self.assertEqual(0, direct.returncode, direct.stderr)
+        applied = self.run_sync(*args, "--apply", scope="project")
+        self.assert_ok(applied, [target], (1, 0, 0))
+        notes = [line for line in self.decoded(applied.stderr).splitlines() if line.startswith("note:")]
+        self.assertEqual(len(notes), 1)
+        for part in ("current Git repository", "--config", 'workspaces = ["."]', "TOML"):
+            self.assertIn(part, notes[0])
+        installed = self.tmp / ".claude" / OUTPUT_NAMES[target]
+        self.assertEqual(self.planned_payload(target, direct.stdout), installed.read_bytes())
+        self.assertFalse((other / ".claude").exists())
+        for preview in (self.run_sync(*args), self.run_sync(*args, "--target-dir", str(self.tmp / "out"),
+                                                          scope="project")):
+            self.assert_ok(preview, [target], (1, 0, 0))
+            self.assertNotIn(b"note:", preview.stderr)
+
     def test_default_scope_is_project_not_user(self):
         """Without --scope the installers need a Git work tree; the temporary directory has none (or git is missing)."""
         self.config()
@@ -473,6 +503,7 @@ class SyncTest(unittest.TestCase):
         out = self.decoded(proc.stdout)
         self.assertNotEqual(0, proc.returncode)
         err = self.decoded(proc.stderr)
+        self.assertNotIn("note:", err)
         # tools/_common.git_toplevel reports a missing git binary differently from a non-repository.
         self.assertTrue("not inside a Git work tree" in err or "project scope: git is unavailable" in err, err)
         self.assertEqual(["codex", "claude_code"], re.findall(r"^=== (.+) ===$", out, re.M))

@@ -130,11 +130,13 @@ class DesktopTest(unittest.TestCase):
             warnings.warn("visible", desktop.getpass.GetPassWarning)
             return self.app
 
-        with (patch.object(sys.stdin, "isatty", return_value=True),
+        with (contextlib.redirect_stdout(io.StringIO()) as output,
+              patch.object(sys.stdin, "isatty", return_value=True),
               patch.object(sys.stdout, "isatty", return_value=True),
               patch.object(desktop.getpass, "getpass", side_effect=insecure),
               contextlib.redirect_stderr(io.StringIO())):
             rc = desktop.main(["pair", "--directory", str(self.directory), "--project", "sample"])
+        self.assertEqual(output.getvalue(), "仅限本人指定的桌面会话。请勿在 Hermes 或 CLI 中复用同一会话。\n")
         self.assertNotEqual(0, rc)
         self.assertFalse(self.directory.exists())
 

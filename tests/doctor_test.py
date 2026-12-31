@@ -1,6 +1,7 @@
 """Behavior of the offline doctor in private, disposable homes and repositories."""
 
 from contextlib import chdir
+from html import unescape
 import json
 import os
 from pathlib import Path
@@ -287,6 +288,23 @@ prefix_rule(pattern=["rm"], match=[], not_match=[], decision="forbidden")
         self.put(self.repo / ".codex/rules/document.rules", prefix(*argv, decision="prompt"))
         self.assertEqual(self.report()["platforms"]["codex"]["samples"]["Write"], "prompt")
         self.assertNotIn(argv[0], self.cli())
+
+    def test_detected_modes_use_only_inventory_labels_in_text_and_html(self):
+        self.put(self.home / ".claude/settings.json", settings(defaultMode="manual"))
+        self.put(self.repo / ".claude/settings.local.json", settings())
+        self.put(self.repo / ".claude" / CLAUDE, settings(defaultMode=SAMPLE))
+        self.put(self.user_agy / "settings.json", {**settings(), "agentMode": SAMPLE})
+        self.put(self.repo / ".agents" / AGY, {**settings(), "agentMode": "accept-edits"})
+        for lang, label in (("en", "Detected mode"), ("zh", "检测到模式")):
+            self.html = self.root / f"{lang}.html"
+            text = self.cli("--lang", lang, export=True)
+            for output in (text, unescape(self.html.read_text(encoding="utf-8"))):
+                self.redacted(output)
+                self.assertEqual(output.count(label), 4)
+                self.assertIn(f"Claude Code · {label} · ~/.claude/settings.json manual", output)
+                self.assertIn(f"Claude Code · {label} · <repo>/.claude/{CLAUDE} unknown", output)
+                self.assertIn(f"Antigravity · {label} · ~/.gemini/antigravity-cli/settings.json unknown", output)
+                self.assertIn(f"Antigravity · {label} · <repo>/.agents/{AGY} accept-edits", output)
 
     def test_claude_settings_local_and_both_fragment_layers(self):
         self.put(self.home / ".claude/settings.json", settings(allow=["Bash(*)"], defaultMode="bypassPermissions"))

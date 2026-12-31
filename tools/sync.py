@@ -34,6 +34,7 @@ import _common as C  # noqa: E402
 import generate_antigravity as GAG  # noqa: E402  (protected-path checks)
 import generate_claude_code as GCC  # noqa: E402  (read_source: protected-path and link checks)
 import generate_hermes as GH  # noqa: E402
+from install_antigravity import config_outside_repo  # noqa: E402
 
 Failure = C.Failure
 TOOLS = Path(__file__).resolve().parent
@@ -133,6 +134,14 @@ def main(argv=None):
         for error in exc.errors:
             print(f"error: {error}", file=sys.stderr)
         return 1
+    if args.scope == "project" and args.target_dir is None:
+        try:
+            outside = config_outside_repo(args.config, C.git_toplevel())
+        except (Failure, OSError):
+            outside = False  # Leave project lookup errors to the individual installers.
+        if outside:
+            print('note: --config is outside the current Git repository. Project output stays in this repository. '
+                  'workspaces = ["."] resolves relative to the TOML directory.', file=sys.stderr)
     done = failed = 0
     for name in names:
         print(f"=== {name} ===")

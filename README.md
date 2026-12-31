@@ -55,9 +55,12 @@ before upgrading. The new default is `unrestricted`.
 
 **Command line** · With Python 3.11+, save the download or [starter](templates/agent-permission.starter.toml)
 as `agent-permission.toml` in your Git root (`<repo>`). Run there with `workspaces = ["."]`.
-See [all options](templates/agent-permission.example.toml).
-Use the kit’s absolute path for `<kit>`. Replace `tools/sync.py` with `"<kit>/tools/sync.py"`.
-Project scope is the default. Keep `--scope user` for user scope.
+Use the kit’s absolute path for `<kit>`. See [all options](templates/agent-permission.example.toml).
+Sync defaults to project scope. Use `--scope user` for user scope.
+
+Inventory settings with `python3 -B "<kit>/tools/inspect_local.py"`. Use `tools/sync.py` below to preview, then sync after approval.
+Check rules and drift with `python3 -B "<kit>/tools/doctor.py" --config agent-permission.toml --scope project`. Match the sync scope and `--autonomy` setting.
+In `normal`, `--autonomy` also enables automatic edits (`acceptEdits` / `accept-edits`), sandboxing and default control-plane write protection on Claude Code and Antigravity CLI.
 
 - **Codex** · Run `python3 -B "<kit>/tools/setup_codex.py" --project "<repo>"`
   for the wizard (1) or a [read-only review](docs/adapters_codex.md#review-existing-rules) (2).
@@ -205,7 +208,7 @@ and the [rule block](templates/rule_block.md).
 - Several targets in one run, preview by default ([docs/sync.md](docs/sync.md)):
 
   ```sh
-  python3 -B "<kit>/tools/sync.py" --config agent-permission.toml --target codex,claude_code,antigravity
+  python3 -B "<kit>/tools/sync.py" --config agent-permission.toml --target codex,claude_code,antigravity,hermes
   ```
 
 - Self-checks (public documents and the example configuration; not runtime

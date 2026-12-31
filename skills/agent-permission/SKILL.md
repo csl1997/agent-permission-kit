@@ -133,8 +133,8 @@ See [Codex](../../docs/adapters_codex.md#relation-to-the-core-policy) and [Claud
 Report each target as succeeded, failed or manual. Installers run independently.
 A failed run can leave some targets applied and others not, so never present a partial apply as complete.
 Distinguish previewed, written, loaded and verified. Report enforcement as unknown until observed.
-Codex rules need trust and a restart. Its profile snippet needs a separate merge. Load JSON fragments
-with `claude --settings <file>` or `agy --settings <file>`. Verify the Hermes hook separately.
+Codex rules need trust and a restart. Its profile snippet needs a separate merge. Load JSON fragments with
+`claude --settings <file>` or `agy --settings <file>`. Verify the Hermes hook separately. After sync, check rules and drift with `tools/doctor.py --config "<approved-toml>"`.
 
 ## 7. Disclosure boundary
 
