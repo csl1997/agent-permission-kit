@@ -25,8 +25,8 @@ def resolve_dir(args):
         directory = args.target_dir
     else:
         if args.scope == "user":
-            root = os.environ.get("USERPROFILE" if os.name == "nt" else "HOME", "")
-            if not os.path.isabs(root):
+            root = C.home_directory()
+            if not Path(root).is_absolute():
                 raise C.Failure(["user scope: absolute home directory required"])
         else:
             root = C.git_toplevel()
@@ -69,6 +69,7 @@ def execute(result, directory, apply, verbose=False):
 
 
 def main(argv=None):
+    C.cli_output()
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--config", default=C.DEFAULT_CONFIG)
     parser.add_argument("--scope", choices=("project", "user"), default="project")

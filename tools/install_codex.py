@@ -139,7 +139,7 @@ def run(result, directory, apply, autonomy=False, verbose=False):
 
 
 def collides(source, target):
-    if os.path.abspath(source) == os.path.abspath(target):
+    if os.path.normcase(os.path.abspath(source)) == os.path.normcase(os.path.abspath(target)):
         return True
     try:
         return os.path.samefile(source, target)
@@ -148,6 +148,7 @@ def collides(source, target):
 
 
 def main(argv=None):
+    C.cli_output()
     parser = argparse.ArgumentParser(description="Preview or install the generated Codex rules file.")
     parser.add_argument("--config", default=G.DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
     parser.add_argument("--scope", choices=("project", "user"), default="project")
@@ -173,8 +174,6 @@ def main(argv=None):
         return 1
     for warning in result.warnings:
         print(f"WARNING: {warning}", file=sys.stderr)
-    if getattr(sys.stdout, "reconfigure", None):
-        sys.stdout.reconfigure(encoding="utf-8")
     print(text)
     return 0
 

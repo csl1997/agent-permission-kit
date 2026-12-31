@@ -11,6 +11,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+if __package__:
+    from .cli_runner import isolated_env, symlink
+else:
+    from cli_runner import isolated_env, symlink
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import review_claude_code as R
 
@@ -27,15 +32,15 @@ class ClaudeReviewTest(unittest.TestCase):
         self.fragment = self.shared.with_name(R.G.SETTINGS_NAME)
         self.home.mkdir()
         self.repo.mkdir()
-        self.enterContext(patch.dict(os.environ, {
+        self.enterContext(patch.dict(os.environ, isolated_env({
             "HOME": str(self.home), "USERPROFILE": str(self.home),
             "CLAUDE_CONFIG_DIR": str(self.home / ".claude"), "TMPDIR": str(self.root),
             "PATH": os.environ.get("PATH", os.defpath),
-        }, clear=True))
+        }), clear=True))
 
     def put(self, path, **permissions):
         path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps({"permissions": permissions}), encoding="utf-8")
+        path.write_text(json.dumps({"permissions": permissions}), encoding="utf-8", newline="\n")
 
     def rows(self, settings=None):
         return R.review(self.repo, settings)[1]
@@ -106,10 +111,10 @@ class ClaudeReviewTest(unittest.TestCase):
     def test_generated_fragment_only_if_explicit_and_cannot_weaken_deny(self):
         source = self.repo / "sample.toml"
         source.write_text('mode = "normal"\nworkspaces = ["."]\n[dangerous_categories.delete_non_temp]\n'
-                          '[dangerous_categories.git_push]\n', encoding="utf-8")
+                          '[dangerous_categories.git_push]\n', encoding="utf-8", newline="\n")
         self.put(self.user, deny=["Bash(git push *)"])
         self.fragment.parent.mkdir()
-        self.fragment.write_text(R.G.build(str(source)).snippet, encoding="utf-8")
+        self.fragment.write_text(R.G.build(str(source)).snippet, encoding="utf-8", newline="\n")
         before = self.tree()
         current = self.rows()
         combined = self.rows(self.fragment)
@@ -204,7 +209,7 @@ class ClaudeReviewTest(unittest.TestCase):
         self.put(self.local, ask=["Bash(git status)"])
         for data in (None, "broken", "{}"):
             if data is not None:
-                self.fragment.write_text(data, encoding="utf-8")
+                self.fragment.write_text(data, encoding="utf-8", newline="\n")
             self.assertEqual((("ask", ("local",)), ("Unknown", ())), self.rows(self.fragment)["git status"])
             text = self.cli("--settings", self.fragment)
             first, rest = text.split("2  日常操作畅通")
@@ -249,13 +254,12 @@ class ClaudeReviewTest(unittest.TestCase):
         with patch("os.open", side_effect=AssertionError):
             self.assertTrue(all(layer.error for layer in R.review(self.repo, self.fragment)[0][2:]))
 
-    @unittest.skipIf(os.name == "nt", "creating links can require privileges")
     def test_refuse_symlink_and_symlink_parent(self):
         target = self.home / ".credentials.json"
         self.put(target, allow=["Bash"])
         self.shared.parent.mkdir()
-        self.shared.symlink_to(target)
-        self.user.parent.symlink_to(self.shared.parent, target_is_directory=True)
+        symlink(self.shared, target)
+        symlink(self.user.parent, self.shared.parent, target_is_directory=True)
         with patch("os.open", side_effect=AssertionError):
             layers, _ = R.review(self.repo)
         self.assertTrue(layers[0].error and layers[1].error)
@@ -264,10 +268,10 @@ class ClaudeReviewTest(unittest.TestCase):
         self.user.parent.mkdir()
         self.user.write_text(json.dumps({"env": {"marker": "private-field"}, "hooks": {"marker": "private-hook"},
                                          "permissions": {"allow": ["Bash(echo private-rule)"],
-                                                         "other": "private-permission"}}), encoding="utf-8")
+                                                         "other": "private-permission"}}), encoding="utf-8", newline="\n")
         self.put(self.fragment, ask=["Bash(rm *)"])
         before = self.tree()
-        result = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", R.__file__,
+        result = subprocess.run([sys.executable, "-I", "-B", R.__file__,
                                  "--settings", str(self.fragment), "--lang", "zh"],
                                 cwd=self.repo, capture_output=True, encoding="utf-8", check=True)
         self.assertEqual("", result.stderr)

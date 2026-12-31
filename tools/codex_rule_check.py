@@ -108,9 +108,10 @@ def sample_rows(binary, before, after, samples, deadline, cache, layers, candida
     """Use a fresh, flat directory per view. Never recursively clean subprocess output."""
     with TaskScratch(Path(tempfile.gettempdir()).resolve()) as artifacts:
         directory = artifacts.path
-        env = {k: os.environ[k] for k in ("PATH", "SystemRoot") if k in os.environ}
+        env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "COMSPEC", "WINDIR", "PATHEXT") if k in os.environ}
         env.update(HOME=str(directory), USERPROFILE=str(directory), CODEX_HOME=str(directory),
-                   TMPDIR=str(directory), GIT_CEILING_DIRECTORIES=str(directory.parent))
+                   TMPDIR=str(directory), TEMP=str(directory), TMP=str(directory),
+                   GIT_CEILING_DIRECTORIES=str(directory.parent))
         copies = {}
 
         def check(inputs, command):

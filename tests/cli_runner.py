@@ -13,10 +13,39 @@ import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
+from unittest import SkipTest
 from unittest.mock import patch
 
 
+def isolated_env(values):
+    """Give Windows services their system paths, never inherit user settings."""
+    env = dict(values)
+    home = env["HOME"]
+    temp = env.get("TMPDIR", home)
+    if os.name == "nt":
+        for key in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT"):
+            if key in os.environ:
+                env.setdefault(key, os.environ[key])
+    env.update(USERPROFILE=home, TMPDIR=temp, TEMP=temp, TMP=temp)
+    return env
+
+
+def symlink(link, target, *, target_is_directory=False):
+    try:
+        Path(link).symlink_to(target, target_is_directory=target_is_directory)
+    except OSError as exc:
+        if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+            raise SkipTest("Windows requires symlink creation privilege") from exc
+        raise
+
+
+def cli_text(data):
+    text = data.decode("utf-8")
+    return text.replace("\r\n", "\n") if os.name == "nt" else text
+
+
 def run_cli(script, *args, cwd, env, real=False, timeout=60, text=False, stdin=""):
+    env = isolated_env(env)
     argv = list(map(str, (script, *args)))
     if real:
         return subprocess.run([sys.executable, "-B", *argv], cwd=cwd, env=env,
@@ -41,7 +70,8 @@ def run_cli(script, *args, cwd, env, real=False, timeout=60, text=False, stdin="
         enter(patch.object(sys, "path", [str(Path(script).parent), *sys.path]))
         enter(patch.object(sys, "argv", argv))
         enter(patch.object(sys, "dont_write_bytecode", True))
-        for name, data in (("stdin", stdin.encode()), ("stdout", b""), ("stderr", b"")):
+        raw_input = (stdin.replace("\n", os.linesep) if text else stdin).encode("utf-8")
+        for name, data in (("stdin", raw_input), ("stdout", b""), ("stderr", b"")):
             stream = enter(io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", write_through=True))
             enter(patch.object(sys, name, stream))
         module = importlib.import_module(Path(script).stem)
@@ -58,5 +88,5 @@ def run_cli(script, *args, cwd, env, real=False, timeout=60, text=False, stdin="
                 status = 1
         output = [stream.buffer.getvalue() for stream in (sys.stdout, sys.stderr)]
         if text:
-            output = [data.decode().replace("\r\n", "\n") for data in output]
+            output = [data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n") for data in output]
         return subprocess.CompletedProcess(argv, status or 0, *output)

@@ -11,6 +11,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+if __package__:
+    from .cli_runner import isolated_env
+else:
+    from cli_runner import isolated_env
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import codex_review as review
 import codex_rule_check as check
@@ -27,12 +32,12 @@ class ReviewTest(unittest.TestCase):
         self.repo = self.work / "repo"
         self.repo.mkdir(parents=True)
         self.home.mkdir()
-        self.enterContext(patch.dict(os.environ, {
+        self.enterContext(patch.dict(os.environ, isolated_env({
             "HOME": str(self.home), "USERPROFILE": str(self.home),
             "CODEX_HOME": str(self.home / "codex"), "PATH": os.environ["PATH"],
             "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CEILING_DIRECTORIES": str(self.root),
-        }, clear=True))
+        }), clear=True))
         subprocess.run(["git", "init", "-q", "--template=", str(self.repo)], check=True)
         self.scope = core.resolve_scope("user", self.repo, self.work)
         self.layers = dict(self.scope.layers)

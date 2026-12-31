@@ -110,6 +110,14 @@ def norm_root(root):
     return None if (err or head is None) else ((head[:-1] or "/") if not parts else head + "/".join(parts))
 
 
+def control_root(root):
+    """Use the same spelling as exact installer files for local drive paths only."""
+    if os.name == "nt" and WIN_DRIVE.match(root):
+        tail = norm_root(root[2:].replace("\\", "/"))
+        return root[:2] + tail if tail else None
+    return norm_root(root)
+
+
 def path_targets(value, roots):
     """(literal paths, reason); glob patterns and unsafe forms are omitted, never guessed."""
     if value.startswith("!"):
@@ -173,8 +181,7 @@ def _apply_autonomy(cfg, ctx, wanted, used_roots, gaps, warn_out, auto_report):
     top = {"agentMode": "accept-edits", "toolPermission": "proceed-in-sandbox" if cfg.mode == "normal" else "always-proceed",
            "enableTerminalSandbox": cfg.mode == "normal" or protect}
     if protect:
-        bases = list(dict.fromkeys([*(norm_root(r) for _, r, _ in cfg.root_info if norm_root(r)),
-                                    *([norm_root(ctx.cwd)] if ctx.cwd and norm_root(ctx.cwd) else [])]))
+        bases = dict.fromkeys(base for r in [*cfg.roots, ctx.cwd] if r and (base := control_root(r)))
         denied = {e for b in bases for n in CONTROL_PLANE + (INSTRUCTION_FILES if instructions else ())
                   if valid_rule(e := f"write_file({join_root(b, n)})")}
         used_roots.update(r for _, r, _ in cfg.root_info if norm_root(r))
@@ -355,6 +362,7 @@ def render(result, verbose=False):
 
 
 def main(argv=None):
+    C.cli_output()
     parser = argparse.ArgumentParser(description="Print an Antigravity CLI settings fragment and coverage report.")
     parser.add_argument("--config", default=C.DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
     parser.add_argument("--autonomy", action="store_true", help="emit agentMode, toolPermission, sandbox and control-plane denies")
@@ -366,8 +374,6 @@ def main(argv=None):
         for error in exc.errors:
             print(f"error: {error}", file=sys.stderr)
         return 1
-    if getattr(sys.stdout, "reconfigure", None):
-        sys.stdout.reconfigure(encoding="utf-8")
     sys.stdout.write(render(result, args.verbose))
     for warning in result.warnings:
         print(f"WARNING: {warning}", file=sys.stderr)

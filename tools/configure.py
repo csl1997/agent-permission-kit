@@ -124,9 +124,14 @@ def path_labels(repo, home):
         roots.setdefault(os.environ["CODEX_HOME"], "~/.codex")
     labels = {}
     for root, label in roots.items():
-        quoted = shlex.quote(root)
-        shell = quoted[1:-1] if quoted.startswith("'") else quoted
-        for form in {root, root.replace("\\", "/"), shell}:
+        forms = {root, root.replace("\\", "/")}
+        if re.match(r"^[a-zA-Z]:[\\/]", root):
+            forms.add("//" + root[0].lower() + root[2:].replace("\\", "/"))
+        for value in tuple(forms):
+            quoted = shlex.quote(value)
+            if quoted.startswith("'"):
+                forms.add(quoted[1:-1])
+        for form in forms:
             if len(form) > 1:
                 for key in (form, C.literal(form)[1:-1], json.dumps(form)[1:-1],
                             json.dumps(form, ensure_ascii=False)[1:-1]):
@@ -154,7 +159,8 @@ def preview(choices, state, repo):
                               warnings=[display(w) for w in built.warnings])
     commands = {}
     if values["targets"]:
-        command = (f'python3 -B "<kit>/tools/sync.py" --config agent-permission.toml --scope {scope}'
+        python = "python" if os.name == "nt" else "python3"
+        command = (f'{python} -B "<kit>/tools/sync.py" --config agent-permission.toml --scope {scope}'
                    f' --target {",".join(values["targets"])}' + (" --autonomy" if auto else ""))
         commands = {"preview": command, "apply": command + " --apply"}
     return dict(toml=text, platforms=products, commands=commands)
@@ -262,6 +268,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main(argv=None):
+    C.cli_output()
     parser = doctor.Parser(description=__doc__, prog="configure.py", allow_abbrev=False)
     parser.add_argument("--repo", default=".", metavar="DIR")
     parser.add_argument("--scope", choices=("project", "user", "both"), default="both")

@@ -50,8 +50,11 @@ def category_id(name):
     return name if name in common.BUILTIN else "custom-" + digest(name)[:12]
 
 
-def policy_categories(path):
-    return common.parse(common.read_config(path), os.path.dirname(path)).cats
+def policy_categories(path, *, parsed=None):
+    # Callers checking other policy fields can share the same validated snapshot.
+    if parsed is None:
+        parsed = common.parse(common.read_config(path), os.path.dirname(path))
+    return parsed.cats
 
 
 def valid(row):
@@ -77,6 +80,10 @@ def valid(row):
 
 def _words(command):
     try:
+        # POSIX shlex consumes unquoted backslashes before basename extraction.
+        drive = re.match(r"^[a-zA-Z]:[\\/][^\s'\";|&]+(?=\s|$)", command)
+        if drive:
+            return (drive[0], *shlex.split(command[drive.end():]))
         return tuple(shlex.split(command))
     except ValueError:
         return ()
@@ -143,7 +150,13 @@ def classify(cats, tool, command):
     label = _policy_label(cats, tool, argv)
     if label:
         return label
-    executable = argv[0].rsplit("/", 1)[-1] if argv else ""
+    executable = re.split(r"[\\/]", argv[0])[-1] if argv else ""
+    if argv and ("\\" in argv[0] or executable.lower().endswith(".exe")):
+        executable = executable.lower().removesuffix(".exe")
+        argv = (executable, *argv[1:])
+        label = _policy_label(cats, tool, argv)
+        if label:
+            return label
     if executable == "cat" and ">" in header:
         return _cat_write(header, lines[1:]) or "shell_script"
     simple = len(lines) == 1 and not any(c in header for c in ";&|<>()$\x60")
@@ -207,9 +220,15 @@ class Journal:
         check_directory(self.path.parent)
         data = (json.dumps(row, separators=(",", ":")) + "\n").encode()
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        flags |= getattr(os, "O_BINARY", 0)
+        if os.path.lexists(self.path) and common.is_link(self.path.lstat()):
+            raise OSError("linked journal")
         fd = os.open(self.path, flags, 0o600)
         try:
             info = os.fstat(fd)
+            current = self.path.lstat()
+            if common.is_link(current) or not os.path.samestat(info, current):
+                raise OSError("journal changed")
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or (os.name == "posix" and info.st_mode & 0o077):
                 raise ValueError("expected a private regular journal")
             if os.write(fd, data) != len(data):
@@ -411,6 +430,7 @@ class Receiver(BaseHTTPRequestHandler):
 
 
 def main():
+    common.cli_output()
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("hook", help="observe one Codex hook from stdin without returning a decision")

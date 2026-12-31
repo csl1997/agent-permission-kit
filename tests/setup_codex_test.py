@@ -17,7 +17,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
-from cli_runner import run_cli
+from cli_runner import isolated_env, run_cli, symlink
 import setup_codex as W  # noqa: E402
 import codex_setup_core as core  # noqa: E402
 import codex_rule_check as check  # noqa: E402
@@ -34,10 +34,10 @@ class SetupTest(unittest.TestCase):
         self.work.mkdir()
         self.home = self.base / "home"
         self.home.mkdir()
-        self.env = dict(PATH=os.environ.get("PATH", ""), HOME=str(self.home), TMPDIR=str(self.base),
-                        CODEX_HOME=str(self.home / "scratch-codex"), PYTHONUTF8="1",
+        self.env = isolated_env(dict(PATH=os.environ.get("PATH", ""), HOME=str(self.home), TMPDIR=str(self.base),
+                        CODEX_HOME=str(self.home / "scratch-codex"),
                         GIT_CEILING_DIRECTORIES=str(self.base), GIT_CONFIG_GLOBAL=os.devnull,
-                        GIT_CONFIG_NOSYSTEM="1")
+                        GIT_CONFIG_NOSYSTEM="1"))
         subprocess.run(["git", "init", "-q"], cwd=self.work, env=self.env, check=True)
         self.config, self.rules = core.targets(self.work)
         self.sentinels = [self.work / "AGENTS.md", self.work / ".codex/config.toml",
@@ -120,7 +120,7 @@ class SetupTest(unittest.TestCase):
                 self.assertNotIn("private-fixture", proc.stdout + proc.stderr)
         for kind in ("project", "user"):
             proc = subprocess.run([sys.executable, "-B", W.__file__, "--draft-stdin", "--scope", kind],
-                                  input=draft, env=self.env, cwd=self.work, capture_output=True, text=True)
+                                  input=draft, env=self.env, cwd=self.work, capture_output=True, text=True, encoding="utf-8")
             if kind == "project":
                 self.assertNotEqual(0, proc.returncode)
             else:
@@ -260,14 +260,14 @@ class SetupTest(unittest.TestCase):
     def test_pilot_only_creates_two_files_and_check_detects_drift(self):
         self.assertNotEqual(0, self.cli("--check").returncode)
         self.assertIn("Disk verified", self.install_pilot())
-        allowed = {os.path.relpath(p, self.base) for p in (self.config, self.rules)}
+        allowed = {p.relative_to(self.base).as_posix() for p in (self.config, self.rules)}
         after = tree(self.base)
         self.assertEqual(allowed, set(after) - set(self.before))
         self.assertEqual(self.before, {p: after[p] for p in self.before})
         if os.name != "nt":
             for p in (self.config, self.rules):
                 self.assertEqual(0o600, stat.S_IMODE(p.stat().st_mode))
-        policy = tomllib.loads(self.config.read_text())
+        policy = tomllib.loads(self.config.read_text(encoding="utf-8"))
         self.assertEqual({"mode": "unrestricted"}, policy["network"])
         with mock.patch.dict(os.environ, self.env, clear=True):
             data = tomllib.loads(core.G.build(self.config, autonomy=True).snippet)
@@ -276,7 +276,7 @@ class SetupTest(unittest.TestCase):
         self.assertFalse(policy["learning"]["enabled"])
         self.assertEqual(["codex"], policy["sync_targets"])
         self.assertNotIn("always_allow", policy)
-        rules = rules_in(self.rules.read_text())
+        rules = rules_in(self.rules.read_text(encoding="utf-8"))
         self.assertEqual(14, len(rules))
         self.assertEqual({"prompt"}, set(rules.values()))
         self.assertIn(("python3", "-m", "pip", "install"), rules)
@@ -349,11 +349,11 @@ class SetupTest(unittest.TestCase):
         self.assertNotIn("Disk verified", out)
         self.assertEqual(self.before, tree(self.base))
 
-    @unittest.skipUnless(os.name == "posix", "POSIX link fixtures")
     def test_symlinks_and_hardlinks(self):
-        self.rules.symlink_to(self.sentinels[0])
-        self.assertNotEqual(0, self.cli("--defaults").returncode)
-        self.rules.unlink()
+        with self.subTest(kind="symlink"):
+            symlink(self.rules, self.sentinels[0])
+            self.assertNotEqual(0, self.cli("--defaults").returncode)
+            self.rules.unlink()
         os.link(self.sentinels[0], self.config)
         self.assertNotEqual(0, self.cli("--pilot").returncode)
         self.assertEqual(b"private-fixture", self.sentinels[0].read_bytes())
@@ -364,10 +364,10 @@ class SetupTest(unittest.TestCase):
                    "2", "fakecli upload more", "fakecli deploy", "3", "1", "", "SAVE", "INSTALL"]
         rc, out = self.terminal(answers=["1", "3", *answers])
         self.assertEqual(0, rc, out)
-        rules = rules_in(self.rules.read_text())
+        rules = rules_in(self.rules.read_text(encoding="utf-8"))
         self.assertEqual({("git", "push"): "forbidden", ("fakecli", "upload"): "forbidden",
                           ("fakecli", "deploy"): "prompt"}, rules)
-        data = tomllib.loads(self.config.read_text())
+        data = tomllib.loads(self.config.read_text(encoding="utf-8"))
         self.assertIn("external_message", data["always_deny"]["categories"])
         self.assertNotIn("delete_non_temp", data["dangerous_categories"])
         self.assertIn("payment", data["dangerous_categories"])
@@ -424,7 +424,7 @@ class SetupTest(unittest.TestCase):
             self.assertFalse(rules.exists())
             rc, out = self.terminal("--scope", "user", "--pilot", answers=["INSTALL"])
             self.assertEqual(0, rc, out)
-        self.assertEqual(14, len(rules_in(rules.read_text())))
+        self.assertEqual(14, len(rules_in(rules.read_text(encoding="utf-8"))))
         self.assertEqual(project_before, tree(self.work))
         self.assertEqual(0, self.cli("--scope", "user", "--check").returncode)
         self.assertNotEqual(0, self.cli("--check").returncode)
@@ -446,7 +446,7 @@ class SetupTest(unittest.TestCase):
                 with self.subTest(scope=kind):
                     rc, out = self.terminal("--scope", kind, "--pilot", answers=["SAVE", "INSTALL"])
                     self.assertEqual(0, rc, out)
-                    self.assertEqual([raw], tomllib.loads(path.read_text())["workspaces"])
+                    self.assertEqual([raw], tomllib.loads(path.read_text(encoding="utf-8"))["workspaces"])
                     snippet = core.G.build(path, autonomy=True).snippet
                     profile = tomllib.loads(snippet)["permissions"][core.G.PROFILE]
                     self.assertEqual({effective: True}, profile["workspace_roots"])
@@ -496,7 +496,7 @@ class SetupTest(unittest.TestCase):
             rc, out = self.terminal("--scope", "user", "--pilot", answers=["BACK", "1", "2", "SAVE", "INSTALL"])
         self.assertEqual(0, rc, out)
         self.assertFalse(any(p.exists() for p in self.user_paths()))
-        self.assertEqual(6, len(rules_in(self.rules.read_text())))
+        self.assertEqual(6, len(rules_in(self.rules.read_text(encoding="utf-8"))))
         self.assertEqual(4, out.count("--- /dev/null"))
 
     def test_sentence_to_reviewed_draft_without_launching_agent_or_questionnaire(self):
@@ -512,10 +512,10 @@ class SetupTest(unittest.TestCase):
         run.assert_not_called()
         self.assertLess(out.index("配置草案"), out.index("3/5"))
         self.assertLess(out.index("3/5"), out.index("--- /dev/null"))
-        self.assertNotIn(line, out + self.config.read_text() + self.rules.read_text())
-        self.assertEqual(["custom_1"], tomllib.loads(self.config.read_text())["always_deny"]["categories"])
+        self.assertNotIn(line, out + self.config.read_text(encoding="utf-8") + self.rules.read_text(encoding="utf-8"))
+        self.assertEqual(["custom_1"], tomllib.loads(self.config.read_text(encoding="utf-8"))["always_deny"]["categories"])
         self.assertEqual((core.DEFAULTS, {("npm", "publish"): "deny"}), prefs.selections(prefs.parse(line)))
-        rules = rules_in(self.rules.read_text())
+        rules = rules_in(self.rules.read_text(encoding="utf-8"))
         self.assertEqual("forbidden", rules.pop(("npm", "publish")))
         self.assertEqual({p: "prompt" for group in core.C.BUILTIN_PREFIXES.values() for p in group}, rules)
 
@@ -524,7 +524,7 @@ class SetupTest(unittest.TestCase):
             rc, out = self.terminal(answers=["1", "4", "推送先问，禁止 git push，删除先问",
                                              "", "2", "1", "SAVE", "INSTALL"])
         self.assertEqual(0, rc, out)
-        rules = rules_in(self.rules.read_text())
+        rules = rules_in(self.rules.read_text(encoding="utf-8"))
         self.assertEqual("forbidden", rules[("git", "push")])
         self.assertEqual("prompt", rules[("rm",)])
 
@@ -534,7 +534,7 @@ class SetupTest(unittest.TestCase):
                                              "2", "删除改为禁止，提交先问", "3", "2", "1",
                                              "1", "SAVE", "INSTALL"])
         self.assertEqual(0, rc, out)
-        rules = rules_in(self.rules.read_text())
+        rules = rules_in(self.rules.read_text(encoding="utf-8"))
         for prefix in (("rm",), ("npm", "publish")):
             self.assertEqual("forbidden", rules[prefix])
         for prefix in (("git", "push"), ("git", "commit")):
@@ -550,7 +550,7 @@ class SetupTest(unittest.TestCase):
             rc, out = self.terminal(answers=["2", "4", line, "1", "SAVE", "INSTALL"])
         self.assertEqual(0, rc, out)
         self.assertEqual({("git", "push"): "prompt", ("npm", "publish"): "forbidden"},
-                         rules_in(self.user_paths()[1].read_text()))
+                         rules_in(self.user_paths()[1].read_text(encoding="utf-8")))
         self.assertFalse(self.config.exists())
 
     @unittest.skipUnless(os.name == "posix", "POSIX terminal fixture")
@@ -591,7 +591,7 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(0, rc, out)
         final = out.split("Draft · no files written")[-1].split("Review the draft")[0]
         self.assertTrue(any("Inherit" in row and "npm publish" in row for row in final.splitlines()))
-        self.assertEqual({("git", "push"): "prompt"}, rules_in(self.rules.read_text()))
+        self.assertEqual({("git", "push"): "prompt"}, rules_in(self.rules.read_text(encoding="utf-8")))
 
     def test_unrecognized_or_skipped_draft_never_silently_applies(self):
         with mock.patch.object(check.shutil, "which", return_value=None):
@@ -604,13 +604,13 @@ class SetupTest(unittest.TestCase):
             self.assertEqual(self.before, tree(self.base))
             rc, out = self.terminal(answers=["1", "4", "推送先问", "4", "禁止提交", "1", "SAVE", "INSTALL"])
         self.assertEqual(0, rc, out)
-        self.assertEqual({("git", "commit"): "forbidden"}, rules_in(self.rules.read_text()))
+        self.assertEqual({("git", "commit"): "forbidden"}, rules_in(self.rules.read_text(encoding="utf-8")))
 
     def test_draft_return_to_menu_preserves_manual_fallback(self):
         with mock.patch.object(check.shutil, "which", return_value=None):
             rc, out = self.terminal(answers=["1", "4", "", "4", "提交先问", "0", "2", "SAVE", "INSTALL"])
         self.assertEqual(0, rc, out)
-        self.assertEqual(6, len(rules_in(self.rules.read_text())))
+        self.assertEqual(6, len(rules_in(self.rules.read_text(encoding="utf-8"))))
 
     def test_temp_exception_needs_a_choice_and_never_emits_allow(self):
         text = "我希望删除临时文件时不需要问我，但删除其他文件时需要问我。"
@@ -627,7 +627,7 @@ class SetupTest(unittest.TestCase):
                     self.assertNotIn('decision = "allow"', out)
             rc, out = self.terminal(answers=["1", "4", text, "", "禁止推送", "1", "SAVE", "INSTALL"])
         self.assertEqual(0, rc, out)
-        self.assertEqual({("git", "push"): "forbidden"}, rules_in(self.rules.read_text()))
+        self.assertEqual({("git", "push"): "forbidden"}, rules_in(self.rules.read_text(encoding="utf-8")))
 
     def test_explicit_alternative_keeps_other_edits_and_prior_choices(self):
         with mock.patch.object(check.shutil, "which", return_value=None):
@@ -635,7 +635,7 @@ class SetupTest(unittest.TestCase):
                                             "删除临时文件不用问，但删除其他文件先问，禁止推送", "1",
                                             "2", "仅禁止 npm install", "2", "1", "SAVE", "INSTALL"])
         self.assertEqual(0, rc, out)
-        result = rules_in(self.rules.read_text())
+        result = rules_in(self.rules.read_text(encoding="utf-8"))
         self.assertEqual("forbidden", result[("git", "push")])
         self.assertEqual("prompt", result[("git", "commit")])
         for key, decision in (("delete_non_temp", "prompt"), ("dependencies", "forbidden")):
@@ -687,7 +687,7 @@ class SetupTest(unittest.TestCase):
         self.assertLess(out.index("Unknown · codex"), out.index("--- /dev/null"))
         self.assertIn("PATH", out)
         self.assertEqual(2, out.count("--- /dev/null"))
-        self.assertEqual(14, len(rules_in(self.rules.read_text())))
+        self.assertEqual(14, len(rules_in(self.rules.read_text(encoding="utf-8"))))
         self.assertIn("Verified 0", out)
         self.assertIn("Unknown 14", out)
 
@@ -713,7 +713,7 @@ class SetupTest(unittest.TestCase):
         self.assertNotIn("private-fixture", out)
         self.assertEqual(2, out.count("--- /dev/null"))
         self.assertEqual(b"private-fixture", existing.read_bytes())
-        self.assertEqual(6, len(rules_in(self.rules.read_text())))
+        self.assertEqual(6, len(rules_in(self.rules.read_text(encoding="utf-8"))))
 
     @unittest.skipUnless(os.name == "posix", "Bash wrapper sample")
     def test_existing_shell_policy_is_visible_even_when_install_changes_nothing_for_it(self):
@@ -721,8 +721,8 @@ class SetupTest(unittest.TestCase):
             self.skipTest("codex unavailable")
         rules = self.base / ".codex" / "rules"
         rules.mkdir(parents=True)
-        (rules / "existing.rules").write_text('prefix_rule(pattern = ["bash"], decision = "prompt")\n')
-        (self.work / ".codex/rules/other.rules").write_text('prefix_rule(pattern = ["cat"], decision = "allow")\n')
+        (rules / "existing.rules").write_text('prefix_rule(pattern = ["bash"], decision = "prompt")\n', encoding="utf-8", newline="\n")
+        (self.work / ".codex/rules/other.rules").write_text('prefix_rule(pattern = ["cat"], decision = "allow")\n', encoding="utf-8", newline="\n")
         before = tree(self.base)
         with mock.patch.dict(os.environ, self.env, clear=True):
             scope = core.resolve_scope("project", self.work, self.base)
@@ -746,7 +746,7 @@ class SetupTest(unittest.TestCase):
             self.skipTest("codex unavailable")
         (self.work / ".codex/rules/other.rules").write_text(
             'prefix_rule(pattern = ["cat"], decision = "forbidden")\n'
-            'prefix_rule(pattern = ["bash"], decision = "prompt")\n')
+            'prefix_rule(pattern = ["bash"], decision = "prompt")\n', encoding="utf-8", newline="\n")
         before = tree(self.base)
         with mock.patch.dict(os.environ, self.env, clear=True):
             scope = core.resolve_scope("project", self.work)
@@ -882,11 +882,11 @@ class SetupTest(unittest.TestCase):
         self.work.rename(project)
         user_rules = self.user_paths()[1].parent
         user_rules.mkdir(parents=True)
-        (user_rules / "example.rules").write_text('prefix_rule(pattern = ["git"], decision = "allow")\n')
+        (user_rules / "example.rules").write_text('prefix_rule(pattern = ["git"], decision = "allow")\n', encoding="utf-8", newline="\n")
         rules = workspace / ".codex" / "rules"
         rules.mkdir(parents=True)
-        (rules / "example.rules").write_text('prefix_rule(pattern = ["git", "commit"], decision = "prompt")\n')
-        (project / ".codex/rules/other.rules").write_text('prefix_rule(pattern = ["git", "push"], decision = "forbidden")\n')
+        (rules / "example.rules").write_text('prefix_rule(pattern = ["git", "commit"], decision = "prompt")\n', encoding="utf-8", newline="\n")
+        (project / ".codex/rules/other.rules").write_text('prefix_rule(pattern = ["git", "push"], decision = "forbidden")\n', encoding="utf-8", newline="\n")
         before = tree(self.base)
         with mock.patch.dict(os.environ, self.env, clear=True):
             scope = core.resolve_scope("user", project)

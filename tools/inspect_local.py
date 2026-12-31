@@ -90,6 +90,9 @@ def settings(text, kind, repo=None):
             except (OSError, RuntimeError):
                 pass
             projects = mapping(data["projects"])
+            if os.name == "nt":
+                spellings = {os.path.normcase(key) for key in keys}
+                keys = {key for key in projects if os.path.normcase(key) in spellings}
             for key in keys:
                 entry = projects.get(key, {})
                 groups.append(entry.get("mcpServers", {}) if isinstance(entry, dict) else None)
@@ -362,7 +365,10 @@ def mark_legacy_link(home, rows):
             return
         # Compare only the two expected spellings. Normalizing arbitrary ".."
         # segments could hide a detour through another link or a missing directory.
-        if os.readlink(link) in (str(current), os.path.relpath(current, link.parent)):
+        target = os.readlink(link)
+        if os.name == "nt":
+            target = target.removeprefix("\\\\?\\")
+        if os.path.normcase(target) in (os.path.normcase(current), os.path.normcase(os.path.relpath(current, link.parent))):
             old["status"] = "legacy_link"
     except (C.Failure, OSError):
         return  # Keep the original skipped status.
@@ -371,7 +377,7 @@ def mark_legacy_link(home, rows):
 def inventory(repo, scope):
     roots = {}
     if scope != "project":
-        roots["~/"] = Path(os.environ.get("USERPROFILE" if os.name == "nt" else "HOME", ""))
+        roots["~/"] = Path(C.home_directory())
     if scope != "user":
         roots["<repo>/"] = Path(repo).absolute()
     files = {key: [] for key in ("policy", *PLATFORMS)}
@@ -408,6 +414,7 @@ def show_files(rows):
 
 
 def main():
+    C.cli_output()
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--repo", default=".", help="target repository (default: current directory)")
     parser.add_argument("--scope", choices=("project", "user", "both"), default="both")

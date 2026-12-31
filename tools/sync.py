@@ -106,6 +106,7 @@ def run_automated(target, args):
 
 
 def main(argv=None):
+    C.cli_output()
     parser = argparse.ArgumentParser(description="Preview or apply the generated permissions for several targets in one run.")
     parser.add_argument("--config", default=C.DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
     parser.add_argument("--target", action="append",

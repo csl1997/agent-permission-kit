@@ -42,6 +42,45 @@ explicitly with a unique, non-sensitive alias per task, for example
 outcomes are `completed`, `failed`, and `abandoned`. Reuse the same alias to
 correct a task. A tool result or an agent ending a turn cannot establish task success.
 
+## Read-only suggestions
+
+Use an existing private journal. The directory, project alias and policy default
+to `APK_LOG_DIR`, `APK_PROJECT` and `APK_POLICY`. Only the directory is required.
+
+```sh
+python3 -B tools/suggest.py --directory "$APK_LOG_DIR" --project sample --policy agent-permission.toml
+python3 -B tools/suggest.py --days 7 --format json --lang zh
+```
+
+The default is English text for the last 14 days. Choose 1–14 days or set
+`--end YYYY-MM-DD` for an exclusive UTC midnight. Project and category
+names are matched by hash in memory. An alias labels a group without filtering
+the journal. The tool never reconstructs arguments, writes files or changes permissions.
+
+Each platform, project and category is evaluated separately. The approval rate
+is approvals divided by approvals plus denials. A denial or block vetoes a
+candidate. Defaults require `--min-samples 5` human votes and a 95% Wilson
+lower bound of at least `--min-confidence 0.55`. Automatic and shared decisions
+do not vote. Timeouts, cancellations and unlinked requests get separate diagnostics.
+
+A source must account for more than half of interruptions. Sandbox and
+escalation point to scope checks. Unclear origins and coarse command labels
+give diagnostics only. Only a rule majority among both interruptions and
+human votes can suggest reviewing `readonly_git`, `common_build` or a
+`git add` prefix. Inspect the entire preset and merge only the intended changes.
+If already configured, check drift with `tools/doctor.py`.
+
+Manual analysis works even with `learning.enabled = false`. Dangerous categories
+are excluded unless explicitly listed in `learning.categories_opt_in`.
+`categories_excluded` always wins. Opted-in risks still require manual review.
+Unadopted suggestions expire seven days after analysis by default
+(`suggestion_ttl_days`), independently of any learned rule expiry.
+The owner must review the full diff and approve any change directly.
+
+Windows compatibility and the new `windows-latest` CI matrix await CI verification.
+Use `python` where appropriate. Codex temporary deletion and desktop shell
+hooks require POSIX.
+
 ## Desktop sessions
 
 The desktop adapter is experimental. In a disposable project on macOS,

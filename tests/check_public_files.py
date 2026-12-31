@@ -32,6 +32,7 @@ READMES = ("README.md", "README.zh-CN.md")
 SKILL = "skills/agent-permission/SKILL.md"
 
 FILES = (
+    ".gitattributes",
     ".gitignore",
     ".github/workflows/ci.yml",
     *READMES,
@@ -87,6 +88,8 @@ FILES = (
     "tools/codex_desktop.py",
     "tests/codex_desktop_test.py",
     "tools/permission_report.py",
+    "tools/suggest.py",
+    "tests/suggest_test.py",
     "templates/hermes-observer/plugin.yaml",
     "templates/hermes-observer/__init__.py",
     "tests/permission_log_test.py",
@@ -736,18 +739,23 @@ def symlinked_component(root, rel):
     path = root
     for part in rel.split("/"):
         path = os.path.join(path, part)
-        if os.path.islink(path):
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             return True
     return False
 
 
 def read_no_follow(root, rel, errors):
-    if symlinked_component(root, rel):
-        errors.append(f"{rel}: path contains a symlink (not followed)")
+    rel = rel.replace("\\", "/")
+    if ":" in rel or any(p in ("", ".", "..") for p in rel.split("/")):
+        errors.append("invalid public file path")
         return None
     path = os.path.join(root, *rel.split("/"))
     try:
         try:
+            if symlinked_component(root, rel):
+                errors.append(f"{rel}: path contains a symlink or reparse point (not followed)")
+                return None
             info = os.lstat(path)
         except FileNotFoundError:
             errors.append(f"{rel}: missing")
@@ -760,7 +768,8 @@ def read_no_follow(root, rel, errors):
             flags |= getattr(os, name, 0)
         with os.fdopen(os.open(path, flags), "rb") as handle:
             # Re-check the opened descriptor in case the path was swapped.
-            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            opened = os.fstat(handle.fileno())
+            if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(info, opened):
                 errors.append(f"{rel}: not a regular file")
                 return None
             data = handle.read()

@@ -48,7 +48,7 @@ def _desktop_evidence(counts, events, decision, key, executions):
             counts["request_unresolved"] += 1
 
 
-def summarize(rows, end, *, days=7, executions=None):
+def summarize(rows, end, *, days=7, executions=None, vote_origins=False):
     """One observation per operation, attributed to its first event, as of end (exclusive)."""
     if type(days) is not int or not 1 <= days <= MAX_DAYS:
         raise ValueError("invalid report window")
@@ -126,6 +126,8 @@ def summarize(rows, end, *, days=7, executions=None):
         if kinds.intersection(("request", "approved", "denied", "blocked")):
             origin = unique_origin(e.get("origin", "unknown") for e in events)
             counts["origin_" + origin] += 1
+            if vote_origins and decision in ("approved", "denied"):
+                counts["vote_origin_" + origin] += 1
         requests = [e["at"] for e in events if e["event"] == "request"]
         if requests:
             counts["requests"] += 1
@@ -174,19 +176,23 @@ def origin_summary(counts):
     return " | ".join(f"{label} {counts['origin_' + label]}" for label in ORIGINS)
 
 
-def render(rows, end, *, project=None, policy=None, days=7, executions=None):
-    t, groups = summarize(rows, end, days=days, executions=executions)
+def display_labels(project, cats):
     # Match full stored identifiers only after grouping. Never print policy values or paths.
     projects = {}
     if project and project.strip() and project.isprintable() and not any(c in project for c in "|/\\"):
         projects[digest(project)] = project
     categories = {}
-    if policy:
-        for name in policy_categories(policy):
-            if name not in common.BUILTIN:
-                key = category_id(name)
-                label = f"custom:{name}" if name in CATEGORIES else name
-                categories[key] = key if key in categories else label
+    for name in cats:
+        if name not in common.BUILTIN:
+            key = category_id(name)
+            label = f"custom:{name}" if name in CATEGORIES else name
+            categories[key] = key if key in categories else label
+    return projects, categories
+
+
+def render(rows, end, *, project=None, policy=None, days=7, executions=None):
+    t, groups = summarize(rows, end, days=days, executions=executions)
+    projects, categories = display_labels(project, policy_categories(policy) if policy else ())
 
     def stamp(ms):
         return datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat(timespec="seconds")
@@ -236,6 +242,7 @@ def render(rows, end, *, project=None, policy=None, days=7, executions=None):
 
 
 def main():
+    common.cli_output()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", default=os.getenv("APK_LOG_DIR"), help="local journal directory")
     parser.add_argument("--project", default=os.getenv("APK_PROJECT"), help="display the matching local project alias")

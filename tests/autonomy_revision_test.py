@@ -23,6 +23,11 @@ import tomllib
 import unittest
 from pathlib import Path
 
+if __package__:
+    from .cli_runner import symlink
+else:
+    from cli_runner import symlink
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
@@ -108,10 +113,7 @@ class Shared:
     def test_relative_roots_resolve_lexically_against_the_config_directory(self):
         real = self.tmp / "real_target"
         real.mkdir()
-        try:
-            os.symlink(real, self.aux / "linked")
-        except (OSError, AttributeError, NotImplementedError):
-            self.skipTest("symlinks unsupported here; lexical resolution unverified")
+        symlink(self.aux / "linked", real, target_is_directory=True)
         rels = ["rel-root", "nested/deeper", "linked"]
         result = self.ok(workspaces=rels, deny={"paths": ["docs/**"]})
         self.assert_relative_output(result, [str(self.aux / r) for r in rels])
@@ -279,7 +281,7 @@ class Shared:
     def test_cli_config_with_a_dot_slash_prefix_is_read(self):
         self.real_cli = True
         (self.work / "agent-permission.toml").write_text(config(deny={"command_prefixes": [["fakedot"]]}),
-                                                         encoding="utf-8")
+                                                         encoding="utf-8", newline="\n")
         result = self.run_tool(self.GEN, "--config", "./agent-permission.toml")
         self.assertEqual(0, result.rc, result)
         self.assertIn(self.key(["fakedot"]), self.decisions(result, "deny"))
@@ -384,7 +386,7 @@ class ClaudeAutonomyTest(Shared, CC.Base):
         self.assert_baseline_shape(result)
 
     def assert_relative_output(self, result, roots, extra_root=None):
-        expected = [f"/{r}/docs/**" for r in roots] + (["//docs/**"] if extra_root == "/" else [])
+        expected = [f"{CC.edit_anchor(r)}/docs/**" for r in roots] + (["//docs/**"] if extra_root == "/" else [])
         self.assertEqual(sorted(f"{tool}({p})" for tool in ("Read", "Edit") for p in expected),
                          permissions(result.out)["deny"])
         self.assert_baseline_shape(result)

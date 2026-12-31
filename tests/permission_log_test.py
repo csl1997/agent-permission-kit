@@ -12,6 +12,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+if __package__:
+    from .cli_runner import isolated_env, symlink
+else:
+    from cli_runner import isolated_env, symlink
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import apk_observe as obs
@@ -34,7 +39,7 @@ class ObservationTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name) / "log"
         self.log = obs.Journal(self.folder, "secret-project")
-        self.env = dict(HOME=temp.name, APK_PROJECT="secret-project", APK_LOG_DIR=str(self.folder))
+        self.env = isolated_env(dict(HOME=temp.name, APK_PROJECT="secret-project", APK_LOG_DIR=str(self.folder)))
         self.ids = dict(session_id="<secret-session>", tool_call_id="secret-call", surface="cli")
         self.codex = {"conversation.id": "<secret-session>", "call_id": "secret-call",
                       "event.name": "codex.tool_decision", "tool_name": "exec_command"}
@@ -42,10 +47,24 @@ class ObservationTest(unittest.TestCase):
     def rows(self):
         return list(report.read(self.log.path))
 
+    def test_windows_executable_forms_keep_no_arguments(self):
+        for text, category in (
+            (r"C:\tools\python.exe -B -m unittest", "routine_build_test"),
+            (r'"D:\tool kit\Python3.13.EXE" private.py', "python_run"),
+            (r"C:\bin\git.exe push origin", "git_push"),
+            (r"C:\bin\git.exe add private", "git_stage"),
+            ("git.exe status", "routine_git_read"),
+            ("python.exe.bak -m pytest", "other"),
+        ):
+            with self.subTest(category=category):
+                self.assertEqual(category, obs.classify(obs.DEFAULTS, "shell", text))
+        custom = {"release": {"command_prefixes": [(r"C:\bin\git.exe", "push")]}}
+        self.assertEqual(obs.category_id("release"), obs.classify(custom, "shell", r"C:\bin\git.exe push"))
+
     def cli(self, *args, data="", enabled=True):
         return subprocess.run([sys.executable, "-B", str(ROOT / "tools" / args[0]), *args[1:]],
-                              env=self.env if enabled else {"HOME": self.env["HOME"]},
-                              input=data, capture_output=True, text=True, cwd=self.env["HOME"])
+                              env=self.env if enabled else isolated_env({"HOME": self.env["HOME"]}),
+                              input=data, capture_output=True, text=True, cwd=self.env["HOME"], encoding="utf-8")
 
     def test_off_by_default_and_hook_failures_never_decide(self):
         for enabled in (False, True):
@@ -103,7 +122,7 @@ class ObservationTest(unittest.TestCase):
                          ["escalation", "rule", "sandbox", "unknown", "escalation", "unknown",
                           "unknown", "sandbox", "rule", "sandbox", "unknown"])
         self.assertTrue(all(set(row) == obs.BASE_FIELDS | {"origin"} for row in rows))
-        self.assertNotIn("secret", self.log.path.read_text() + report.render(rows, END))
+        self.assertNotIn("secret", self.log.path.read_text(encoding="utf-8") + report.render(rows, END))
 
     def test_hermes_approval_origins_are_separate_from_the_channel(self):
         hooks = {}
@@ -119,7 +138,7 @@ class ObservationTest(unittest.TestCase):
         rows = self.rows()
         self.assertEqual([r["origin"] for r in rows], ["rule"]*4 + ["unknown"]*2 + ["rule"]*2)
         self.assertEqual([r["source"] for r in rows[::2]], ["cli", "other", "gateway", "cli"])
-        self.assertNotIn("secret", self.log.path.read_text() + report.render(rows, rows[-1]["at"]+1))
+        self.assertNotIn("secret", self.log.path.read_text(encoding="utf-8") + report.render(rows, rows[-1]["at"]+1))
 
     def test_origin_counts_only_interrupted_operations_once(self):
         def record(call, source, event, origin="unknown"):
@@ -159,7 +178,7 @@ class ObservationTest(unittest.TestCase):
         t, groups = report.summarize(self.rows(), END)
         self.assertEqual((t["operations"], t["approved"], t["error"], t["wait_ms"]), (1, 1, 1, 1000))
         self.assertEqual(next(iter(groups))[2], "git_push")
-        self.assertNotIn("secret", self.log.path.read_text())
+        self.assertNotIn("secret", self.log.path.read_text(encoding="utf-8"))
         if os.name == "posix":
             self.assertEqual(self.log.path.stat().st_mode & 0o077, 0)
 
@@ -177,7 +196,7 @@ class ObservationTest(unittest.TestCase):
         totals, groups = report.summarize(self.rows(), END)
         self.assertEqual((totals["operations"], totals["approved"], totals["ok"]), (1, 1, 1))
         self.assertEqual(next(iter(groups))[2], "routine_git_read")
-        self.assertNotIn("secret", self.log.path.read_text())
+        self.assertNotIn("secret", self.log.path.read_text(encoding="utf-8"))
 
     def test_otlp_timestamp_precedence_and_missing_fields(self):
         source = (BEGIN + 1) * 1_000_000 + 999_999
@@ -234,12 +253,12 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual(t["operations"], 7)
         for k in ("approved", "denied", "shared", "error", "cancelled", "timeout", "danger_auto", "unknown"):
             self.assertEqual(t[k], 1, k)
-        self.assertNotIn("secret", self.log.path.read_text())
+        self.assertNotIn("secret", self.log.path.read_text(encoding="utf-8"))
 
     def test_config_changes_metadata_only(self):
         config = self.folder.parent / "policy.toml"
         config.write_text('mode="normal"\nworkspaces=["."]\n[dangerous_categories.secret]\n'
-                          'matchers={tools=["private-tool"],command_prefixes=[["deploy"]]}\n')
+                          'matchers={tools=["private-tool"],command_prefixes=[["deploy"]]}\n', encoding="utf-8", newline="\n")
         with patch.dict(os.environ, dict(self.env, APK_POLICY=str(config)), clear=True):
             log = obs.Journal.enabled()
         self.assertEqual(obs.classify(log.cats, "terminal", "git push"), "other")
@@ -247,13 +266,13 @@ class ObservationTest(unittest.TestCase):
                          obs.classify(log.cats, "private-tool", ""))
         log.record("hermes", "smart", "auto", "s", "a", "private-tool", at=BEGIN)
         self.assertEqual(report.summarize(self.rows(), END)[0]["danger_auto"], 1)
-        self.assertNotIn("secret", log.path.read_text())
+        self.assertNotIn("secret", log.path.read_text(encoding="utf-8"))
 
     def test_display_names_are_local_and_never_rewrite_the_journal(self):
         policy = self.folder.parent / "private.toml"
         policy.write_text('mode="normal"\nworkspaces=["."]\n[dangerous_categories.git_commit]\n'
                           'matchers.command_prefixes=[["git","commit"]]\n'
-                          '[dangerous_categories.dependencies]\nmatchers.tools=["secret-installer"]\n')
+                          '[dangerous_categories.dependencies]\nmatchers.tools=["secret-installer"]\n', encoding="utf-8", newline="\n")
         self.env.update(APK_POLICY=str(policy), APK_PROJECT="sample-app")
         with patch.dict(os.environ, self.env, clear=True):
             log = obs.Journal.enabled()
@@ -270,7 +289,7 @@ class ObservationTest(unittest.TestCase):
         self.assertIn("codex/sample-app/dependencies", out.stdout)
         self.assertNotIn("secret", out.stdout)
         other = self.folder.parent / "other.toml"
-        other.write_text('mode="normal"\nworkspaces=["."]\n')
+        other.write_text('mode="normal"\nworkspaces=["."]\n', encoding="utf-8", newline="\n")
         result = self.cli("permission_report.py", *window, "--policy", str(other), "--project", "wrong")
         self.assertEqual(result.returncode, 0, result.stderr)
         for name in ("git_commit", "dependencies"):
@@ -298,7 +317,7 @@ class ObservationTest(unittest.TestCase):
     def test_custom_name_does_not_merge_with_a_routine_bucket(self):
         policy = self.folder.parent / "policy.toml"
         policy.write_text('mode="normal"\nworkspaces=["."]\n[dangerous_categories.routine_git_read]\n'
-                          'matchers.command_prefixes=[["git","diff"]]\n')
+                          'matchers.command_prefixes=[["git","diff"]]\n', encoding="utf-8", newline="\n")
         log = obs.Journal(self.folder, "sample", obs.policy_categories(policy))
         log.record("codex", "config", "auto", "s", "1", command="git diff", at=BEGIN)
         log.record("codex", "config", "auto", "s", "2", command="git status", at=BEGIN)
@@ -318,7 +337,7 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual(obs.classify(custom, "terminal", "npm test"), "custom-" + obs.digest("checks")[:12])
         self.assertEqual(obs.classify(obs.DEFAULTS, "terminal", "git push"), "git_push")
         self.log.record("codex", "user", "approved", "s", "1", command="rg secret-arg", at=BEGIN)
-        self.assertNotIn("secret", self.log.path.read_text())
+        self.assertNotIn("secret", self.log.path.read_text(encoding="utf-8"))
         self.assertFalse(obs.valid(dict(self.rows()[0], category="routine_arbitrary")))
 
     def test_approval_shapes_keep_documents_python_and_shell_distinct(self):
@@ -339,7 +358,7 @@ class ObservationTest(unittest.TestCase):
             obs.codex(self.log, dict(hook_event_name="PermissionRequest", session_id="<thread>",
                                     tool_name="Bash", tool_input={"command": command}), BEGIN+i)
             self.assertEqual(expected, self.rows()[-1]["category"], command)
-        self.assertNotIn("secret", self.log.path.read_text())
+        self.assertNotIn("secret", self.log.path.read_text(encoding="utf-8"))
         totals, groups = report.summarize(self.rows(), END)
         self.assertEqual((len(examples), 0, 0), (totals["unlinked_requests"], totals["operations"], totals["repeat"]))
         self.assertEqual(groups["codex", self.log.project, "document_write"]["request_gaps"], 3)
@@ -443,7 +462,7 @@ class ObservationTest(unittest.TestCase):
         p = self.cli("apk_observe.py", "hook", data=json.dumps(data))
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
         self.assertEqual(self.rows()[0]["category"], "git_push")
-        self.assertNotIn("secret", self.log.path.read_text())
+        self.assertNotIn("secret", self.log.path.read_text(encoding="utf-8"))
 
     def test_hook_cannot_claim_a_user_decision_and_otlp_cannot_claim_a_hook(self):
         fake = dict(self.codex, decision="approved", source="User", hook_event_name="PermissionRequest")
@@ -467,31 +486,30 @@ class ObservationTest(unittest.TestCase):
         t, _ = report.summarize(self.rows(), END)
         self.assertEqual((t["unlinked"], t["unlinked_requests"], t["operations"], t["approved"]), (1, 1, 0, 0))
 
-    @unittest.skipUnless(os.name == "posix", "POSIX link fixture")
     def test_no_append_through_a_linked_folder(self):
         root = Path(self.env["HOME"])
         (root / "other").mkdir()
-        self.folder.symlink_to(root / "other")
+        symlink(self.folder, root / "other", target_is_directory=True)
         proc = self.cli("apk_observe.py", "hook", data=json.dumps(
             dict(hook_event_name="PermissionRequest", session_id="<thread>", tool_use_id="id")))
         self.assertEqual((proc.returncode, proc.stdout), (0, ""))
         self.assertFalse((root / "other" / obs.FILE).exists())
 
-    @unittest.skipUnless(os.name == "posix", "POSIX file modes")
     def test_no_append_through_final_symlink_or_public_journal(self):
         self.folder.mkdir()
         target = self.folder / "unrelated"
-        target.write_text("unchanged")
-        self.log.path.symlink_to(target)
+        target.write_text("unchanged", encoding="utf-8", newline="\n")
+        symlink(self.log.path, target)
         with self.assertRaises(OSError):
             self.log.record("codex", "user", "approved", "s", "c")
-        self.assertEqual(target.read_text(), "unchanged")
+        self.assertEqual(target.read_text(encoding="utf-8"), "unchanged")
         self.log.path.unlink()
-        self.log.path.touch()
-        self.log.path.chmod(0o644)
-        with self.assertRaises(ValueError):
-            self.log.record("codex", "user", "approved", "s", "c")
-        self.assertEqual(self.log.path.read_bytes(), b"")
+        if os.name == "posix":
+            self.log.path.touch()
+            self.log.path.chmod(0o644)
+            with self.assertRaises(ValueError):
+                self.log.record("codex", "user", "approved", "s", "c")
+            self.assertEqual(self.log.path.read_bytes(), b"")
 
     def test_receiver_accepts_otlp_and_rejects_invalid_json_without_logging(self):
         body = json.dumps(packet(dict(self.codex, decision="approved", source="Config"))).encode()

@@ -33,9 +33,9 @@ from pathlib import Path
 from unittest import mock
 
 if __package__:
-    from .cli_runner import run_cli
+    from .cli_runner import isolated_env, run_cli, symlink
 else:
-    from cli_runner import run_cli
+    from cli_runner import isolated_env, run_cli, symlink
 
 ROOT = Path(__file__).resolve().parent.parent
 GENERATE = ROOT / "tools" / "generate_claude_code.py"
@@ -53,6 +53,13 @@ config, learned, section, tree, Result = CT.config, CT.learned, CT.section, CT.t
 FUTURE, AT = CT.FUTURE, CT.AT
 
 
+def edit_anchor(path):
+    path = Path(path)
+    if path.drive:
+        return "//" + path.drive[0].lower() + path.as_posix()[2:]
+    return "/" + path.as_posix()
+
+
 def permissions(out):
     return json.loads(section(out, "JSON SNIPPET"))["permissions"]
 
@@ -61,20 +68,20 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="apk-claude-")))
         self.addCleanup(shutil.rmtree, str(self.tmp), True)
-        self.home, self.work, self.aux, self.pyc = (self.tmp / n for n in ("home", "work", "aux", "pyc"))
+        self.home, self.work, self.aux, self.pyc = (self.tmp / n for n in ("home", "work", "inputs", "pyc"))
         self.target = self.tmp / "claude_dir"
         for d in (self.home / ".claude", self.work, self.aux, self.pyc, self.target):
             d.mkdir(parents=True)
         # Fake account state; nothing may read it into output, change or remove it.
-        (self.home / ".claude" / "settings.json").write_text(f'{{"fake": "{MARKER}_settings"}}\n')
-        (self.home / ".claude.json").write_text(f'{{"fakeAccount": "{MARKER}_account"}}\n')
-        (self.target / "settings.json").write_text('{"fakekeep": true}\n')
-        self.env = {
+        (self.home / ".claude" / "settings.json").write_text(f'{{"fake": "{MARKER}_settings"}}\n', encoding="utf-8", newline="\n")
+        (self.home / ".claude.json").write_text(f'{{"fakeAccount": "{MARKER}_account"}}\n', encoding="utf-8", newline="\n")
+        (self.target / "settings.json").write_text('{"fakekeep": true}\n', encoding="utf-8", newline="\n")
+        self.env = isolated_env({
             "PATH": os.environ.get("PATH", ""), "HOME": str(self.home),
             "CLAUDE_CONFIG_DIR": str(self.tmp / "elsewhere"), "PYTHONPYCACHEPREFIX": str(self.pyc),
-            "PYTHONUTF8": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CEILING_DIRECTORIES": str(self.tmp),
-        }
+        })
         self.before_pycache = set(ROOT.joinpath("tools").rglob("__pycache__"))
 
     def tearDown(self):
@@ -83,7 +90,7 @@ class Base(unittest.TestCase):
 
     def cfg(self, text=None, **kw):
         path = self.aux / "agent-permission.toml"
-        path.write_text(config(**kw) if text is None else text, encoding="utf-8")
+        path.write_text(config(**kw) if text is None else text, encoding="utf-8", newline="\n")
         return path
 
     def run_tool(self, script, *args, cwd=None):
@@ -263,7 +270,7 @@ class GeneratorTest(Base):
     def test_unsupported_roots_do_not_anchor_relative_selectors(self):
         # Spaced home and relative roots anchor (R0 rework item 1); a root with a rule-breaking character does not.
         result = self.gen(workspaces=["/fake/a(b)", "~/fake dir", "rel dir"], deny={"paths": ["docs/**", "~/fixed/**"]})
-        rel = "//" + str(self.aux / "rel dir").lstrip("/")
+        rel = edit_anchor(self.aux / "rel dir")
         self.assertEqual(sorted(f"{tool}({p})" for tool in ("Read", "Edit") for p in (
             "~/fixed/**", "~/fake dir/docs/**", f"{rel}/docs/**")), permissions(result.out)["deny"])
         report = section(result.out, "COVERAGE REPORT")
@@ -342,7 +349,7 @@ class GeneratorTest(Base):
 
     def test_config_defaults_to_work_directory_file(self):
         self.real_cli = True
-        (self.work / "agent-permission.toml").write_text(config(deny={"command_prefixes": [["fakedefault"]]}), encoding="utf-8")
+        (self.work / "agent-permission.toml").write_text(config(deny={"command_prefixes": [["fakedefault"]]}), encoding="utf-8", newline="\n")
         result = self.run_tool(GENERATE)
         self.assertEqual(0, result.rc, result)
         self.assertIn("Bash(fakedefault *)", permissions(result.out)["deny"])
@@ -353,12 +360,12 @@ class GeneratorTest(Base):
             holder = self.tmp / ("cfg_" + re.sub(r"\W", "_", rel))
             path = holder / rel
             path.parent.mkdir(parents=True)
-            path.write_text(valid, encoding="utf-8")
+            path.write_text(valid, encoding="utf-8", newline="\n")
             fifo = holder / "fifo" / rel
             fifo.parent.mkdir(parents=True)
-            try:
+            if os.name == "posix":
                 os.mkfifo(fifo)  # opening it would block forever; refusal must come first
-            except (OSError, AttributeError, NotImplementedError):
+            else:
                 fifo = None
             for candidate in (path, fifo):
                 if candidate is None:
@@ -372,12 +379,12 @@ class GeneratorTest(Base):
                         self.assert_clean_failure(result, secret=MARKER)
                         self.assertEqual(before, tree(self.target))
         link = self.aux / "agent-permission.toml"
-        os.symlink(self.home / ".claude" / "settings.json", link)
+        symlink(link, self.home / ".claude" / "settings.json")
         self.assert_clean_failure(self.run_tool(GENERATE, "--config", link))
 
     def test_config_path_traversal_is_rejected(self):
         (self.aux / "foo").mkdir()
-        (self.aux / "config.toml").write_text(config(), encoding="utf-8")
+        (self.aux / "config.toml").write_text(config(), encoding="utf-8", newline="\n")
         ambiguous = f"{self.aux}/foo/../config.toml"
         self.assert_clean_failure(self.run_tool(GENERATE, "--config", ambiguous))
         before = tree(self.tmp)
@@ -403,10 +410,10 @@ class R0ReworkTest(Base):
         base = self.tmp / "cfg dir ünï 目录"
         base.mkdir()
         path = base / "agent-permission.toml"
-        path.write_text(config(workspaces=["proj", "sub dir/naïve"], deny={"paths": ["docs/**"]}), encoding="utf-8")
+        path.write_text(config(workspaces=["proj", "sub dir/naïve"], deny={"paths": ["docs/**"]}), encoding="utf-8", newline="\n")
         result = self.run_tool(GENERATE, "--config", path)
         self.assertEqual(0, result.rc, result)
-        anchors = ["//" + str(base / rel).lstrip("/") for rel in ("proj", "sub dir/naïve")]
+        anchors = [edit_anchor(base / rel) for rel in ("proj", "sub dir/naïve")]
         self.assertEqual(self.entries(*(f"{a}/docs/**" for a in anchors)), permissions(result.out)["deny"])
         report = section(result.out, "COVERAGE REPORT")
         self.assertNotRegex(report, r"workspaces\[\d\]: root form cannot be anchored")
@@ -680,7 +687,7 @@ class InstallerTest(Base):
             result = self.install("--target-dir", target)
             self.assertEqual(0, result.rc, result)
             self.assertIn("PREVIEW", result.out)
-            self.assertIn(str(Path(target) / SETTINGS_NAME), result.out)
+            self.assertIn(json.dumps(str(Path(target) / SETTINGS_NAME))[1:-1], result.out)
             for title in ("JSON SNIPPET", "COVERAGE REPORT"):
                 self.assertIsNotNone(section(result.out, title))
             self.assertIn("Bash(fakecli wipe *)", permissions(result.out)["deny"])
@@ -696,7 +703,7 @@ class InstallerTest(Base):
         self.assertEqual({f"claude_dir/{SETTINGS_NAME}"}, set(after) - set(before))
         self.assertEqual(generated.encode(), after[f"claude_dir/{SETTINGS_NAME}"])
         self.assertEqual(before, {k: after[k] for k in before}, "settings.json and account state stay byte-identical")
-        self.assertEqual(f'{{"fakeAccount": "{MARKER}_account"}}\n', (self.home / ".claude.json").read_text())
+        self.assertEqual(f'{{"fakeAccount": "{MARKER}_account"}}\n', (self.home / ".claude.json").read_text(encoding="utf-8"))
         self.assertNotIn(MARKER, result.out + result.err)
 
     def test_apply_creates_missing_directories(self):
@@ -705,15 +712,15 @@ class InstallerTest(Base):
         self.assertTrue((self.tmp / "new" / "deeper" / SETTINGS_NAME).is_file())
 
     def test_overwrite_backs_up_differing_bytes_and_unchanged_is_noop(self):
-        (self.target / SETTINGS_NAME).write_text("# previous fake\n")
+        (self.target / SETTINGS_NAME).write_text("# previous fake\n", encoding="utf-8", newline="\n")
         first = self.apply(deny={"command_prefixes": [["fakecli", "one"]]})
         self.assertEqual(0, first.rc, first)
         backups = [n for n in os.listdir(self.target) if n.endswith(".bak")]
         self.assertEqual(1, len(backups), backups)
         self.assertRegex(backups[0], re.escape(SETTINGS_NAME) + r"\.\d{8}T\d{12}Z(-\d+)?\.bak$")
-        self.assertEqual("# previous fake\n", (self.target / backups[0]).read_text())
+        self.assertEqual("# previous fake\n", (self.target / backups[0]).read_text(encoding="utf-8"))
         self.assertNotIn("previous fake", first.out + first.err, "old bytes are never printed")
-        self.assertEqual('{"fakekeep": true}\n', (self.target / "settings.json").read_text())
+        self.assertEqual('{"fakekeep": true}\n', (self.target / "settings.json").read_text(encoding="utf-8"))
         before = tree(self.tmp)
         again = self.install("--target-dir", self.target, "--apply")
         self.assertEqual(0, again.rc, again)
@@ -741,7 +748,7 @@ class InstallerTest(Base):
         self.cfg()
         for existing in (None, "# keep me\n"):
             if existing:
-                (self.target / SETTINGS_NAME).write_text(existing)
+                (self.target / SETTINGS_NAME).write_text(existing, encoding="utf-8", newline="\n")
             out, err = io.StringIO(), io.StringIO()
             with mock.patch.object(I, "readback", return_value=b"tampered"):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -749,7 +756,7 @@ class InstallerTest(Base):
             self.assertEqual(1, rc)
             self.assertNotIn("verified", out.getvalue())
             self.assertRegex(err.getvalue(), r"FAILED|failed")
-        self.assertEqual("# keep me\n", (self.target / SETTINGS_NAME).read_text(), "a failed backup must leave the target alone")
+        self.assertEqual("# keep me\n", (self.target / SETTINGS_NAME).read_text(encoding="utf-8"), "a failed backup must leave the target alone")
 
     def test_config_defaults_to_work_directory_file(self):
         self.real_cli = True
@@ -757,10 +764,10 @@ class InstallerTest(Base):
         for flags in ((), ("--apply",)):
             self.assert_clean_failure(self.run_tool(INSTALL, "--target-dir", self.target, *flags))
         self.assertEqual(before, tree(self.tmp), "an absent default config must write nothing")
-        (self.work / "agent-permission.toml").write_text(config(deny={"command_prefixes": [["fakedefault"]]}), encoding="utf-8")
+        (self.work / "agent-permission.toml").write_text(config(deny={"command_prefixes": [["fakedefault"]]}), encoding="utf-8", newline="\n")
         applied = self.run_tool(INSTALL, "--target-dir", self.target, "--apply")
         self.assertEqual(0, applied.rc, applied)
-        self.assertIn("Bash(fakedefault *)", (self.target / SETTINGS_NAME).read_text())
+        self.assertIn("Bash(fakedefault *)", (self.target / SETTINGS_NAME).read_text(encoding="utf-8"))
 
     def test_invalid_config_apply_writes_nothing(self):
         self.cfg('mode = "yolo"\n')
@@ -794,23 +801,23 @@ class InstallerTest(Base):
         real = self.tmp / "real_parent"
         (real / ".claude").mkdir(parents=True)
         victim = self.aux / "victim.txt"
-        victim.write_text("do not touch\n")
+        victim.write_text("do not touch\n", encoding="utf-8", newline="\n")
         secret = self.aux / "secret_marker.txt"
-        secret.write_text("secret_marker_content\n")
-        try:
-            os.symlink(real, self.tmp / "link_parent")
-            os.symlink(real, self.tmp / "link_dir")
-            os.symlink(victim, self.target / SETTINGS_NAME)
-            hard = self.tmp / "hard"
-            hard.mkdir()
-            os.link(secret, hard / SETTINGS_NAME)
-            fifo = self.tmp / "fifo"
+        secret.write_text("secret_marker_content\n", encoding="utf-8", newline="\n")
+        hard = self.tmp / "hard"
+        hard.mkdir()
+        os.link(secret, hard / SETTINGS_NAME)
+        cases = [hard, victim, self.tmp / "a" / ".." / "claude_dir"]
+        fifo = self.tmp / "fifo"
+        if os.name == "posix":
             fifo.mkdir()
             os.mkfifo(fifo / SETTINGS_NAME)
-        except (OSError, AttributeError, NotImplementedError):
-            self.skipTest("links or fifos unsupported here; safety unverified")
-        cases = [self.tmp / "link_dir", self.tmp / "link_parent" / ".claude", self.target, hard, fifo, victim,
-                 self.tmp / "a" / ".." / "claude_dir"]
+            cases.append(fifo)
+        with self.subTest(kind="symlink"):
+            symlink(self.tmp / "link_parent", real, target_is_directory=True)
+            symlink(self.tmp / "link_dir", real, target_is_directory=True)
+            symlink(self.target / SETTINGS_NAME, victim)
+            cases.extend([self.tmp / "link_dir", self.tmp / "link_parent" / ".claude", self.target])
         for target in cases:
             self.real_cli = target == fifo  # keep a process timeout for a blocking open
             for flags in ((), ("--apply",)):
@@ -819,18 +826,18 @@ class InstallerTest(Base):
                     result = self.install("--target-dir", target, *flags)
                     self.assert_clean_failure(result, secret="secret_marker_content")
                     self.assertEqual(before, tree(self.tmp))
-        self.assertEqual("do not touch\n", victim.read_text())
+        self.assertEqual("do not touch\n", victim.read_text(encoding="utf-8"))
 
     @unittest.skipUnless(os.name == "posix", "POSIX directory permissions required")
     def test_readonly_directory_apply_fails_without_changes_or_success(self):
         self.cfg()
-        (self.target / SETTINGS_NAME).write_text("# keep me\n")
+        (self.target / SETTINGS_NAME).write_text("# keep me\n", encoding="utf-8", newline="\n")
         original_mode = stat.S_IMODE(self.target.stat().st_mode)
         try:
             os.chmod(self.target, 0o500)
             probe = self.target / "write_probe"
             try:
-                probe.write_text("x")
+                probe.write_text("x", encoding="utf-8", newline="\n")
             except OSError:
                 pass
             else:
@@ -844,7 +851,7 @@ class InstallerTest(Base):
             self.assertEqual(before, tree(self.tmp), "a failed apply must change nothing")
         finally:
             os.chmod(self.target, original_mode)
-        self.assertEqual("# keep me\n", (self.target / SETTINGS_NAME).read_text())
+        self.assertEqual("# keep me\n", (self.target / SETTINGS_NAME).read_text(encoding="utf-8"))
         self.assertEqual([], [n for n in os.listdir(self.target) if n.endswith(".bak")])
 
     def test_user_scope_uses_home_and_ignores_claude_config_dir(self):
@@ -852,7 +859,7 @@ class InstallerTest(Base):
         before = tree(self.home)
         result = self.install("--scope", "user")
         self.assertEqual(0, result.rc, result)
-        self.assertIn(str(self.home / ".claude" / SETTINGS_NAME), result.out)
+        self.assertIn(json.dumps(str(self.home / ".claude" / SETTINGS_NAME))[1:-1], result.out)
         self.assertNotIn("elsewhere", result.out)
         self.assertEqual(before, tree(self.home), "preview writes nothing")
         applied = self.install("--scope", "user", "--apply")
@@ -876,7 +883,7 @@ class InstallerTest(Base):
         before = tree(self.tmp)
         result = self.install(cwd=repo / "sub")
         self.assertEqual(0, result.rc, result)
-        self.assertIn(str(repo / ".claude" / SETTINGS_NAME), result.out)
+        self.assertIn(json.dumps(str(repo / ".claude" / SETTINGS_NAME))[1:-1], result.out)
         self.assertEqual(before, tree(self.tmp), "preview must not create .claude")
         self.assertEqual(0, self.install("--apply", cwd=self.tmp / "wt").rc)
         self.assertTrue((self.tmp / "wt" / ".claude" / SETTINGS_NAME).is_file())
@@ -896,7 +903,7 @@ class PresetsTest(Base):
 
     def with_presets(self, value, **kw):
         path = self.aux / "agent-permission.toml"
-        path.write_text(f"presets = {value}\n" + config(**kw), encoding="utf-8")
+        path.write_text(f"presets = {value}\n" + config(**kw), encoding="utf-8", newline="\n")
         return self.run_tool(GENERATE, "--config", path)
 
     def test_unknown_and_wrong_type_presets_fail_cleanly(self):
@@ -1099,7 +1106,7 @@ class AutonomyCliTest(Base):
 
     def test_toml_default_mode_auto_is_rejected_with_human_approval_explanation(self):
         path = self.aux / "agent-permission.toml"
-        path.write_text('defaultMode = "auto"\n' + config(), encoding="utf-8")
+        path.write_text('defaultMode = "auto"\n' + config(), encoding="utf-8", newline="\n")
         for flags in ((), ("--autonomy",)):
             result = self.run_tool(GENERATE, "--config", path, *flags)
             self.assert_clean_failure(result)
@@ -1123,13 +1130,16 @@ class AutonomyInstallerTest(Base):
         # generator's JSON SNIPPET, so the written file equals that plus the two destination entries, byte for byte.
         expected = json.loads(generated)
         dest = str(self.target / SETTINGS_NAME)
-        expected["permissions"]["deny"] = sorted([*expected["permissions"]["deny"], "Edit(/" + dest + ")"])
-        expected["sandbox"]["filesystem"]["denyWrite"] = sorted([*expected["sandbox"]["filesystem"]["denyWrite"], dest])
+        expected["permissions"]["deny"] = sorted([*expected["permissions"]["deny"], "Edit(" + edit_anchor(dest) + ")"])
+        if os.name == "nt":
+            self.assertIn("sandbox denyWrite omitted", result.out)
+        else:
+            expected["sandbox"]["filesystem"]["denyWrite"] = sorted([*expected["sandbox"]["filesystem"]["denyWrite"], dest])
         self.assertEqual((json.dumps(expected, indent=2, ensure_ascii=True) + "\n").encode("utf-8"),
                          after[f"claude_dir/{SETTINGS_NAME}"])
         self.assertEqual(section(result.out, "JSON SNIPPET").encode("utf-8"), after[f"claude_dir/{SETTINGS_NAME}"])
         self.assertEqual(before, {k: after[k] for k in before}, "settings.json and account state stay identical")
-        self.assertEqual('{"fakekeep": true}\n', (self.target / "settings.json").read_text())
+        self.assertEqual('{"fakekeep": true}\n', (self.target / "settings.json").read_text(encoding="utf-8"))
 
     def test_installer_destination_is_protected_and_preview_matches_the_artifact(self):
         for mode in ("normal", "full"):
@@ -1141,8 +1151,12 @@ class AutonomyInstallerTest(Base):
                 self.assertEqual(0, preview.rc, preview)
                 self.assertEqual(before, tree(self.tmp), "preview writes nothing")
                 data = json.loads(section(preview.out, "JSON SNIPPET"))
-                self.assertIn("Edit(/" + dest + ")", data["permissions"]["deny"])
-                self.assertIn(dest, data["sandbox"]["filesystem"]["denyWrite"])
+                self.assertIn("Edit(" + edit_anchor(dest) + ")", data["permissions"]["deny"])
+                if os.name == "nt":
+                    self.assertNotIn(Path(dest).as_posix(), data["sandbox"]["filesystem"]["denyWrite"])
+                    self.assertIn("sandbox denyWrite omitted", section(preview.out, "COVERAGE REPORT"))
+                else:
+                    self.assertIn(dest, data["sandbox"]["filesystem"]["denyWrite"])
                 self.assertNotIn("not guaranteed to be covered", section(preview.out, "COVERAGE REPORT"))
                 applied = self.install("--target-dir", self.target, "--autonomy", "--apply")
                 self.assertEqual(0, applied.rc, applied)
@@ -1161,20 +1175,28 @@ class AutonomyInstallerTest(Base):
         self.cfg(mode="normal")
         cases = {"odd[x]": ("Edit deny", "sandbox denyWrite"), "odd{x}": ("Edit deny",),
                  "st*r": ("Edit deny", "sandbox denyWrite")}
+        if os.name == "nt":
+            cases["odd{x}"] = ("Edit deny", "sandbox denyWrite")
         for name, gaps in cases.items():
             with self.subTest(name):
                 target = self.tmp / name / ".claude"
-                result = self.install("--target-dir", target, "--autonomy")
-                self.assertEqual(0, result.rc, result)
-                data = json.loads(section(result.out, "JSON SNIPPET"))
+                if os.name == "nt" and "*" in name:
+                    # Exercise translation directly for a forbidden Windows filename.
+                    built = G.build(str(self.aux / "agent-permission.toml"), autonomy=True,
+                                    destination=str(target / SETTINGS_NAME))
+                    data, report = json.loads(built.snippet), built.report
+                else:
+                    result = self.install("--target-dir", target, "--autonomy")
+                    self.assertEqual(0, result.rc, result)
+                    data = json.loads(section(result.out, "JSON SNIPPET"))
+                    report = section(result.out, "COVERAGE REPORT")
                 every = data["permissions"]["deny"] + data["sandbox"]["filesystem"]["denyWrite"]
                 emitted = [e for e in every if name in e]
-                report = section(result.out, "COVERAGE REPORT")
                 lines = [l for l in report.splitlines() if "installer destination" in l and "omitted" in l]
                 self.assertEqual(len(gaps), len(lines), report)
                 for layer in gaps:
                     self.assertTrue(any(layer in l for l in lines), layer)
-                if name == "odd{x}":
+                if name == "odd{x}" and os.name != "nt":
                     self.assertEqual([str(target / SETTINGS_NAME)], emitted, "braces stay literal in the sandbox")
                 else:
                     self.assertEqual([], emitted, "a wildcard destination is never emitted as a broadened rule")
@@ -1244,7 +1266,7 @@ class InstructionFilesTest(Base):
         return [l for l in section(result.out, "COVERAGE REPORT").splitlines() if self.KEY in l]
 
     def test_instruction_files_false_moves_protection_to_the_standalone_rule(self):
-        work = str(self.work)
+        work = self.work.as_posix()
         for mode in ("normal", "full"):
             with self.subTest(mode):
                 on = section(self.run_gen("--autonomy", mode=mode).out, "JSON SNIPPET")
@@ -1253,7 +1275,7 @@ class InstructionFilesTest(Base):
                 data = json.loads(off)
                 deny, write = data["permissions"]["deny"], data["sandbox"]["filesystem"]["denyWrite"]
                 for name in (self.RULE, self.CODEX):
-                    for entry in (f"Edit(~/project/{name})", f"Edit(//{work.lstrip('/')}/{name})"):
+                    for entry in (f"Edit(~/project/{name})", f"Edit({edit_anchor(self.work)}/{name})"):
                         self.assertIn(entry, deny)
                     for path in (f"~/project/{name}", f"{work}/{name}"):
                         self.assertIn(path, write)
@@ -1388,9 +1410,13 @@ class InstructionFilesTest(Base):
                 snippet = section(off.out, "JSON SNIPPET")
                 self.assertEqual(self.expected_off(section(on.out, "JSON SNIPPET")), snippet)
                 data = json.loads(snippet)
-                self.assertIn("Edit(/" + dest + ")", data["permissions"]["deny"])
-                self.assertIn(dest, data["sandbox"]["filesystem"]["denyWrite"])
-                self.assertIn(str(Path(dest)), off.out, "the install destination is unchanged")
+                self.assertIn("Edit(" + edit_anchor(dest) + ")", data["permissions"]["deny"])
+                if os.name == "nt":
+                    self.assertNotIn(Path(dest).as_posix(), data["sandbox"]["filesystem"]["denyWrite"])
+                    self.assertIn("sandbox denyWrite omitted", section(off.out, "COVERAGE REPORT"))
+                else:
+                    self.assertIn(dest, data["sandbox"]["filesystem"]["denyWrite"])
+                self.assertIn(json.dumps(dest)[1:-1], off.out, "the install destination is unchanged")
                 applied = self.install("--target-dir", self.target, "--autonomy", "--apply")
                 self.assertEqual(0, applied.rc, applied)
                 self.assertEqual(snippet.encode("utf-8"), (self.target / SETTINGS_NAME).read_bytes())
@@ -1439,7 +1465,7 @@ class PublicCheckCoverageTest(unittest.TestCase):
                 for rel in self.ADDED:
                     path = os.path.join(root, *rel.split("/"))
                     os.makedirs(os.path.dirname(path), exist_ok=True)
-                    Path(path).write_text(sample, encoding="utf-8")
+                    Path(path).write_text(sample, encoding="utf-8", newline="\n")
                 errors, _ = C.run(root)
             for rel in self.ADDED:
                 self.assertIn(f"{rel}: {expected}", errors)
@@ -1452,7 +1478,7 @@ class PublicCheckCoverageTest(unittest.TestCase):
             for rel in self.ADDED:
                 path = os.path.join(root, *rel.split("/"))
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-                Path(path).write_text("Fake public English text.\n", encoding="utf-8")
+                Path(path).write_text("Fake public English text.\n", encoding="utf-8", newline="\n")
             errors, _ = C.run(root)
         self.assertEqual([], [e for e in errors if any(e.startswith(rel + ":") for rel in self.ADDED)])
 

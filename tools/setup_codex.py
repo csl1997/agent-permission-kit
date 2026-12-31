@@ -684,6 +684,7 @@ def run_review(args, say):
 
 
 def main(argv=None):
+    C.cli_output()
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--scope", choices=("project", "user"), help="choose which kit file to install or compare")
     parser.add_argument("--project", help="Git project for installation or user-scope comparison")

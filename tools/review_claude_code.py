@@ -272,6 +272,7 @@ def show(layers, rows, say, *, html=None):
 
 
 def main(argv=None):
+    C.cli_output()
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--project", default=".")
     parser.add_argument("--settings", help="explicit JSON fragment to compare, never inferred")

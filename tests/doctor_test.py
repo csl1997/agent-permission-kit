@@ -13,9 +13,9 @@ from unittest.mock import patch
 from uuid import uuid4
 
 if __package__:
-    from .cli_runner import run_cli
+    from .cli_runner import isolated_env, run_cli, symlink
 else:
-    from cli_runner import run_cli
+    from cli_runner import isolated_env, run_cli, symlink
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
@@ -62,10 +62,8 @@ class DoctorTest(unittest.TestCase):
         self.repo.mkdir(mode=0o700)
         if os.name == "posix":
             self.assertEqual(self.root.stat().st_mode & 0o777, 0o700)
-        self.env = {"HOME": str(self.home), "USERPROFILE": str(self.home), "PATH": "", "PYTHONUTF8": "1",
-                    "TMPDIR": str(self.root), "TEMP": str(self.root), "TMP": str(self.root)}
-        if "SystemRoot" in os.environ:
-            self.env["SystemRoot"] = os.environ["SystemRoot"]
+        self.env = isolated_env({"HOME": str(self.home), "USERPROFILE": str(self.home), "PATH": "",
+                    "TMPDIR": str(self.root), "TEMP": str(self.root), "TMP": str(self.root)})
         self.policy = self.repo / "agent-permission.toml"
         self.config = ("--config", self.policy)
         self.user_agy = self.home / ".gemini/antigravity-cli"
@@ -140,7 +138,6 @@ class DoctorTest(unittest.TestCase):
                                  "rm", "rmdir", "unlink", "git clean", "git rm", "git push"))
                             <= platform["samples"].keys())
 
-    @unittest.skipUnless(os.name == "posix", "requires POSIX links")
     def test_antigravity_migration_link_is_informational(self):
         current = self.put(self.home / ".gemini/config/mcp_config.json", {"mcpServers": {"shared": sensitive()}})
         self.put(self.repo / ".agents/mcp_config.json", {"mcpServers": {"shared": {}, "local": sensitive()}})
@@ -149,7 +146,7 @@ class DoctorTest(unittest.TestCase):
         old.parent.mkdir()
         for target in (current, "../config/mcp_config.json"):
             with self.subTest(absolute=os.path.isabs(target)):
-                old.symlink_to(target)
+                symlink(old, target)
                 agy = self.report(audit=True)["platforms"]["antigravity"]
                 self.assertEqual("found", agy["status"])
                 self.assertEqual(["local", "shared"], agy["mcp_servers"])
@@ -157,8 +154,8 @@ class DoctorTest(unittest.TestCase):
                 text = self.cli("--lang", "zh", audit=True)
                 self.assertNotIn("盘点不完整", text)
                 self.assertNotIn(label, text)
-            old.unlink()
-        old.symlink_to(self.put(self.root / SAMPLE, {"mcpServers": {SAMPLE: {}}}))
+                old.unlink()
+        symlink(old, self.put(self.root / SAMPLE, {"mcpServers": {SAMPLE: {}}}))
         text = self.cli(audit=True)
         self.assertIn("Antigravity · Incomplete scan", text)
         self.assertIn(label + " skipped", text)
@@ -334,8 +331,9 @@ prefix_rule(pattern=["rm"], match=[], not_match=[], decision="forbidden")
                  ask=["command(rm)", "command(git)", "write_file(README.md)", "mcp(docs/*)"]))
         self.put(self.user_agy / AGY, settings(deny=["command(git push)", "command(unlink)",
                                                      "read_file(README.md.bak)"]))
+        anchor = "README.md" if os.name == "nt" else self.repo.as_posix()
         self.put(self.repo / ".agents" / AGY, settings(allow=["command(git push)", "command(rm)"],
-                 deny=["mcp(docs/read_page)", f"write_file({self.repo.as_posix()})"]))
+                 deny=["mcp(docs/read_page)", f"write_file({anchor})"]))
         agy = self.report()["platforms"]["antigravity"]
         self.assertEqual(agy["broad"], ["command", "mcp", "write_file"])
         before, after = agy["without_fragments"], agy["samples"]
@@ -459,13 +457,12 @@ prefix_rule(pattern=["rm"], match=[], not_match=[], decision="forbidden")
         self.assertEqual(self.codex_status("--autonomy"), "unreadable")
         self.assertIn("unreadable", self.cli(*self.config, "--autonomy", export=True))
 
-    @unittest.skipIf(os.name == "nt", "link creation may require privileges")
     def test_codex_autonomy_refuses_linked_profile_in_custom_directory(self):
         folder = self.root / SAMPLE
         self.artifacts(autonomy=True, target=folder)
         profile = folder / CODEX_CONFIG
         target = profile.rename(self.root / "copy.toml")
-        profile.symlink_to(target)
+        symlink(profile, target)
         report = self.report(*self.config, "--autonomy", "--target-dir", folder)
         self.assertEqual(states(report)["codex", "custom"], "unreadable")
 
@@ -507,26 +504,27 @@ prefix_rule(pattern=["rm"], match=[], not_match=[], decision="forbidden")
         self.assertIn("unreadable", self.cli(*self.config, export=True))
         self.assertIn("Incomplete scan", self.html.read_text(encoding="utf-8"))
 
-    @unittest.skipIf(os.name == "nt", "link creation may require privileges")
     def test_links_including_parents_and_hard_links(self):
         self.put(self.policy, POLICY)
         source = self.put(self.root / SAMPLE, json.dumps(settings(allow=["Bash(*)"])))
         rules = self.repo / ".codex/rules"
         rules.mkdir(parents=True)
-        (rules / RULES).symlink_to(source)
         (self.repo / ".claude").mkdir()
         os.link(source, self.repo / ".claude" / CLAUDE)
-        real_dir = self.root / "fragment"
-        self.put(real_dir / AGY, settings(allow=["command(*)"]))
-        (self.repo / ".agents").symlink_to(real_dir, target_is_directory=True)
-        report = self.report(*self.config, "--scope", "project")
-        self.assertEqual(report["summary"]["drift"]["unreadable"], 3)
-        self.assertEqual(report["summary"]["broad_warnings"], 0)
-        for name in ("codex", "antigravity", "claude_code"):
-            self.assertEqual(set(report["platforms"][name]["samples"].values()), {"unknown"})
-        link = self.root / "alias.toml"
-        link.symlink_to(self.policy)
-        self.cli("--config", link, success=False)
+        self.assertEqual(self.report(*self.config)["summary"]["drift"]["unreadable"], 1)
+        with self.subTest(kind="symlink"):
+            symlink(rules / RULES, source)
+            real_dir = self.root / "fragment"
+            self.put(real_dir / AGY, settings(allow=["command(*)"]))
+            symlink(self.repo / ".agents", real_dir, target_is_directory=True)
+            report = self.report(*self.config, "--scope", "project")
+            self.assertEqual(report["summary"]["drift"]["unreadable"], 3)
+            self.assertEqual(report["summary"]["broad_warnings"], 0)
+            for name in ("codex", "antigravity", "claude_code"):
+                self.assertEqual(set(report["platforms"][name]["samples"].values()), {"unknown"})
+            link = self.root / "alias.toml"
+            symlink(link, self.policy)
+            self.cli("--config", link, success=False)
         os.link(self.policy, self.root / "copy.toml")
         self.cli(*self.config, success=False)
 
@@ -554,11 +552,10 @@ prefix_rule(pattern=["rm"], match=[], not_match=[], decision="forbidden")
         self.env["CODEX_HOME"] = str(self.root)
         self.cli("--html", self.root / "report.html", success=False)
 
-    @unittest.skipIf(os.name == "nt", "link creation may require privileges")
     def test_export_refuses_link_at_leaf_or_parent(self):
-        self.html.symlink_to(self.root / "missing.html")
+        symlink(self.html, self.root / "missing.html")
         folder = self.root / SAMPLE
-        folder.symlink_to(self.repo, target_is_directory=True)
+        symlink(folder, self.repo, target_is_directory=True)
         for path in (self.html, folder / "new.html"):
             self.cli("--html", path, success=False)
 

@@ -9,9 +9,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -21,6 +23,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Public file check
-        run: python3 -B tests/check_public_files.py
+        run: python -B tests/check_public_files.py
       - name: Unit tests
-        run: python3 -B -m unittest discover -s tests -p "*_test.py"
+        run: python -B -m unittest discover -s tests -p "*_test.py"

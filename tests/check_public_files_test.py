@@ -616,6 +616,20 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertEqual([], errors)
         self.assertEqual(len(C.FILES), count)
 
+    def test_windows_separators_reparse_points_and_crlf_privacy(self):
+        errors = []
+        self.assertEqual(self.repo_text(C.TEMPLATE), C.read_no_follow(C.ROOT, C.TEMPLATE.replace("/", "\\"), errors))
+        self.assertEqual([], errors)
+        for name in ("../other", r"..\other", r"D:\other", "file:stream"):
+            self.assertIsNone(C.read_no_follow(C.ROOT, name, errors))
+        info = mock.Mock(st_mode=0o40755, st_file_attributes=0x400)
+        with mock.patch.object(C.os, "lstat", return_value=info), mock.patch.object(C.os, "open") as opened:
+            self.assertIsNone(C.read_no_follow(C.ROOT, C.TEMPLATE, errors))
+            opened.assert_not_called()
+        self.assertIn("reparse", errors[-1])
+        self.assertEqual([], C.scan_privacy(C.LICENSE, C.LICENSE_COPYRIGHT + "\r\n"))
+        self.assertTrue(C.scan_privacy(C.LICENSE, "extra " + C.LICENSE_COPYRIGHT + "\r\n"))
+
     def test_test_file_is_scanned(self):
         self.assertIn("tests/check_public_files_test.py", C.FILES)
         self.assertIn("tests/check_public_files.py", C.FILES)
@@ -1905,8 +1919,11 @@ class CheckPublicFilesTest(unittest.TestCase):
         for path in ("tools/generate_hermes.py", "tools/hermes_gate.py", "tools/install_hermes.py",
                      "tests/generate_hermes_test.py"):
             self.assertIn(path, C.FILES)
-        self.assertEqual(71, len(set(C.FILES)))
-        self.assertEqual(71, len(C.FILES))
+        self.assertIn(".gitattributes", C.FILES)
+        self.assertIn("tools/suggest.py", C.FILES)
+        self.assertIn("tests/suggest_test.py", C.FILES)
+        self.assertEqual(74, len(set(C.FILES)))
+        self.assertEqual(74, len(C.FILES))
 
     def test_first_setup_guidance(self):
         front, body = self.skill_parts()

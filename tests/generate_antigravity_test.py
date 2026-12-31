@@ -28,9 +28,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 if __package__:
-    from .cli_runner import run_cli
+    from .cli_runner import cli_text, isolated_env, run_cli, symlink
 else:
-    from cli_runner import run_cli
+    from cli_runner import cli_text, isolated_env, run_cli, symlink
 
 ROOT = Path(__file__).resolve().parent.parent
 GENERATE = ROOT / "tools" / "generate_antigravity.py"
@@ -112,31 +112,28 @@ class AntigravityAdapterTest(unittest.TestCase):
         self.tmp = Path(tmp.name).resolve()
         self.home = self.tmp / "home"
         self.work = self.tmp / "work"
-        self.aux = self.tmp / "aux"
+        self.aux = self.tmp / "inputs"
         self.target = self.tmp / "out"
         for d in (self.home, self.work, self.aux):
             d.mkdir(mode=0o700)
-        self.env = {
+        self.env = isolated_env({
             "PATH": os.environ.get("PATH", ""),
-            "PYTHONUTF8": "1",
             "HOME": str(self.home),
             "USERPROFILE": str(self.home),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CEILING_DIRECTORIES": str(self.tmp.parent),
-        }
-        if os.environ.get("SystemRoot"):
-            self.env["SystemRoot"] = os.environ["SystemRoot"]
+        })
 
     def cfg(self, text=None, **kw):
         path = self.aux / "agent-permission.toml"
-        path.write_text(make_config(**kw) if text is None else text, encoding="utf-8")
+        path.write_text(make_config(**kw) if text is None else text, encoding="utf-8", newline="\n")
         return path
 
     def run_tool(self, script, *args, cwd=None):
         proc = run_cli(script, *args, cwd=cwd or self.work, env=self.env,
                        real=getattr(self, "real_cli", False))
-        return SimpleNamespace(rc=proc.returncode, out=proc.stdout.decode(), err=proc.stderr.decode())
+        return SimpleNamespace(rc=proc.returncode, out=cli_text(proc.stdout), err=cli_text(proc.stderr))
 
     def parsed(self, result):
         body = section(result.out, "JSON SNIPPET")
@@ -298,21 +295,21 @@ class AntigravityAdapterTest(unittest.TestCase):
         self.assertIs(True, d_norm["enableTerminalSandbox"])
         self.assertNotIn("hooks", d_norm)
         denies = d_norm["permissions"]["deny"]
-        self.assertIn(f"write_file({self.aux}/agent-permission.toml)", denies)
-        self.assertIn(f"write_file({self.aux}/.agents/rules/agent-permission.md)", denies)
-        self.assertIn(f"write_file({self.aux}/AGENTS.md)", denies)
-        self.assertIn(f"write_file({self.aux}/GEMINI.md)", denies)
-        self.assertIn(f"write_file({self.home}/.gemini/antigravity-cli/settings.json)", denies)
+        self.assertIn(f"write_file({self.aux.as_posix()}/agent-permission.toml)", denies)
+        self.assertIn(f"write_file({self.aux.as_posix()}/.agents/rules/agent-permission.md)", denies)
+        self.assertIn(f"write_file({self.aux.as_posix()}/AGENTS.md)", denies)
+        self.assertIn(f"write_file({self.aux.as_posix()}/GEMINI.md)", denies)
+        self.assertIn(f"write_file({self.home.as_posix()}/.gemini/antigravity-cli/settings.json)", denies)
 
         # normal --autonomy with protect_instruction_files = false
         cfg_noinst = self.cfg(mode="normal", workspaces=["."], autonomy={"protect_instruction_files": False})
         r_noinst = self.run_tool(GENERATE, "--config", cfg_noinst, "--autonomy")
         self.assertEqual(0, r_noinst.rc, r_noinst.err)
         denies_ni = self.parsed(r_noinst)["permissions"]["deny"]
-        self.assertNotIn(f"write_file({self.aux}/AGENTS.md)", denies_ni)
-        self.assertNotIn(f"write_file({self.aux}/GEMINI.md)", denies_ni)
-        self.assertIn(f"write_file({self.aux}/.agents/rules/agent-permission.md)", denies_ni)
-        self.assertIn(f"write_file({self.aux}/agent-permission.toml)", denies_ni)
+        self.assertNotIn(f"write_file({self.aux.as_posix()}/AGENTS.md)", denies_ni)
+        self.assertNotIn(f"write_file({self.aux.as_posix()}/GEMINI.md)", denies_ni)
+        self.assertIn(f"write_file({self.aux.as_posix()}/.agents/rules/agent-permission.md)", denies_ni)
+        self.assertIn(f"write_file({self.aux.as_posix()}/agent-permission.toml)", denies_ni)
 
         # full --autonomy (protected default): keeps deny + read_url allowlist, drops command allow & ask
         cfg_full = self.cfg(
@@ -329,7 +326,7 @@ class AntigravityAdapterTest(unittest.TestCase):
         self.assertEqual([], d_full["permissions"]["ask"])
         self.assertEqual(["read_url(api.example.org)"], d_full["permissions"]["allow"])
         self.assertIn("command(sudo)", d_full["permissions"]["deny"])
-        self.assertIn(f"write_file({self.aux}/agent-permission.toml)", d_full["permissions"]["deny"])
+        self.assertIn(f"write_file({self.aux.as_posix()}/agent-permission.toml)", d_full["permissions"]["deny"])
 
         # full --autonomy with protect_control_plane = false: disables sandbox & control-plane denies
         cfg_unprot = self.cfg(
@@ -404,7 +401,7 @@ class AntigravityAdapterTest(unittest.TestCase):
         self.assertEqual([SETTINGS_NAME], [p.name for p in dest.parent.iterdir()])
 
         # Differing file gets backed up before atomic replacement
-        dest.write_text('{"old": true}\n', encoding="utf-8")
+        dest.write_text('{"old": true}\n', encoding="utf-8", newline="\n")
         replaced = self.run_tool(INSTALL, "--config", cfg_path, "--scope", "user", "--autonomy", "--apply")
         self.assertEqual(0, replaced.rc, replaced.err)
         self.assertIn("result: installed", replaced.out)
@@ -424,7 +421,7 @@ class AntigravityAdapterTest(unittest.TestCase):
 
         # Config inside the current Git repo emits no mismatch note
         in_repo_cfg = self.work / "agent-permission.toml"
-        in_repo_cfg.write_text(make_config(), encoding="utf-8")
+        in_repo_cfg.write_text(make_config(), encoding="utf-8", newline="\n")
         res_in = self.run_tool(INSTALL, "--config", in_repo_cfg, "--scope", "project", cwd=self.work)
         self.assertEqual(0, res_in.rc, res_in.err)
         self.assertNotIn("which does not contain --config", res_in.out)
@@ -455,17 +452,14 @@ class AntigravityAdapterTest(unittest.TestCase):
         gem_dir = self.tmp / ".gemini"
         gem_dir.mkdir()
         gem_cfg = gem_dir / "agent-permission.toml"
-        gem_cfg.write_text(make_config(), encoding="utf-8")
+        gem_cfg.write_text(make_config(), encoding="utf-8", newline="\n")
         r_gem = self.run_tool(GENERATE, "--config", gem_cfg)
         self.assertNotEqual(0, r_gem.rc)
         self.assertIn("outside any .gemini", r_gem.err)
 
         # Refuses symlinked target directory
         sym = self.tmp / "sym_out"
-        try:
-            os.symlink(self.work / ".agents", sym)
-        except (OSError, AttributeError, NotImplementedError):
-            return
+        symlink(sym, self.work / ".agents", target_is_directory=True)
         r_sym = self.run_tool(INSTALL, "--config", cfg_path, "--target-dir", sym, "--apply")
         self.assertNotEqual(0, r_sym.rc)
         self.assertIn("refusing symlink", r_sym.err)
@@ -500,6 +494,7 @@ class AntigravityAdapterTest(unittest.TestCase):
                 proc = subprocess.run(
                     [agy, "--server", "--settings", str(frag), "-p", "hi"],
                     cwd=self.work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+                    encoding="utf-8",
                 )
                 combined = proc.stdout + proc.stderr
                 self.assertNotIn("--settings", combined)
@@ -518,6 +513,7 @@ class AntigravityAdapterTest(unittest.TestCase):
                 proc = subprocess.run(
                     [agy, "--server", "--settings", payload, "-p", "hi"],
                     cwd=self.work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+                    encoding="utf-8",
                 )
                 self.assertNotEqual(0, proc.returncode)
                 self.assertIn(expected, proc.stdout + proc.stderr)

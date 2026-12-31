@@ -10,6 +10,7 @@ description: Use for first-time permission setup on Codex, Claude Code, Antigrav
 - **Codex wizard draft only:** return one JSON line using section 2. Clarify ambiguity first.
   Do not read files, run commands, include secrets or approve anything.
 - **Existing policy:** to explain the existing permissions, stay read-only. For edits, draft only the requested changes.
+  For an authorized journal, `python3 -B "<kit>/tools/suggest.py" --directory "<log-dir>"` gives read-only advice, never approval.
 - **First setup:** first check the existing policy, local rules and available tools read-only within authorized scope.
   Prefer `python3 -B "<kit>/tools/inspect_local.py" --repo "<target-repo>" --json` over opening secret-bearing files by hand.
   Batch the checks. Skip credentials and unrelated files. Inherit existing rules and tools by default.
@@ -21,7 +22,6 @@ description: Use for first-time permission setup on Codex, Claude Code, Antigrav
 For platform details or errors, read only the relevant section of [sync](../../docs/sync.md),
 [Codex](../../docs/adapters_codex.md), [Claude Code](../../docs/adapters_claude_code.md),
 [Antigravity](../../docs/adapters_antigravity.md) or [Hermes](../../docs/adapters_hermes.md).
-
 For advanced rules or unclear policy boundaries only, use the [policy](../../policy/POLICY.md).
 Resolve `<kit>` from the conversation or ask the human, never guess. Read `policy/POLICY.md` from the kit root
 and `agent-permission.toml` from the target repository root or the path the human supplied.

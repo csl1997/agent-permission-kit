@@ -109,6 +109,7 @@ def enroll(directory, thread, project=None, days=MAX_DAYS):
     data = (json.dumps(row, separators=(",", ":")) + "\n").encode()
     path = directory / PAIR_FILE
     flags = os.O_CREAT | os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_BINARY", 0)
     fd = os.open(path, flags, 0o600)
     try:
         info = os.fstat(fd)
@@ -313,6 +314,7 @@ def weekly(directory, project=None, policy=None, *, days=7, executions=None):
 
 
 def main(argv=None):
+    common.cli_output()
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("preview", "pair", "stop", "hook", "listen", "report"):
@@ -331,6 +333,8 @@ def main(argv=None):
             sub.add_argument("--executions-stdin", action="store_true",
                              help="cross-check projected command execution metadata on stdin, in memory only")
     args = parser.parse_args(argv)
+    if os.name != "posix" and args.command == "hook":
+        return 0
     directory = args.directory
     try:
         if not directory.is_absolute() or not 1 <= getattr(args, "port", 4318) <= 65535:

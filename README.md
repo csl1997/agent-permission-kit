@@ -133,6 +133,11 @@ category, the report separates explicit human votes from automatic decisions,
 timeouts and cancellations. It also shows missing evidence. No rule is changed.
 The report supplements the required end-of-task disclosure.
 
+With a local journal, [`python3 -B tools/suggest.py`](docs/permission_log.md#read-only-suggestions)
+explains frequent interruptions and shows review candidates without writing rules.
+Windows compatibility changes and the `windows-latest` CI matrix await runner verification.
+The Codex temporary deletion and desktop shell hooks remain POSIX-only.
+
 For the desktop app, start with the [session-scoped preview](docs/permission_log.md#desktop-sessions).
 Select individual desktop conversations separately from automated CLI runs and keep
 each on one client. Only received events count. The observer does not read past conversations.

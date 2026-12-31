@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import shlex
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -81,7 +82,10 @@ def yaml_snippet(policy, destination):
     for argv in policy["deny"]["command_prefixes"]:
         prefix = " ".join(argv)
         globs.extend((prefix, prefix + " *"))
-    command = shlex.join(["python3", "-B", str(GATE), "--policy", destination])
+    if os.name == "nt":
+        command = subprocess.list2cmdline(["python", "-B", GATE.as_posix(), "--policy", Path(destination).as_posix()])
+    else:
+        command = shlex.join(["python3", "-B", str(GATE), "--policy", destination])
     return "\n".join([
         "approvals:", "  mode: manual", "  cron_mode: deny", "  single_query_mode: deny",
         "  unattended_mode: deny", *(["  deny:"] + ["    - " + json.dumps(g) for g in globs] if globs else []),
@@ -97,7 +101,7 @@ def protected_paths(cfg, source, destination, cwd, home, instructions):
     for root in [*cfg.roots, cwd]:
         if root.startswith("~/"):
             root = os.path.join(home, root[2:])
-        if not os.path.isabs(root):
+        if not Path(root).is_absolute():
             raise C.Failure(["autonomy: unsupported workspace root"])
         controls = (C.DEFAULT_CONFIG, gate.POLICY_REL, POLICY_NAME, "tools/hermes_gate.py", "hermes_gate.py")
         for name in controls + (INSTRUCTIONS if instructions else ()):
@@ -108,7 +112,7 @@ def protected_paths(cfg, source, destination, cwd, home, instructions):
 def build_from_data(data, path, now=None, autonomy=False, destination=None, cwd=None):
     source = C.clean_path(os.fspath(path))
     cwd = os.path.abspath(cwd or os.getcwd())
-    home = os.environ.get("USERPROFILE" if os.name == "nt" else "HOME", "")
+    home = C.home_directory()
     destination = C.clean_path(os.fspath(destination or os.path.join(cwd, gate.POLICY_REL)))
     cfg = C.parse(data, os.path.dirname(source))
     protect, instructions = C.autonomy_result(data.get("autonomy"), [], ())
@@ -119,7 +123,7 @@ def build_from_data(data, path, now=None, autonomy=False, destination=None, cwd=
     policy = {"schema_version": 1, "mode": cfg.mode, "protected_paths": []}
     gaps, warnings = [], []
     if autonomy and protect:
-        if not os.path.isabs(home):
+        if not Path(home).is_absolute():
             raise C.Failure(["autonomy: absolute home directory required"])
         policy["protected_paths"] = protected_paths(cfg, source, destination, cwd, home, instructions)
     elif autonomy:
@@ -182,6 +186,7 @@ def render(result, verbose=False):
 
 
 def main(argv=None):
+    C.cli_output()
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--config", default=C.DEFAULT_CONFIG)
     parser.add_argument("--autonomy", action="store_true")

@@ -32,9 +32,9 @@ from pathlib import Path
 from unittest import mock
 
 if __package__:
-    from .cli_runner import run_cli
+    from .cli_runner import cli_text, isolated_env, run_cli, symlink
 else:
-    from cli_runner import run_cli
+    from cli_runner import cli_text, isolated_env, run_cli, symlink
 
 ROOT = Path(__file__).resolve().parent.parent
 GENERATE = ROOT / "tools" / "generate_codex.py"
@@ -47,6 +47,7 @@ import install_codex as I  # noqa: E402
 
 RULES_NAME = "agent_permission_kit.rules"
 CONFIG_NAME = "agent-permission-kit.config.toml"
+DEST_ROOT = "C:/fake/dest" if os.name == "nt" else "/fake/dest"
 FUTURE = "2999-12-31T23:59:59Z"
 AT = chr(64)
 OPT_OUT_TAIL = "[autonomy]\nprotect_control_plane = false\n"
@@ -103,7 +104,7 @@ def tree(root):
     for base, dirs, files in os.walk(root):
         for name in dirs + files:
             path = os.path.join(base, name)
-            rel = os.path.relpath(path, root)
+            rel = Path(path).relative_to(root).as_posix()
             mode = os.lstat(path).st_mode
             if stat.S_ISLNK(mode):
                 found[rel] = os.readlink(path)
@@ -118,7 +119,7 @@ def tree(root):
 
 class Result:
     def __init__(self, proc):
-        self.rc, self.out, self.err = proc.returncode, proc.stdout.decode(), proc.stderr.decode()
+        self.rc, self.out, self.err = proc.returncode, cli_text(proc.stdout), cli_text(proc.stderr)
 
     def __repr__(self):
         return f"rc={self.rc}\n--stdout--\n{self.out}\n--stderr--\n{self.err}"
@@ -128,18 +129,18 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="apk-codex-")))
         self.addCleanup(shutil.rmtree, str(self.tmp), True)
-        self.home, self.work, self.aux, self.pyc = (self.tmp / n for n in ("home", "work", "aux", "pyc"))
+        self.home, self.work, self.aux, self.pyc = (self.tmp / n for n in ("home", "work", "inputs", "pyc"))
         self.target = self.tmp / "rules_dir"
         for d in (self.home / ".codex" / "rules", self.work, self.aux, self.pyc, self.target):
             d.mkdir(parents=True)
-        (self.home / ".codex" / "config.toml").write_text('model = "fake"\n')
-        (self.target / "other.rules").write_text('prefix_rule(pattern = ["fakekeep"], decision = "prompt")\n')
-        self.env = {
+        (self.home / ".codex" / "config.toml").write_text('model = "fake"\n', encoding="utf-8", newline="\n")
+        (self.target / "other.rules").write_text('prefix_rule(pattern = ["fakekeep"], decision = "prompt")\n', encoding="utf-8", newline="\n")
+        self.env = isolated_env({
             "PATH": os.environ.get("PATH", ""), "HOME": str(self.home),
             "CODEX_HOME": str(self.tmp / "elsewhere"), "PYTHONPYCACHEPREFIX": str(self.pyc),
-            "PYTHONUTF8": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CEILING_DIRECTORIES": str(self.tmp),
-        }
+        })
         self.before_pycache = set(ROOT.joinpath("tools").rglob("__pycache__"))
 
     def tearDown(self):
@@ -148,7 +149,7 @@ class Base(unittest.TestCase):
 
     def cfg(self, text=None, **kw):
         path = self.aux / "agent-permission.toml"
-        path.write_text(config(**kw) if text is None else text, encoding="utf-8")
+        path.write_text(config(**kw) if text is None else text, encoding="utf-8", newline="\n")
         return path
 
     def run_tool(self, script, *args, cwd=None):
@@ -341,7 +342,7 @@ class GeneratorTest(Base):
 
     def test_config_defaults_to_work_directory_file(self):
         self.real_cli = True
-        (self.work / "agent-permission.toml").write_text(config(deny={"command_prefixes": [["fakedefault"]]}), encoding="utf-8")
+        (self.work / "agent-permission.toml").write_text(config(deny={"command_prefixes": [["fakedefault"]]}), encoding="utf-8", newline="\n")
         result = self.run_tool(GENERATE)
         self.assertEqual(0, result.rc, result)
         self.assertEqual("forbidden", rules_in(section(result.out, "RULES"))[("fakedefault",)])
@@ -367,7 +368,7 @@ class InstallerTest(Base):
         self.assertEqual(before, tree(self.tmp))
 
     def test_preview_diff_against_existing_file(self):
-        (self.target / RULES_NAME).write_text("# old fake line\n")
+        (self.target / RULES_NAME).write_text("# old fake line\n", encoding="utf-8", newline="\n")
         self.cfg()
         before = tree(self.tmp)
         lines = self.install("--target-dir", self.target).out.splitlines()
@@ -390,16 +391,16 @@ class InstallerTest(Base):
         result = self.apply(self.tmp / "new" / "deeper")
         self.assertEqual(0, result.rc, result)
         self.assertTrue((self.tmp / "new" / "deeper" / RULES_NAME).is_file())
-        self.assertEqual('model = "fake"\n', (self.home / ".codex" / "config.toml").read_text())
+        self.assertEqual('model = "fake"\n', (self.home / ".codex" / "config.toml").read_text(encoding="utf-8"))
 
     def test_overwrite_makes_exclusive_bak_and_unchanged_is_noop(self):
-        (self.target / RULES_NAME).write_text("# previous fake\n")
+        (self.target / RULES_NAME).write_text("# previous fake\n", encoding="utf-8", newline="\n")
         self.assertEqual(0, self.apply(deny={"command_prefixes": [["fakecli", "one"]]}).rc)
         backups = [n for n in os.listdir(self.target) if n.endswith(".bak")]
         self.assertEqual(1, len(backups), backups)
         self.assertTrue(backups[0].startswith(RULES_NAME + "."))
         self.assertRegex(backups[0], r"\.\d{8}T\d{12}Z(-\d+)?\.bak$")
-        self.assertEqual("# previous fake\n", (self.target / backups[0]).read_text())
+        self.assertEqual("# previous fake\n", (self.target / backups[0]).read_text(encoding="utf-8"))
         self.assertEqual({"other.rules", RULES_NAME}, {n for n in os.listdir(self.target) if n.endswith(".rules")})
         before = tree(self.tmp)
         again = self.install("--target-dir", self.target, "--apply")
@@ -413,7 +414,7 @@ class InstallerTest(Base):
         self.cfg()
         for existing in (None, "# keep me\n"):
             if existing:
-                (self.target / RULES_NAME).write_text(existing)
+                (self.target / RULES_NAME).write_text(existing, encoding="utf-8", newline="\n")
             out, err = io.StringIO(), io.StringIO()
             with mock.patch.object(I, "readback", return_value=b"tampered"):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -421,7 +422,7 @@ class InstallerTest(Base):
             self.assertEqual(1, rc)
             self.assertNotIn("verified", out.getvalue())
             self.assertRegex(err.getvalue(), r"FAILED|failed")
-        self.assertEqual("# keep me\n", (self.target / RULES_NAME).read_text(), "a failed backup must leave the target alone")
+        self.assertEqual("# keep me\n", (self.target / RULES_NAME).read_text(encoding="utf-8"), "a failed backup must leave the target alone")
 
     def test_config_defaults_to_work_directory_file(self):
         self.real_cli = True
@@ -429,13 +430,13 @@ class InstallerTest(Base):
         for flags in ((), ("--apply",)):
             self.assert_clean_failure(self.run_tool(INSTALL, "--target-dir", self.target, *flags))
         self.assertEqual(before, tree(self.tmp), "an absent default config must write nothing")
-        (self.work / "agent-permission.toml").write_text(config(deny={"command_prefixes": [["fakedefault"]]}), encoding="utf-8")
+        (self.work / "agent-permission.toml").write_text(config(deny={"command_prefixes": [["fakedefault"]]}), encoding="utf-8", newline="\n")
         preview = self.run_tool(INSTALL, "--target-dir", self.target)
         self.assertEqual(0, preview.rc, preview)
         self.assertIn('+prefix_rule(pattern = ["fakedefault"], decision = "forbidden")', preview.out)
         applied = self.run_tool(INSTALL, "--target-dir", self.target, "--apply")
         self.assertEqual(0, applied.rc, applied)
-        self.assertIn("fakedefault", (self.target / RULES_NAME).read_text())
+        self.assertIn("fakedefault", (self.target / RULES_NAME).read_text(encoding="utf-8"))
 
     def test_invalid_config_apply_writes_nothing(self):
         self.cfg('mode = "yolo"\n')
@@ -448,23 +449,23 @@ class InstallerTest(Base):
         real = self.tmp / "real_parent"
         (real / "rules").mkdir(parents=True)
         victim = self.aux / "victim.txt"
-        victim.write_text("do not touch\n")
+        victim.write_text("do not touch\n", encoding="utf-8", newline="\n")
         secret = self.aux / "secret_marker.txt"
-        secret.write_text("secret_marker_content\n")
-        try:
-            os.symlink(real, self.tmp / "link_parent")
-            os.symlink(real, self.tmp / "link_dir")
-            os.symlink(victim, self.target / RULES_NAME)
-            hard = self.tmp / "hard"
-            hard.mkdir()
-            os.link(secret, hard / RULES_NAME)
-            fifo = self.tmp / "fifo"
+        secret.write_text("secret_marker_content\n", encoding="utf-8", newline="\n")
+        hard = self.tmp / "hard"
+        hard.mkdir()
+        os.link(secret, hard / RULES_NAME)
+        cases = [hard, victim, self.tmp / "a" / ".." / "rules_dir"]
+        fifo = self.tmp / "fifo"
+        if os.name == "posix":
             fifo.mkdir()
             os.mkfifo(fifo / RULES_NAME)
-        except (OSError, AttributeError, NotImplementedError):
-            self.skipTest("links or fifos unsupported here; safety unverified")
-        cases = [self.tmp / "link_dir", self.tmp / "link_parent" / "rules", self.target, hard, fifo, victim,
-                 self.tmp / "a" / ".." / "rules_dir"]
+            cases.append(fifo)
+        with self.subTest(kind="symlink"):
+            symlink(self.tmp / "link_parent", real, target_is_directory=True)
+            symlink(self.tmp / "link_dir", real, target_is_directory=True)
+            symlink(self.target / RULES_NAME, victim)
+            cases.extend([self.tmp / "link_dir", self.tmp / "link_parent" / "rules", self.target])
         for target in cases:
             self.real_cli = target == fifo  # keep a process timeout for a blocking open
             for flags in ((), ("--apply",)):
@@ -473,18 +474,18 @@ class InstallerTest(Base):
                     result = self.install("--target-dir", target, *flags)
                     self.assert_clean_failure(result, secret="secret_marker_content")
                     self.assertEqual(before, tree(self.tmp))
-        self.assertEqual("do not touch\n", victim.read_text())
+        self.assertEqual("do not touch\n", victim.read_text(encoding="utf-8"))
 
     @unittest.skipUnless(os.name == "posix", "POSIX directory permissions required")
     def test_readonly_directory_apply_fails_without_changes_or_success(self):
         self.cfg()
-        (self.target / RULES_NAME).write_text("# keep me\n")
+        (self.target / RULES_NAME).write_text("# keep me\n", encoding="utf-8", newline="\n")
         original_mode = stat.S_IMODE(self.target.stat().st_mode)
         try:
             os.chmod(self.target, 0o500)
             probe = self.target / "write_probe"
             try:
-                probe.write_text("x")
+                probe.write_text("x", encoding="utf-8", newline="\n")
             except OSError:
                 pass
             else:
@@ -498,7 +499,7 @@ class InstallerTest(Base):
             self.assertEqual(before, tree(self.tmp), "a failed apply must change nothing")
         finally:
             os.chmod(self.target, original_mode)
-        self.assertEqual("# keep me\n", (self.target / RULES_NAME).read_text())
+        self.assertEqual("# keep me\n", (self.target / RULES_NAME).read_text(encoding="utf-8"))
         self.assertEqual([], [n for n in os.listdir(self.target) if n.endswith(".bak")])
 
     def test_user_scope_ignores_codex_home(self):
@@ -510,7 +511,7 @@ class InstallerTest(Base):
         self.assertEqual(0, self.install("--scope", "user", "--apply").rc)
         self.assertTrue((self.home / ".codex" / "rules" / RULES_NAME).is_file())
         self.assertFalse((self.tmp / "elsewhere").exists())
-        self.assertEqual('model = "fake"\n', (self.home / ".codex" / "config.toml").read_text())
+        self.assertEqual('model = "fake"\n', (self.home / ".codex" / "config.toml").read_text(encoding="utf-8"))
 
     def test_project_scope_uses_git_toplevel_and_worktrees(self):
         if shutil.which("git", path=self.env["PATH"]) is None:
@@ -541,6 +542,40 @@ class InstallerTest(Base):
         self.assertEqual(before, tree(self.tmp))
 
 
+class PortablePathsTest(unittest.TestCase):
+    def test_local_drives_and_ambiguous_windows_paths(self):
+        for path in (r"C:\demo", "D:/demo/sub dir", "E:/"):
+            self.assertTrue(common.windows_path(path))
+        self.assertFalse(common.windows_path(r"folder\nested"))
+        for path in (r"C:relative", "D:", r"\root", "/root", r"\\server\share\dir",
+                     r"\\?\C:\folder", r"D:\file:stream", r".claude.\file", "file "):
+            with self.subTest(path=path), self.assertRaises(common.Failure):
+                common.windows_path(path)
+
+    def test_native_profile_and_git_crlf(self):
+        with mock.patch.dict(os.environ, {"HOME": "alternate", "USERPROFILE": "profile"}, clear=True):
+            with mock.patch.object(os, "name", "nt"):
+                self.assertEqual("profile", common.home_directory())
+                del os.environ["USERPROFILE"]
+                self.assertEqual("", common.home_directory())
+            with mock.patch.object(os, "name", "posix"):
+                self.assertEqual("alternate", common.home_directory())
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "test repo 例"
+            result = subprocess.CompletedProcess([], 0, (path.as_posix() + "\r\n").encode("utf-8"))
+            with mock.patch.object(common.subprocess, "run", return_value=result):
+                self.assertEqual(str(path), common.git_toplevel(tmp))
+
+    def test_reparse_points_stop_both_directory_and_file_checks(self):
+        info = mock.Mock(st_mode=stat.S_IFREG, st_file_attributes=0x400)
+        with mock.patch.object(os, "lstat", return_value=info), mock.patch.object(os, "open") as opened:
+            with self.assertRaisesRegex(common.Failure, "reparse"):
+                common.inspect("settings")
+            with self.assertRaisesRegex(common.Failure, "reparse"):
+                common.check_chain("folder")
+            opened.assert_not_called()
+
+
 class PublicCheckCoverageTest(unittest.TestCase):
     """The public-file checker scans the adapter's tools, doc and test; nothing is weakened."""
 
@@ -556,7 +591,7 @@ class PublicCheckCoverageTest(unittest.TestCase):
             for rel in added:
                 path = os.path.join(root, *rel.split("/"))
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-                Path(path).write_text(sample, encoding="utf-8")
+                Path(path).write_text(sample, encoding="utf-8", newline="\n")
             errors, _ = C.run(root)
         for rel in added:
             self.assertIn(f"{rel}: macOS home path detected on line(s) 1", errors)
@@ -585,7 +620,7 @@ class CodexExecpolicyTest(Base):
         if not has_check:
             self.skipTest("codex execpolicy check not available; integration UNVERIFIED")
         probe = self.aux / "probe.rules"
-        probe.write_text('prefix_rule(pattern = ["fakeprobe"], decision = "forbidden")\n')
+        probe.write_text('prefix_rule(pattern = ["fakeprobe"], decision = "forbidden")\n', encoding="utf-8", newline="\n")
         try:
             calibrated = self.decision(probe, ["fakeprobe", "x"]) == "forbidden"
         except (AssertionError, ValueError, OSError, subprocess.TimeoutExpired):
@@ -617,7 +652,7 @@ class AutonomyTest(unittest.TestCase):
     def build(self, text, **kw):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "agent-permission.toml")
-            Path(path).write_text(text, encoding="utf-8")
+            Path(path).write_text(text, encoding="utf-8", newline="\n")
             return G.build(path, **kw)
 
     def snippet(self, text, **kw):
@@ -634,7 +669,7 @@ class AutonomyTest(unittest.TestCase):
         self.assertTrue(snip.strip().startswith("#"))
 
     def test_normal_policy_and_protection(self):
-        data = self.snippet(config(mode="normal"), destinations=("/fake/dest/agent_permission_kit.rules",))
+        data = self.snippet(config(mode="normal"), destinations=(f"{DEST_ROOT}/agent_permission_kit.rules",))
         self.assertEqual("on-request", data["approval_policy"])
         self.assertEqual("user", data["approvals_reviewer"])
         profile = data["permissions"]["agent_permission_kit"]
@@ -643,10 +678,10 @@ class AutonomyTest(unittest.TestCase):
         for rel in ("agent-permission.toml", "AGENTS.md", "CLAUDE.md", ".claude/settings.json",
                     ".claude/settings.local.json", ".codex/rules", ".codex/config.toml"):
             self.assertEqual("read", fs[":workspace_roots"][rel], rel)
-        self.assertEqual("read", fs["/fake/dest/agent_permission_kit.rules"])
+        self.assertEqual("read", fs[f"{DEST_ROOT}/agent_permission_kit.rules"])
 
     def test_glob_like_absolute_path_reported_not_emitted(self):
-        result = self.build(config(mode="normal"), autonomy=True, destinations=("/fake/dest*/x.rules",))
+        result = self.build(config(mode="normal"), autonomy=True, destinations=(f"{DEST_ROOT}*/x.rules",))
         self.assertNotIn("dest*", result.snippet)
         self.assertIn("unrepresentable", result.report)
 
@@ -666,7 +701,7 @@ class AutonomyTest(unittest.TestCase):
 
     def test_full_without_network_keeps_native_control_plane_protection(self):
         text = 'mode = "full"\nworkspaces = ["/fake/apk-ws"]\n'
-        data = self.snippet(text, destinations=("/fake/dest/agent_permission_kit.rules",))
+        data = self.snippet(text, destinations=(f"{DEST_ROOT}/agent_permission_kit.rules",))
         self.assertEqual("agent_permission_kit", data["default_permissions"])
         self.assertEqual("never", data["approval_policy"])
         self.assertEqual("user", data["approvals_reviewer"])
@@ -678,7 +713,7 @@ class AutonomyTest(unittest.TestCase):
         for rel in ("agent-permission.toml", "AGENTS.md", "CLAUDE.md", ".claude/settings.json",
                     ".claude/settings.local.json", ".codex/rules", ".codex/config.toml"):
             self.assertEqual("read", fs[":workspace_roots"][rel], rel)
-        self.assertEqual("read", fs["/fake/dest/agent_permission_kit.rules"])
+        self.assertEqual("read", fs[f"{DEST_ROOT}/agent_permission_kit.rules"])
         self.assertNotIn(":danger-full-access", self.build(text, autonomy=True).snippet)
 
     def test_template_mode_only_full_keeps_protection(self):
@@ -704,7 +739,7 @@ class AutonomyTest(unittest.TestCase):
 
     def test_protected_full_mode_only_enables_unproxied_network(self):
         text = 'mode = "full"\nworkspaces = ["/fake/apk-ws"]\n'
-        result = self.build(text, autonomy=True, destinations=("/fake/dest/agent_permission_kit.rules",))
+        result = self.build(text, autonomy=True, destinations=(f"{DEST_ROOT}/agent_permission_kit.rules",))
         data = tomllib.loads(result.snippet)
         self.assertEqual("agent_permission_kit", data["default_permissions"])
         self.assertEqual("never", data["approval_policy"])
@@ -715,7 +750,7 @@ class AutonomyTest(unittest.TestCase):
         fs = profile["filesystem"]
         for rel in G.CONTROL_PLANE:
             self.assertEqual("read", fs[":workspace_roots"][rel], rel)
-        self.assertEqual("read", fs["/fake/dest/agent_permission_kit.rules"])
+        self.assertEqual("read", fs[f"{DEST_ROOT}/agent_permission_kit.rules"])
         lines = [l for l in result.report.splitlines() if l.startswith("network:")]
         self.assertEqual(1, len(lines), result.report)
         self.assertIn("network fields omitted", lines[0])
@@ -821,14 +856,14 @@ class AutonomyTest(unittest.TestCase):
     def test_sandboxed_full_honors_explicit_outside_sandbox_choice(self):
         allow, deny = {"command_prefixes": [["fakecli"], ["fakeother", "run"]]}, {"command_prefixes": [["fakebad"]]}
         text = 'codex_allow_outside_sandbox = [["fakecli"]]\n' + config(mode="full", allow=allow, deny=deny)
-        result = self.build(text, autonomy=True, destinations=("/fake/dest/agent_permission_kit.rules",))
+        result = self.build(text, autonomy=True, destinations=(f"{DEST_ROOT}/agent_permission_kit.rules",))
         self.assertEqual({("fakebad",): "forbidden", ("fakecli",): "allow"}, rules_in(result.rules))
         data = tomllib.loads(result.snippet)
         self.assertEqual("agent_permission_kit", data["default_permissions"])
         self.assertEqual("never", data["approval_policy"])
         fs = data["permissions"]["agent_permission_kit"]["filesystem"]
         self.assertEqual("read", fs[":workspace_roots"]["agent-permission.toml"])
-        self.assertEqual("read", fs["/fake/dest/agent_permission_kit.rules"])
+        self.assertEqual("read", fs[f"{DEST_ROOT}/agent_permission_kit.rules"])
         lines = [l for l in result.report.splitlines() if l.startswith("conflict: Codex full always_allow")]
         self.assertEqual(1, len(lines), result.report)
         self.assertIn("fakeother", lines[0])
@@ -921,19 +956,20 @@ class AutonomyInstallerTest(Base):
     def test_apply_writes_both_files_with_backup_and_readback(self):
         self.cfg()
         rules_file, config_file = self.target / RULES_NAME, self.target / CONFIG_NAME
-        config_file.write_text("# old fake layer\n")
+        config_file.write_text("# old fake layer\n", encoding="utf-8", newline="\n")
         other = (self.target / "other.rules").read_bytes()
         applied = self.install("--target-dir", self.target, "--autonomy", "--apply")
         self.assertEqual(0, applied.rc, applied)
-        data = tomllib.loads(config_file.read_text())
+        data = tomllib.loads(config_file.read_text(encoding="utf-8"))
         self.assertEqual("on-request", data["approval_policy"])
         fs = data["permissions"]["agent_permission_kit"]["filesystem"]
         self.assertEqual("read", fs[str(rules_file)])
         self.assertEqual("read", fs[str(config_file)])
         self.assertIn("verified", applied.out)
         backups = list(self.target.glob(CONFIG_NAME + ".*.bak"))
-        self.assertEqual(["# old fake layer\n"], [b.read_text() for b in backups])
-        self.assertEqual(0o600, stat.S_IMODE(backups[0].stat().st_mode))
+        self.assertEqual(["# old fake layer\n"], [b.read_text(encoding="utf-8") for b in backups])
+        if os.name == "posix":
+            self.assertEqual(0o600, stat.S_IMODE(backups[0].stat().st_mode))
         self.assertEqual([], list(self.target.glob(RULES_NAME + ".*.bak")))
         self.assertEqual(other, (self.target / "other.rules").read_bytes())
         again = self.install("--target-dir", self.target, "--autonomy", "--apply")
@@ -944,14 +980,15 @@ class AutonomyInstallerTest(Base):
     def test_preflight_covers_both_files_and_input_may_not_collide_with_output(self):
         cfg_path = self.cfg()
         decoy = self.aux / "decoy.toml"
-        decoy.write_text("# decoy\n")
-        (self.target / CONFIG_NAME).symlink_to(decoy)
-        before = tree(self.tmp)
-        self.assert_clean_failure(self.install("--target-dir", self.target, "--autonomy", "--apply"))
-        self.assertEqual(before, tree(self.tmp), "rules file must not be written when the config target fails preflight")
-        (self.target / CONFIG_NAME).unlink()
+        decoy.write_text("# decoy\n", encoding="utf-8", newline="\n")
+        with self.subTest(kind="symlink"):
+            symlink(self.target / CONFIG_NAME, decoy)
+            before = tree(self.tmp)
+            self.assert_clean_failure(self.install("--target-dir", self.target, "--autonomy", "--apply"))
+            self.assertEqual(before, tree(self.tmp), "rules file must not be written when the config target fails preflight")
+            (self.target / CONFIG_NAME).unlink()
         for output in (CONFIG_NAME, RULES_NAME):
-            (self.target / output).write_text(cfg_path.read_text())
+            (self.target / output).write_text(cfg_path.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
             before = tree(self.tmp)
             flags = ("--autonomy", "--apply") if output == CONFIG_NAME else ("--apply",)
             result = self.run_tool(INSTALL, "--config", self.target / output, "--target-dir", self.target, *flags)
@@ -965,7 +1002,7 @@ class AutonomyReportTest(unittest.TestCase):
     def build(self, text, **kw):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "agent-permission.toml")
-            Path(path).write_text(text, encoding="utf-8")
+            Path(path).write_text(text, encoding="utf-8", newline="\n")
             return G.build(path, autonomy=True, **kw)
 
     def test_strict_claims_no_profile_roots_or_hosts(self):
@@ -1023,7 +1060,7 @@ class CodexInstructionFilesTest(Base):
 
     KEY = "protect_instruction_files"
     FREED = ("AGENTS.md", "CLAUDE.md")
-    DEST = ("/fake/dest/agent_permission_kit.rules", "/fake/dest/agent-permission-kit.config.toml")
+    DEST = (f"{DEST_ROOT}/agent_permission_kit.rules", f"{DEST_ROOT}/agent-permission-kit.config.toml")
     BARE_FULL = 'mode = "full"\nworkspaces = ["/fake/apk-ws"]\n'
 
     def toml(self, mode="normal", instruction=None, control=None, text=None, **kw):

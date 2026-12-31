@@ -37,9 +37,9 @@ import unittest
 from pathlib import Path
 
 if __package__:
-    from .cli_runner import run_cli
+    from .cli_runner import isolated_env, run_cli
 else:
-    from cli_runner import run_cli
+    from cli_runner import isolated_env, run_cli
 
 ROOT = Path(__file__).resolve().parent.parent
 SYNC = ROOT / "tools" / "sync.py"
@@ -77,17 +77,15 @@ class SyncTest(unittest.TestCase):
         self.tmp = Path(tmp.name).resolve()
         self.home = self.tmp / "home"
         self.home.mkdir()
-        self.env = {
-            "PATH": os.environ.get("PATH", ""), "PYTHONUTF8": "1",
+        self.env = isolated_env({
+            "PATH": os.environ.get("PATH", ""),
             "HOME": str(self.home), "USERPROFILE": str(self.home),
             "CODEX_HOME": str(self.tmp / "codex_home"),
             "CLAUDE_CONFIG_DIR": str(self.tmp / "claude_home"),
             # Git, when an installer calls it (project scope), ignores real configuration and parent repositories.
             "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CEILING_DIRECTORIES": str(self.tmp.parent),
-        }
-        if os.environ.get("SystemRoot"):  # Windows needs it for subprocess startup; nothing else is inherited
-            self.env["SystemRoot"] = os.environ["SystemRoot"]
+        })
         self.config_path = self.tmp / "agent-permission.toml"
 
     def config(self, sync_targets=None):
@@ -101,7 +99,7 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(1, text.count("\n[network]\n"))
             text = text.replace("\n[network]\n", f"\n{sync_targets}\n\n[network]\n")
         tomllib.loads(text)
-        self.config_path.write_text(text, encoding="utf-8")
+        self.config_path.write_text(text, encoding="utf-8", newline="\n")
 
     def run_tool(self, script, *args):
         """Any tool script with the same config, environment and working directory."""
@@ -220,7 +218,7 @@ class SyncTest(unittest.TestCase):
                 text = base + (f'[network]\nmode = "{mode}"\n' if mode else "")
                 if mode == "allowlist":
                     text += 'allowed_domains = ["api.example.org"]\n'
-                self.config_path.write_text(text, encoding="utf-8")
+                self.config_path.write_text(text, encoding="utf-8", newline="\n")
                 proc = self.run_sync("--autonomy")
                 self.assert_ok(proc, ["codex", "claude_code", "antigravity"], (3, 0, 0))
                 self.assertEqual(3, proc.stdout.count(b"network: " + (mode or "unrestricted").encode()))
@@ -249,7 +247,7 @@ class SyncTest(unittest.TestCase):
             cases[f"timeout {value}"] = (base + f"approval_timeout_seconds = {value}\n", "approval_timeout_seconds")
         for label, (config, field) in cases.items():
             with self.subTest(label):
-                self.config_path.write_text(config, encoding="utf-8")
+                self.config_path.write_text(config, encoding="utf-8", newline="\n")
                 proc = self.run_sync("--target", "codex,claude_code,antigravity", "--apply")
                 self.assertNotEqual(0, proc.returncode)
                 self.assertIn(b"0 succeeded, 3 failed", proc.stdout)
@@ -265,7 +263,7 @@ class SyncTest(unittest.TestCase):
         custom = '[dangerous_categories.deploy]\nmatchers = { command_prefixes = [["fakecli"]] }\n'
         for categories in ("", custom, custom + "[dangerous_categories.git_push]\n"):
             with self.subTest(categories=categories):
-                self.config_path.write_text(base + categories, encoding="utf-8")
+                self.config_path.write_text(base + categories, encoding="utf-8", newline="\n")
                 proc = self.run_sync("--autonomy")
                 self.assert_ok(proc, ["codex", "claude_code", "antigravity"], (3, 0, 0))
                 for marker in (b'pattern = ["git", "push"]', b'Bash(git push *)', b'command(git push)'):
@@ -296,6 +294,18 @@ class SyncTest(unittest.TestCase):
                              (inline.returncode, inline.stdout, inline.stderr))
             self.assertTrue(before == (dict(os.environ), Path.cwd(), sys.argv, sys.path, tempfile.tempdir,
                                       sys.stdin, sys.stdout, sys.stderr, sys.dont_write_bytecode))
+
+    def test_utf8_text_matches_real_cli_under_legacy_output_encoding(self):
+        env = dict(self.env, PYTHONIOENCODING="cp1252")
+        script = ROOT / "tools" / "doctor.py"
+        for text in (False, True):
+            results = [run_cli(script, "--lang", "zh", cwd=self.tmp, env=env, real=real, text=text)
+                       for real in (True, False)]
+            for result in results:
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertIn("静态样例" if text else "静态样例".encode("utf-8"), result.stdout)
+            self.assertEqual(results[0].stdout, results[1].stdout)
+            self.assertEqual(results[0].stderr, results[1].stderr)
 
     def test_cli_repeats_and_commas_dedupe_in_first_seen_order(self):
         self.real_cli = True
@@ -335,7 +345,7 @@ class SyncTest(unittest.TestCase):
                 hidden = self.tmp / folder
                 hidden.mkdir()
                 cfg = hidden / "agent-permission.toml"
-                cfg.write_text('sync_targets = ["hermes"]\n')
+                cfg.write_text('sync_targets = ["hermes"]\n', encoding="utf-8", newline="\n")
                 proc = self.run_tool(SYNC, "--scope", "user", "--config", str(cfg))
                 self.assertNotEqual(0, proc.returncode)
                 self.assertIn(expected, self.decoded(proc.stderr))
@@ -491,7 +501,7 @@ class SyncTest(unittest.TestCase):
         for repo in (self.tmp, other):
             subprocess.run(["git", "init", "-q", "--template="], check=True, cwd=repo, env=self.env,
                            capture_output=True)
-        self.config_path.write_text('mode = "normal"\nworkspaces = ["."]\n', encoding="utf-8")
+        self.config_path.write_text('mode = "normal"\nworkspaces = ["."]\n', encoding="utf-8", newline="\n")
         target = "claude_code"
         args = ("--target", target)
         local = self.run_sync(*args, scope="project")

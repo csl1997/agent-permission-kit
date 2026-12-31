@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True
 import datetime as dt
 import difflib
 import json
+import ntpath
 import os
 import re
 import stat
@@ -72,6 +73,18 @@ class Failure(Exception):
     def __init__(self, errors):
         super().__init__("; ".join(errors))
         self.errors = list(errors)
+
+
+def cli_output():
+    """Keep redirected CLI output in UTF-8 even on legacy system code pages."""
+    for stream in (sys.stdout, sys.stderr):
+        if getattr(stream, "reconfigure", None):
+            stream.reconfigure(encoding="utf-8")
+
+
+def home_directory():
+    """Use the native profile variable. Never fall through to another user's profile."""
+    return os.environ.get("USERPROFILE" if os.name == "nt" else "HOME", "")
 
 
 def safe(value, limit=60):
@@ -250,15 +263,14 @@ def parse(data, base):
 
 def read_config(path):
     try:
-        if not stat.S_ISREG(os.lstat(path).st_mode):
-            raise Failure(["config: not a regular file (symlinks are not followed)"])
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-        with os.fdopen(os.open(path, flags), "rb") as handle:
-            raw = handle.read(MAX_CONFIG + 1)
+        if os.name == "nt":
+            path = clean_path(os.fspath(path))
+            check_chain(os.path.dirname(path))
+        raw, _ = inspect(path, limit=MAX_CONFIG, what="config")
+        if raw is None:
+            raise Failure(["config: unreadable"])
     except OSError:
         raise Failure(["config: unreadable"]) from None
-    if len(raw) > MAX_CONFIG:
-        raise Failure(["config: too large"])
     return load_toml(raw)
 
 
@@ -428,7 +440,10 @@ def git_toplevel(cwd=None):
         raise Failure(["project scope: git is unavailable"]) from None
     if proc.returncode != 0:
         raise Failure(["project scope: not inside a Git work tree (use --scope user or --target-dir)"])
-    return proc.stdout.decode("utf-8", "replace").removesuffix("\n")
+    path = proc.stdout.decode("utf-8", "replace").removesuffix("\n").removesuffix("\r")
+    if not Path(path).is_absolute():
+        raise Failure(["project scope: expected an absolute Git root"])
+    return os.path.normpath(clean_path(path))
 
 
 # --- safe file primitives ---------------------------------------------------------
@@ -437,6 +452,17 @@ def git_toplevel(cwd=None):
 def is_link(info):
     flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & flag)
+
+
+def windows_path(raw):
+    """Accept local drive paths and ordinary relative paths, never drive-relative or device paths."""
+    drive, tail = ntpath.splitdrive(raw)
+    if ((drive and not re.fullmatch("[a-zA-Z]:", drive))
+            or bool(drive) != tail.startswith(("/", "\\"))
+            or ":" in tail or any(p.endswith((" ", ".")) and p not in (".", "..")
+                                  for p in re.split(r"[\\/]", tail))):
+        raise Failure(["path: ambiguous Windows path or alternate data stream refused"])
+    return bool(drive)
 
 
 def clean_path(raw):
@@ -449,8 +475,9 @@ def clean_path(raw):
         raise Failure(["path: empty or contains control characters"])
     if any(p in (".", "..") for p in re.split(r"[\\/]" if nt else "/", raw)):
         raise Failure(["path: '.' and '..' components are ambiguous and refused"])
-    if nt and ":" in os.path.splitdrive(raw)[1]:
-        raise Failure(["path: alternate data stream syntax refused"])
+    if nt:
+        windows_path(raw)
+        return os.path.abspath(raw)
     return raw if os.path.isabs(raw) else os.path.join(os.getcwd(), raw)
 
 

@@ -1,6 +1,6 @@
 """Exercise the actual JSON hook in disposable Git repositories. Never run a deletion."""
 
-from contextlib import chdir
+from contextlib import chdir, redirect_stdout
 import io
 import json
 import os
@@ -15,9 +15,9 @@ import unittest
 from unittest import mock
 
 if __package__:
-    from .cli_runner import run_cli
+    from .cli_runner import isolated_env, run_cli
 else:
-    from cli_runner import run_cli
+    from cli_runner import isolated_env, run_cli
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
@@ -25,6 +25,18 @@ import codex_temp_gate as gate  # noqa: E402
 
 SCRIPT = str(TOOLS / "codex_temp_gate.py")
 ALLOW = {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}
+
+
+class UnsupportedPlatformTest(unittest.TestCase):
+    def test_no_hook_or_preview_on_windows(self):
+        with (mock.patch.object(gate, "os", mock.Mock()), redirect_stdout(io.StringIO()) as output,
+              mock.patch.object(gate.C, "clean_path") as inspect):
+            gate.os.name = "nt"
+            for action in ("--preview", "--hook"):
+                with mock.patch.object(sys, "argv", [SCRIPT, action, "--config", "policy.toml"]):
+                    gate.main()
+            inspect.assert_not_called()
+            self.assertEqual("", output.getvalue())
 
 
 @unittest.skipUnless(os.name == "posix", "POSIX shell hook")
@@ -37,9 +49,9 @@ class TempGateTest(unittest.TestCase):
         self.home = self.base / "home"
         self.repo.mkdir()
         self.home.mkdir()
-        self.env = dict(HOME=str(self.home), PATH=os.defpath, TMPDIR=str(self.base),
+        self.env = isolated_env(dict(HOME=str(self.home), PATH=os.defpath, TMPDIR=str(self.base),
                         CODEX_HOME=str(self.home / "codex"), GIT_CONFIG_NOSYSTEM="1",
-                        GIT_CONFIG_GLOBAL=os.devnull, GIT_CEILING_DIRECTORIES=str(self.base))
+                        GIT_CONFIG_GLOBAL=os.devnull, GIT_CEILING_DIRECTORIES=str(self.base)))
         self.git("init", "-q")
         self.config = self.repo / "agent-permission.toml"
         self.configure()
@@ -59,7 +71,7 @@ class TempGateTest(unittest.TestCase):
 
     def configure(self, patterns=("scratch/**",), roots=(".",), extra=""):
         self.config.write_text('mode = "normal"\nworkspaces = ' + json.dumps(roots) +
-                               '\ntemp_file_patterns = ' + json.dumps(patterns) + '\n' + extra)
+                               '\ntemp_file_patterns = ' + json.dumps(patterns) + '\n' + extra, encoding="utf-8", newline="\n")
 
     def event(self, cmd="rm scratch/a.tmp", **fields):
         return json.dumps({**dict(hook_event_name="PermissionRequest", tool_name="Bash",
@@ -71,7 +83,7 @@ class TempGateTest(unittest.TestCase):
                 or handler is None or threading.current_thread() is not threading.main_thread()):
             result = subprocess.run([sys.executable, "-I", "-B", SCRIPT, *(self.args if args is None else args)],
                                     cwd=cwd or self.repo, env=self.env, text=True, input=raw,
-                                    capture_output=True, timeout=6)
+                                    capture_output=True, timeout=6, encoding="utf-8")
         else:
             # main arms a real deadline and may leave it running on refusal.
             try:
@@ -226,7 +238,7 @@ class TempGateTest(unittest.TestCase):
             self.configure(patterns)
             self.abstain("rm scratch/a.tmp")
         for raw in ("bad toml", 'mode="normal"\nworkspaces=["."]', 'mode="normal"\ntemp_file_patterns=["scratch/**"]'):
-            self.config.write_text(raw)
+            self.config.write_text(raw, encoding="utf-8", newline="\n")
             self.abstain("rm scratch/a.tmp")
 
     def test_policy_links_and_conflicts(self):
@@ -281,7 +293,7 @@ class TempGateTest(unittest.TestCase):
         self.abstain("rm scratch/a.tmp")
 
     def test_owner_patterns_include_ignored_files_and_do_not_authorize_unmatched_siblings(self):
-        self.file(".gitignore").write_text("scratch/\n")
+        self.file(".gitignore").write_text("scratch/\n", encoding="utf-8", newline="\n")
         self.allow("rm scratch/a.tmp")
         self.file("scratch2/a.tmp")
         self.abstain("rm scratch2/a.tmp")

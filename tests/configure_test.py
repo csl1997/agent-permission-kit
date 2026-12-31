@@ -15,6 +15,11 @@ import unittest
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+if __package__:
+    from .cli_runner import isolated_env, symlink
+else:
+    from cli_runner import isolated_env, symlink
+
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 import _common as C
@@ -55,10 +60,8 @@ class WorkbenchTest(unittest.TestCase):
             folder.mkdir(mode=0o700)
         if os.name == "posix":
             self.assertEqual(0o700, self.root.stat().st_mode & 0o777)
-        self.env = dict(HOME=str(self.home), USERPROFILE=str(self.home), PYTHONUTF8="1",
-                        TMPDIR=str(self.root), CODEX_HOME=str(self.root / "other-config"), PATH="")
-        if "SystemRoot" in os.environ:
-            self.env["SystemRoot"] = os.environ["SystemRoot"]
+        self.env = isolated_env(dict(HOME=str(self.home), USERPROFILE=str(self.home),
+                        TMPDIR=str(self.root), CODEX_HOME=str(self.root / "other-config"), PATH=""))
         private = dict(args=[SAMPLE], token=SAMPLE, env={"key": SAMPLE},
                        headers=dict(Authorization=SAMPLE), command=SAMPLE)
         self.put(self.home / ".codex/config.toml", f'[mcp_servers.search]\nargs = ["{SAMPLE}"]')
@@ -83,7 +86,7 @@ description = "{SAMPLE}"
 
     def put(self, path, value):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(value if isinstance(value, str) else json.dumps(value), encoding="utf-8")
+        path.write_text(value if isinstance(value, str) else json.dumps(value), encoding="utf-8", newline="\n")
 
     def snapshot(self):
         return {p: (p.lstat().st_mtime_ns, p.read_bytes() if not p.is_symlink() and p.is_file() else None)
@@ -91,7 +94,7 @@ description = "{SAMPLE}"
 
     def start(self, *flags, audit=False):
         self.before = self.snapshot()
-        args = ["-I", "-B", "-X", "utf8"] if audit else ["-B"]
+        args = ["-I", "-B"] if audit else ["-B"]
         if audit:
             args += ["-c", AUDIT]
         self.process = subprocess.Popen([sys.executable, *args, TOOLS / "configure.py", "--no-open",
@@ -157,6 +160,13 @@ description = "{SAMPLE}"
         self.assertEqual(self.process.wait(timeout=5), 0)
         with self.assertRaises(OSError):
             socket.create_connection(("127.0.0.1", self.port), timeout=2).close()
+
+    def test_windows_drive_redaction_including_claude_anchors(self):
+        labels = dict(configure.path_labels(r"D:\repo 例", r"C:\local dir"))
+        for path in (r"D:\repo 例", "D:/repo 例", "//d/repo 例"):
+            self.assertEqual("<repo>", labels[path])
+            self.assertEqual("<repo>", labels[json.dumps(path)[1:-1]])
+        self.assertEqual("~", labels["//c/local dir"])
 
     def test_inventory_drift_safe_preload_and_shutdown_under_audit(self):
         self.start("--config", self.config, "--lang", "zh", "--autonomy", audit=True)
@@ -275,11 +285,12 @@ workspaces = ["."]
 mode = "allowlist"
 allowed_domains = ["{SAMPLE}.example.org"]
 ''')
-        link = self.repo / "linked.toml"
-        link.symlink_to(self.config)
-        self.start("--config", link)
-        self.assertEqual(self.request()["source"], "invalid")
-        self.stop()
+        with self.subTest(kind="symlink"):
+            link = self.repo / "linked.toml"
+            symlink(link, self.config)
+            self.start("--config", link)
+            self.assertEqual(self.request()["source"], "invalid")
+            self.stop()
         self.start("--config", self.config)
         initial = self.request()["defaults"]
         self.assertEqual(initial["network"], "allowlist")

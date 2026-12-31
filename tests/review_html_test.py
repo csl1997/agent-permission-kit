@@ -13,6 +13,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+if __package__:
+    from .cli_runner import isolated_env, symlink
+else:
+    from cli_runner import isolated_env, symlink
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import codex_rule_check as check
 import review_claude_code as claude
@@ -61,11 +66,11 @@ class ReviewHTMLTest(unittest.TestCase):
         self.home.mkdir()
         self.project.mkdir()
         self.output = self.root / "private-output.html"
-        self.enterContext(patch.dict(os.environ, {
+        self.enterContext(patch.dict(os.environ, isolated_env({
             "HOME": str(self.home), "USERPROFILE": str(self.home), "PATH": os.environ.get("PATH", os.defpath),
             "CODEX_HOME": str(self.home / "codex-data"), "CLAUDE_CONFIG_DIR": str(self.home / "claude-data"),
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CEILING_DIRECTORIES": str(self.root),
-        }, clear=True))
+        }), clear=True))
         subprocess.run(["git", "init", "-q", "--template=", str(self.project)], check=True, capture_output=True)
 
     def cli(self, module, *args, status=0):
@@ -96,7 +101,7 @@ class ReviewHTMLTest(unittest.TestCase):
         scope = codex.core.resolve_scope("project", self.project)
         scope.rules.parent.mkdir(parents=True)
         raw = codex.core.policy(scope, codex.core.PILOT, {}).encode()
-        scope.rules.write_text(codex.core.translate(raw, scope.config.parent).rules, encoding="utf-8")
+        scope.rules.write_text(codex.core.translate(raw, scope.config.parent).rules, encoding="utf-8", newline="\n")
         old = scope.rules.read_bytes()
         user = self.home / "codex-data/rules/private-rule.rules"
         user.parent.mkdir(parents=True)
@@ -162,9 +167,9 @@ class ReviewHTMLTest(unittest.TestCase):
         user.parent.mkdir()
         user.write_text(json.dumps({"env": {"marker": "private-env"}, "permissions": {
             "defaultMode": "bypassPermissions", "allow": ["Bash", "Read(./private-marker)"],
-            "deny": ["Bash(git status)", "Bash(git commit *)", "Bash(echo private-command)"]}}), encoding="utf-8")
+            "deny": ["Bash(git status)", "Bash(git commit *)", "Bash(echo private-command)"]}}), encoding="utf-8", newline="\n")
         fragment = self.root / "private-extra.json"
-        fragment.write_text(json.dumps({"permissions": {"ask": ["Bash(git push *)", "Edit(*)"]}}), encoding="utf-8")
+        fragment.write_text(json.dumps({"permissions": {"ask": ["Bash(git push *)", "Edit(*)"]}}), encoding="utf-8", newline="\n")
         before = user.read_bytes(), fragment.read_bytes()
         self.cli(claude, "--lang", "zh", "--settings", fragment, "--html", self.output)
         text, page = self.page("Claude Code", "zh-CN")
@@ -179,7 +184,7 @@ class ReviewHTMLTest(unittest.TestCase):
     def test_claude_explicit_html_does_not_load_an_implicit_fragment(self):
         path = self.project / ".claude" / claude.G.SETTINGS_NAME
         path.parent.mkdir()
-        path.write_text('{"permissions":{"deny":["Bash"]}}', encoding="utf-8")
+        path.write_text('{"permissions":{"deny":["Bash"]}}', encoding="utf-8", newline="\n")
         self.cli(claude, "--html", self.output)
         text, page = self.page("Claude Code", "en")
         self.assertEqual(["git status", "no rule match"], page.row("git status"))
@@ -189,7 +194,7 @@ class ReviewHTMLTest(unittest.TestCase):
     def test_unreadable_fragment_preserves_current_decisions_and_masks_path(self):
         layer = self.project / ".claude/settings.json"
         layer.parent.mkdir()
-        layer.write_text('{"permissions":{"ask":["Bash(npm test)"]}}', encoding="utf-8")
+        layer.write_text('{"permissions":{"ask":["Bash(npm test)"]}}', encoding="utf-8", newline="\n")
         self.cli(claude, "--settings", self.root / "private-missing.json", "--html", self.output)
         text, page = self.page("Claude Code", "en")
         self.assertIn("cannot read or validate settings", text)
@@ -245,12 +250,11 @@ class ReviewHTMLTest(unittest.TestCase):
         self.assertFalse((self.root / "missing").exists())
         self.assertFalse((self.root / "out.html").exists())
 
-    @unittest.skipIf(os.name == "nt", "creating links can require privileges")
     def test_refuses_dangling_link_and_directory_link(self):
         missing = self.root / "target.html"
-        self.output.symlink_to(missing)
+        symlink(self.output, missing)
         alias = self.root / "alias"
-        alias.symlink_to(self.project, target_is_directory=True)
+        symlink(alias, self.project, target_is_directory=True)
         for target in (self.output, alias / "target.html"):
             self.cli(claude, "--html", target, status=1)
         self.assertTrue(self.output.is_symlink())

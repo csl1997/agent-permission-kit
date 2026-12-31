@@ -7,6 +7,11 @@ import tempfile
 import unittest
 from unittest import mock
 
+if __package__:
+    from .cli_runner import symlink
+else:
+    from cli_runner import symlink
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import codex_rule_check as check  # noqa: E402
 from task_scratch import C, ScratchChanged, TaskScratch  # noqa: E402
@@ -60,6 +65,8 @@ class ScratchTest(unittest.TestCase):
     def test_ambiguity_preserves_the_entire_batch(self):
         for case in ("edited", "replaced", "missing", "deliverable", "directory", "hardlink", "symlink"):
             with self.subTest(case=case):
+                if case == "symlink":
+                    symlink(self.root / "link", self.existing)
                 with self.assertRaises(ScratchChanged), TaskScratch(self.root) as scratch:
                     first = scratch.write_disposable(b"unchanged")
                     second = scratch.write_disposable(b"copy")
@@ -79,7 +86,7 @@ class ScratchTest(unittest.TestCase):
                         os.link(second, self.root / "retained")
                     else:
                         second.rename(self.root / "previous")
-                        second.symlink_to(self.existing)
+                        (self.root / "link").rename(second)
                 self.assertTrue(scratch.retained)
                 self.assertEqual(b"unchanged", first.read_bytes())
                 self.assertEqual(b"existing", self.existing.read_bytes())
@@ -91,11 +98,12 @@ class ScratchTest(unittest.TestCase):
     def test_directory_redirection_and_linked_parent_are_refused(self):
         other = self.root / "outside"
         other.mkdir()
+        symlink(self.root / "link", other, target_is_directory=True)
         with self.assertRaises(ScratchChanged), TaskScratch(self.root) as scratch:
             copy = scratch.write_disposable(b"copy")
             (other / copy.name).write_bytes(b"valuable")
             scratch.path.rename(self.root / "original")
-            scratch.path.symlink_to(other, target_is_directory=True)
+            (self.root / "link").rename(scratch.path)
         self.assertEqual(b"valuable", (other / copy.name).read_bytes())
         self.assertEqual(b"copy", (self.root / "original" / copy.name).read_bytes())
         with self.assertRaises(C.Failure), TaskScratch(scratch.path):

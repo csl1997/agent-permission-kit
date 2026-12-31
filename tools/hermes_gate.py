@@ -78,7 +78,7 @@ def parse_policy(raw):
                 or not all(valid_tool(t) for t in group["tools"])):
             raise ValueError
     paths = policy["protected_paths"]
-    if not isinstance(paths, list) or any(not isinstance(p, str) or not os.path.isabs(p)
+    if not isinstance(paths, list) or any(not isinstance(p, str) or not Path(p).is_absolute()
                                           or C.has_control(p) or os.path.normpath(p) != p for p in paths):
         raise ValueError
     return policy
@@ -102,12 +102,19 @@ def protected(request, data, paths):
     for value in candidates:
         if not isinstance(value, str) or not value.strip() or C.has_control(value):
             raise ValueError
-        if value.startswith("~/"):
-            value = os.path.join(os.environ["USERPROFILE" if os.name == "nt" else "HOME"], value[2:])
-        if not os.path.isabs(value):
-            cwd = request.get("cwd", os.getcwd())
-            if not isinstance(cwd, str) or not os.path.isabs(cwd):
+        if value.startswith("~/") or (os.name == "nt" and value.startswith("~\\")):
+            home = C.home_directory()
+            if not Path(home).is_absolute():
                 raise ValueError
+            value = os.path.join(home, value[2:])
+        if os.name == "nt":
+            C.windows_path(value)
+        if not Path(value).is_absolute():
+            cwd = request.get("cwd", os.getcwd())
+            if not isinstance(cwd, str) or not Path(cwd).is_absolute():
+                raise ValueError
+            if os.name == "nt":
+                C.windows_path(cwd)
             value = os.path.join(cwd, value)
         # Lexical only. Never open a requested file or resolve arbitrary links.
         normalized = os.path.normpath(value)
@@ -121,6 +128,11 @@ def protected(request, data, paths):
 def command_segments(command):
     if not isinstance(command, str) or not command.strip() or C.has_control(command, "\t\n"):
         raise ValueError
+    # Preserve drive paths as single literal tokens, never collapse them to
+    # executable basenames for permission matching.
+    if os.name == "nt":
+        command = re.sub(r"""(?<!\S)[A-Za-z]:\\[^\s'";&|()]+""",
+                         lambda m: m[0].replace("\\", "/"), command)
     # shlex normally consumes newlines as whitespace. Preserve command boundaries.
     command = SHELL_LITERAL.sub(lambda m: m[0].translate(MASK), command).replace("\n", " ; ")
     lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()")
@@ -194,6 +206,7 @@ def decide(policy, request):
 
 
 def main(argv):
+    C.cli_output()
     try:
         if len(argv) != 2 or argv[0] != "--policy":
             raise ValueError
@@ -202,7 +215,7 @@ def main(argv):
         return {"action": "block", "message": LOAD_ERROR}
     try:
         return decide(policy, decode(sys.stdin.buffer.read(C.MAX_RULES + 1)))
-    except (ValueError, OSError, KeyError, RecursionError, OverflowError):
+    except (C.Failure, ValueError, OSError, KeyError, RecursionError, OverflowError):
         return {"action": "block", "message": INVALID}
 
 

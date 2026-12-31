@@ -11,9 +11,9 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 if __package__:
-    from .cli_runner import run_cli
+    from .cli_runner import isolated_env, run_cli, symlink
 else:
-    from cli_runner import run_cli
+    from cli_runner import isolated_env, run_cli, symlink
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
@@ -39,10 +39,8 @@ class InventoryTest(unittest.TestCase):
         self.repo = self.root / "fake repo"
         self.home.mkdir()
         self.repo.mkdir()
-        self.env = {"HOME": str(self.home), "USERPROFILE": str(self.home),
-                    "PYTHONUTF8": "1", "PATH": ""}
-        if "SystemRoot" in os.environ:
-            self.env["SystemRoot"] = os.environ["SystemRoot"]
+        self.env = isolated_env({"HOME": str(self.home), "USERPROFILE": str(self.home),
+                    "PATH": ""})
 
     def put(self, label, content):
         path = self.path(label)
@@ -204,10 +202,9 @@ other:
                 self.assertEqual([] if scope == "user" else ["local:db tool"],
                                  self.platforms["codex"]["mcp_servers"])
 
-    @unittest.skipUnless(os.name == "posix", "requires a directory symlink")
     def test_claude_matches_alias_and_resolved_repo_only(self):
         alias = self.root / "alias"
-        alias.symlink_to(self.repo, target_is_directory=True)
+        symlink(alias, self.repo, target_is_directory=True)
         self.put("~/.claude.json", {"projects": {
             str(alias): {"mcpServers": {"alias-tool": {}}},
             str(self.repo): {"mcpServers": {"real-tool": {}}},
@@ -232,14 +229,13 @@ other:
         self.assertEqual("manual", self.cli()["~/.claude/settings.json"]["mode"])
         self.assertIn("mode=manual", self.text)
 
-    @unittest.skipUnless(os.name == "posix", "requires POSIX links")
     def test_antigravity_migration_link_requires_readable_user_file(self):
         current, old = self.path(AGY_MCP), self.path(AGY_LEGACY)
         old.parent.mkdir(parents=True)
         self.put(AGY_PROJECT, {"mcpServers": {"shared": {}}})
         for target in (current, "../config/mcp_config.json"):
             with self.subTest(absolute=os.path.isabs(target)):
-                old.symlink_to(target)
+                symlink(old, target)
                 self.put(AGY_MCP, {"mcpServers": {"shared": sample_fields("command")}})
                 rows = self.cli()
                 self.assertEqual("legacy_link", rows[AGY_LEGACY]["status"])
@@ -252,13 +248,12 @@ other:
                 self.assertEqual("partial", rows[AGY_MCP]["status"])
                 self.assertEqual("legacy_link", rows[AGY_LEGACY]["status"])
                 self.assertEqual("partial", self.platforms["antigravity"]["status"])
-            old.unlink()
+                old.unlink()
 
-    @unittest.skipUnless(os.name == "posix", "requires POSIX links")
     def test_antigravity_unusable_target_stays_skipped(self):
         current, old = self.path(AGY_MCP), self.path(AGY_LEGACY)
         old.parent.mkdir(parents=True)
-        old.symlink_to(current)
+        symlink(old, current)
         self.put(AGY_PROJECT, {"mcpServers": {"project": {}}})
         for state in ("missing", "unparsed", "skipped"):
             if state == "unparsed":
@@ -270,14 +265,13 @@ other:
             self.assertEqual("skipped", rows[AGY_LEGACY]["status"])
             self.assertEqual("partial", self.platforms["antigravity"]["status"])
 
-    @unittest.skipUnless(os.name == "posix", "requires POSIX links")
     def test_antigravity_unrelated_link_is_never_opened(self):
         current = self.put(AGY_MCP, {"mcpServers": {"safe": {}}})
         other = self.put("~/" + SAMPLE, {"mcpServers": {SAMPLE: {}}})
         old = self.path(AGY_LEGACY)
         old.parent.mkdir()
         for target in (other, "../unknown/../config/mcp_config.json"):
-            old.symlink_to(target)
+            symlink(old, target)
             with (mock.patch.dict(os.environ, self.env, clear=True),
                   mock.patch("os.open", wraps=os.open) as opened):
                 scan.inventory(self.repo, "user")
@@ -286,12 +280,11 @@ other:
             self.assertEqual("partial", self.platforms["antigravity"]["status"])
             old.unlink()
 
-    @unittest.skipUnless(os.name == "posix", "requires POSIX links")
     def test_antigravity_unsafe_parent_prevents_readlink(self):
         current = self.put(AGY_MCP, {})
         old = self.path(AGY_LEGACY)
-        old.parent.symlink_to(self.repo, target_is_directory=True)
-        (self.repo / old.name).symlink_to(current)
+        symlink(old.parent, self.repo, target_is_directory=True)
+        symlink(self.repo / old.name, current)
         with (mock.patch.dict(os.environ, self.env, clear=True),
               mock.patch("os.readlink", side_effect=AssertionError)):
             scan.inventory(self.repo, "user")
@@ -427,15 +420,14 @@ approvals:
         with mock.patch.object(scan.C, "inspect", side_effect=PermissionError(SAMPLE)):
             self.assertEqual({"status": "skipped"}, scan.inspect_path(self.repo, ".mcp.json", "mcp"))
 
-    @unittest.skipUnless(os.name == "posix", "requires POSIX links")
     def test_file_and_directory_links_are_not_followed(self):
         target = self.put("<repo>/other/data", {"mcpServers": {SAMPLE: {}}})
-        self.path("~/.claude.json").symlink_to(target)
-        self.path("<repo>/.claude").symlink_to(target.parent, target_is_directory=True)
+        symlink(self.path("~/.claude.json"), target)
+        symlink(self.path("<repo>/.claude"), target.parent, target_is_directory=True)
         self.path("<repo>/.mcp.json").hardlink_to(target)
-        self.path("~/.codex").symlink_to(".codex")
+        symlink(self.path("~/.codex"), ".codex", target_is_directory=True)
         self.put("<repo>/.codex/rules/valid.rules", "prefix_rule()")
-        self.path("<repo>/.codex/rules/broken.rules").symlink_to(target)
+        symlink(self.path("<repo>/.codex/rules/broken.rules"), target)
         rows = self.cli()
         self.assertEqual("partial", rows["<repo>/.codex/rules/*.rules"]["status"])
         self.assertEqual(1, rows["<repo>/.codex/rules/*.rules"]["prefix_rules"])

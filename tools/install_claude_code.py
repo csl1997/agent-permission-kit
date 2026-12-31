@@ -103,6 +103,7 @@ def execute(result, directory, apply, verbose=False):
 
 
 def main(argv=None):
+    C.cli_output()
     parser = argparse.ArgumentParser(description="Preview or install the generated Claude Code settings fragment.")
     parser.add_argument("--config", default=C.DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
     parser.add_argument("--scope", choices=("project", "user"), default="project")
@@ -125,8 +126,6 @@ def main(argv=None):
         return 1
     for warning in result.warnings:
         print(f"WARNING: {warning}", file=sys.stderr)
-    if getattr(sys.stdout, "reconfigure", None):
-        sys.stdout.reconfigure(encoding="utf-8")
     print(text)
     return 0
 

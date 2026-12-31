@@ -27,7 +27,7 @@ import permission_presets as PP  # noqa: E402
 from _common import (  # noqa: E402,F401
     BROAD_NAMES, BROAD_ROOT, BUILTIN, BUILTIN_PREFIXES, CATEGORY_ID, CODE_EXEC, CODE_EXEC_VERSIONED,
     DEFAULT_CONFIG, ESCAPES, LABEL, MATCHERS, MAX_CONFIG, MODES, SELECTORS, VERBOSE_HELP, Failure, argvs,
-    autonomy_result, block, code_exec_name, code_exec_warning, covering, has_control, hosts, learned_status,
+    autonomy_result, block, cli_output, code_exec_name, code_exec_warning, covering, has_control, hosts, learned_status,
     literal, overlaps, parse, read_config, reports, root_kind, root_report, safe, selectors, strings, summary_line,
 )
 
@@ -436,6 +436,7 @@ def render(result, verbose=False):
 
 
 def main(argv=None):
+    cli_output()
     parser = argparse.ArgumentParser(description="Print Codex rules, profile snippet and coverage report.")
     parser.add_argument("--config", default=DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
     parser.add_argument("--autonomy", action="store_true", help="opt in to autonomy approval and filesystem keys for the TOML mode")
@@ -447,8 +448,6 @@ def main(argv=None):
         for error in exc.errors:
             print(f"error: {error}", file=sys.stderr)
         return 1
-    if getattr(sys.stdout, "reconfigure", None):
-        sys.stdout.reconfigure(encoding="utf-8")
     sys.stdout.write(render(result, args.verbose))
     for warning in result.warnings:
         print(f"WARNING: {warning}", file=sys.stderr)

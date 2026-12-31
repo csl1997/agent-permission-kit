@@ -22,6 +22,7 @@ import datetime as dt
 import difflib
 import json
 import os
+import posixpath
 import re
 import unicodedata
 from pathlib import Path
@@ -396,7 +397,7 @@ def autonomy_roots(cfg, gaps):
     roots, writable, globbed = [], [], set()
     for i, root, kind in cfg.root_info:
         drive = bool(DRIVE.match(root) or LITERAL_DRIVE.match(root))
-        roots.append(root if drive or root in ("/", "~/") else os.path.normpath(root))
+        roots.append(root if drive or root in ("/", "~/") else posixpath.normpath(root))
         if drive:
             gaps.append(f"workspaces[{i}]: Windows sandbox path syntax is not verified; kept in additionalDirectories "
                         "only, not in sandbox filesystem.allowWrite")
@@ -579,7 +580,7 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
                                "when the sandbox is unavailable or a command is excluded from it, and MCP tools and "
                                "hooks are not checked by either")
             if True:
-                literals = {join_path(b, n) for b in bases
+                literals = {join_path(b.replace("\\", "/"), n) for b in bases
                             for n in (SANDBOX_LITERALS if instructions else without_instructions(SANDBOX_LITERALS))}
                 if context.config:
                     literals.add(context.config)
@@ -593,7 +594,7 @@ def translate(cfg, now, presets=(), autonomy=False, context=None):
                 if sys.platform == "darwin":
                     literals.update(join_path(b, ".claude/settings*.json") for b in bases)
                 else:
-                    literals.update(join_path(b, f".claude/{n}") for b in bases
+                    literals.update(join_path(b.replace("\\", "/"), f".claude/{n}") for b in bases
                                     for n in ("settings.json", "settings.local.json"))
                     auto_report.append("autonomy: sandbox denyWrite glob is not used on this platform; only "
                                        ".claude/settings.json and settings.local.json are literal-denied, so other "
@@ -795,6 +796,7 @@ def render(result, verbose=False):
 
 
 def main(argv=None):
+    C.cli_output()
     parser = argparse.ArgumentParser(description="Print a Claude Code permissions fragment and coverage report.")
     parser.add_argument("--config", default=C.DEFAULT_CONFIG, help="path to agent-permission.toml (default: ./%(default)s)")
     parser.add_argument("--autonomy", action="store_true",
@@ -807,8 +809,6 @@ def main(argv=None):
         for error in exc.errors:
             print(f"error: {error}", file=sys.stderr)
         return 1
-    if getattr(sys.stdout, "reconfigure", None):
-        sys.stdout.reconfigure(encoding="utf-8")
     sys.stdout.write(render(result, args.verbose))
     for warning in result.warnings:
         print(f"WARNING: {warning}", file=sys.stderr)

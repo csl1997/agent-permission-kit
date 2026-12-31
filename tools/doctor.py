@@ -133,7 +133,7 @@ def counts(samples):
 
 def diagnose(args, data=None):
     repo = Path.cwd() if args.repo == "." else Path(C.clean_path(args.repo))
-    home = Path(os.environ.get("USERPROFILE" if os.name == "nt" else "HOME", ""))
+    home = Path(C.home_directory())
     if args.scope != "project" and not home.is_absolute():
         raise ValueError
     check = drift(args, repo, home, data)
@@ -291,9 +291,7 @@ class Parser(argparse.ArgumentParser):
 
 
 def main(argv=None):
-    for stream in (sys.stdout, sys.stderr):
-        if getattr(stream, "reconfigure", None):
-            stream.reconfigure(encoding="utf-8")
+    C.cli_output()
     parser = Parser(prog="doctor.py", description=__doc__, allow_abbrev=False)
     parser.add_argument("--repo", default=".", metavar="DIR")
     parser.add_argument("--scope", choices=("project", "user", "both"), default="both")

@@ -12,6 +12,11 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+if __package__:
+    from .cli_runner import isolated_env, symlink
+else:
+    from cli_runner import isolated_env, symlink
+
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 import generate_hermes as gen  # noqa: E402
@@ -60,13 +65,11 @@ class HermesTest(unittest.TestCase):
         self.home, self.repo = self.root / "home", self.root / "repo with spaces"
         self.home.mkdir(mode=0o700)
         self.repo.mkdir(mode=0o700)
-        self.env = {"HOME": str(self.home), "USERPROFILE": str(self.home), "TMPDIR": str(self.root),
+        self.env = isolated_env({"HOME": str(self.home), "USERPROFILE": str(self.home), "TMPDIR": str(self.root),
                     "PATH": os.environ.get("PATH", ""), "GIT_CONFIG_GLOBAL": os.devnull,
-                    "GIT_CONFIG_NOSYSTEM": "1", "PYTHONUTF8": "1"}
-        if "SystemRoot" in os.environ:
-            self.env["SystemRoot"] = os.environ["SystemRoot"]
+                    "GIT_CONFIG_NOSYSTEM": "1"})
         self.config = self.repo / "agent-permission.toml"
-        self.config.write_text(POLICY)
+        self.config.write_text(POLICY, encoding="utf-8", newline="\n")
         self.target = self.repo / gate.POLICY_REL
         self.user = self.home / gate.POLICY_REL
         self.folder = self.target.parent
@@ -76,7 +79,7 @@ class HermesTest(unittest.TestCase):
         if audit:
             cmd.extend(["-c", AUDIT])
         r = subprocess.run([*cmd, TOOLS / (name + ".py"), *args], input=body, cwd=self.repo,
-                           env=self.env, capture_output=True, text=True, timeout=20)
+                           env=self.env, capture_output=True, text=True, timeout=20, encoding="utf-8")
         self.assertNotIn(PRIVATE, r.stdout + r.stderr)
         self.assertNotIn("Traceback", r.stderr)
         if private:
@@ -92,7 +95,7 @@ class HermesTest(unittest.TestCase):
 
     def snapshot(self, auto=False):
         self.folder.mkdir(parents=True, exist_ok=True)
-        self.target.write_text(self.build(auto).snippet)
+        self.target.write_text(self.build(auto).snippet, encoding="utf-8", newline="\n")
 
     def hook(self, tool="terminal", raw=None, **data):
         body = json.dumps({"hook_event_name": "pre_tool_call", "tool_name": tool, "tool_input": data,
@@ -112,7 +115,7 @@ class HermesTest(unittest.TestCase):
 
     def test_generated_blocks_yaml_quoting_normalization_and_gaps(self):
         self.config.write_text(POLICY + f'\ntools = ["bad/{PRIVATE}/shape", "mcp__bad", "mcp_x_*oops"]\n'
-                               f'paths = ["{PRIVATE}"]\n')
+                               f'paths = ["{PRIVATE}"]\n', encoding="utf-8", newline="\n")
         result = self.build()
         obj = gate.parse_policy(result.snippet.encode())
         self.assertEqual(obj["ask"]["tools"], ["mcp_mail_*", "mcp_docs_send_note", "mcp_search_query"])
@@ -128,7 +131,8 @@ class HermesTest(unittest.TestCase):
         self.assertIn("hooks:\n  pre_tool_call:\n    - command:", result.yaml)
         self.assertTrue(result.yaml.endswith("      timeout: 15\n      fail_closed: true\n"))
         command = json.loads(result.yaml.split("    - command: ")[1].splitlines()[0])
-        self.assertEqual(shlex.split(command), ["python3", "-B", str(gen.GATE), "--policy", str(self.target)])
+        self.assertEqual(shlex.split(command), ["python" if os.name == "nt" else "python3", "-B",
+                                                gen.GATE.as_posix(), "--policy", self.target.as_posix()])
         out = self.run_cli("generate_hermes", "--verbose", audit=True)
         for term in ("POLICY JSON", "CONFIG.YAML SNIPPET", "COVERAGE REPORT", "--yolo", "terminal confirmation",
                      "strict double confirmation", "temporary files", "advisory:"):
@@ -151,7 +155,7 @@ class HermesTest(unittest.TestCase):
 
     def test_unsupported_prefixes_and_private_fields_are_only_reported_by_index(self):
         self.config.write_text(f'mode="normal"\nworkspaces=["."]\n[always_allow]\n'
-                               f'command_prefixes=[["demo","--token","{PRIVATE}"],["bad*","{PRIVATE}"]]\n')
+                               f'command_prefixes=[["demo","--token","{PRIVATE}"],["bad*","{PRIVATE}"]]\n', encoding="utf-8", newline="\n")
         out = self.run_cli("generate_hermes", audit=True)
         self.assertIn("not translated: always_allow.command_prefixes[0]", out)
         self.assertIn("not translated: always_allow.command_prefixes[1]", out)
@@ -168,19 +172,19 @@ class HermesTest(unittest.TestCase):
 
     def test_modes_categories_and_explicit_protection_switches(self):
         for mode in ("full", "strict"):
-            self.config.write_text(POLICY.replace('"normal"', json.dumps(mode)))
+            self.config.write_text(POLICY.replace('"normal"', json.dumps(mode)), encoding="utf-8", newline="\n")
             self.snapshot(True)
             for reply in (self.hook(command="git push"), self.hook("mcp_mail_send")):
                 self.assertEqual(reply.get("action"), None if mode == "full" else "approve")
             self.assertEqual(self.hook(command="git push blocked")["action"], "block")
             self.assertEqual(self.hook("mcp_bank_read")["action"], "block")
             self.assertEqual(self.hook("patch", path="AGENTS.md")["action"], "block")
-        self.config.write_text('mode="normal"\nworkspaces=["."]\n[autonomy]\nprotect_instruction_files=false\n')
+        self.config.write_text('mode="normal"\nworkspaces=["."]\n[autonomy]\nprotect_instruction_files=false\n', encoding="utf-8", newline="\n")
         self.snapshot(True)
         self.assertEqual(self.hook(command="git push"), {})
         self.assertEqual(self.hook("patch", path="AGENTS.md"), {})
         self.assertEqual(self.hook("patch", path=self.config.name)["action"], "block")
-        self.config.write_text(POLICY + "\n[autonomy]\nprotect_control_plane=false\n")
+        self.config.write_text(POLICY + "\n[autonomy]\nprotect_control_plane=false\n", encoding="utf-8", newline="\n")
         self.assertFalse(json.loads(self.build(True).snippet)["protected_paths"])
 
     def test_control_plane_paths_and_both_input_fields(self):
@@ -223,7 +227,7 @@ class HermesTest(unittest.TestCase):
         self.assertNotEqual(mixed, self.hook(command="rm a"))
         self.assertNotEqual(mixed, self.hook(command="git push"))
         self.assertEqual(mixed, self.hook(command="git push origin main; rm b"))
-        self.config.write_text(POLICY.replace('"normal"', '"full"'))
+        self.config.write_text(POLICY.replace('"normal"', '"full"'), encoding="utf-8", newline="\n")
         self.snapshot()
         self.assertEqual(self.hook(command="git status && rm keep.txt"), {})
         self.assertEqual(self.hook(command="rm keep.txt && git reset --hard")["action"], "block")
@@ -257,34 +261,33 @@ class HermesTest(unittest.TestCase):
         error = {"action": "block", "message": "Agent Permission Kit policy could not be loaded (fail-closed)."}
         self.assertEqual(self.hook(), error)
         self.snapshot()
-        good = self.target.read_text()
+        good = self.target.read_text(encoding="utf-8")
         for raw in (PRIVATE, "{}", "[]", " " * (gen.C.MAX_RULES + 1), good.replace('"schema_version": 1', '"schema_version": true'),
                     good.replace('"mode":', '"mode":"full", "mode":'), good.replace('"git"', 'null'),
                     good.replace('"mcp_mail_*"', '"*"'), good.replace('"protected_paths": []', '"protected_paths": [42]')):
-            self.target.write_text(raw)
+            self.target.write_text(raw, encoding="utf-8", newline="\n")
             self.assertEqual(self.hook(command=PRIVATE), error)
 
-    @unittest.skipUnless(os.name == "posix", "POSIX permissions and links")
     def test_installer_and_hook_refuse_links_including_parents(self):
         source = self.root / PRIVATE
-        source.write_text(self.build().snippet)
+        source.write_text(self.build().snippet, encoding="utf-8", newline="\n")
         self.folder.mkdir(parents=True)
-        for make in (self.target.symlink_to, self.target.hardlink_to):
+        for make in (self.target.hardlink_to, lambda src: symlink(self.target, src)):
             make(source)
             self.assertEqual(self.hook()["message"], gate.LOAD_ERROR)
             self.run_cli("install_hermes", "--target-dir", self.folder, "--apply", ok=False)
             self.target.unlink()
         self.folder.rmdir()
-        self.folder.symlink_to(self.root, target_is_directory=True)
-        (self.root / gate.POLICY_NAME).write_text(self.build().snippet)
+        symlink(self.folder, self.root, target_is_directory=True)
+        (self.root / gate.POLICY_NAME).write_text(self.build().snippet, encoding="utf-8", newline="\n")
         self.assertEqual(self.hook()["message"], gate.LOAD_ERROR)
         self.run_cli("install_hermes", "--target-dir", self.folder, "--apply", ok=False)
-        self.assertEqual(source.read_text(), self.build().snippet)
+        self.assertEqual(source.read_text(encoding="utf-8"), self.build().snippet)
 
     def test_apply_backup_permissions_noop_and_manual_config_preserved(self):
         config = self.home / ".hermes/config.yaml"
         config.parent.mkdir()
-        config.write_text(PRIVATE)
+        config.write_text(PRIVATE, encoding="utf-8", newline="\n")
         flags = ("--scope", "user", "--autonomy")
         preview = self.run_cli("install_hermes", *flags, audit=True)
         self.assertFalse(self.user.exists())
@@ -308,7 +311,7 @@ class HermesTest(unittest.TestCase):
             self.user.chmod(0o644)
             self.run_cli("install_hermes", *flags, "--apply")
             self.assertEqual(stat.S_IMODE(self.user.stat().st_mode), 0o600)
-        self.assertEqual(config.read_text(), PRIVATE)
+        self.assertEqual(config.read_text(encoding="utf-8"), PRIVATE)
 
     def test_readback_failures_and_unsafe_targets(self):
         result = self.build()
@@ -348,9 +351,9 @@ class HermesTest(unittest.TestCase):
         self.assertEqual(drift("--target-dir", self.folder), {"custom": "in_sync"})
         obj = json.loads(self.target.read_bytes())
         obj["mode"] = "strict"
-        self.target.write_text(json.dumps(obj))
+        self.target.write_text(json.dumps(obj), encoding="utf-8", newline="\n")
         self.assertEqual(drift()["project"], "drifted")
-        self.target.write_text(PRIVATE)
+        self.target.write_text(PRIVATE, encoding="utf-8", newline="\n")
         self.assertEqual(drift()["project"], "unreadable")
         self.assertIn("运行时未实测", self.run_cli("doctor", "--lang", "zh", audit=True, private=True))
 

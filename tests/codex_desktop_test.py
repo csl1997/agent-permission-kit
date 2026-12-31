@@ -17,6 +17,11 @@ import warnings
 from unittest.mock import patch
 import uuid
 
+if __package__:
+    from .cli_runner import isolated_env, symlink
+else:
+    from cli_runner import isolated_env, symlink
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import apk_observe as obs
@@ -42,7 +47,7 @@ class DesktopTest(unittest.TestCase):
         clock = patch.object(obs.time, "time_ns", return_value=START * 1000000)
         self.clock = clock.start()
         self.addCleanup(clock.stop)
-        self.env = {"HOME": str(self.root), "CODEX_HOME": str(self.root / "unused"), "PYTHONUTF8": "1"}
+        self.env = isolated_env({"HOME": str(self.root), "CODEX_HOME": str(self.root / "unused")})
         self.hook = hook_for(self.app, hook_event_name="PermissionRequest", tool_use_id="secret-call",
                              tool_name="Bash", tool_input={"command": "git push secret-argument"},
                              cwd="secret-location", transcript_path="secret-transcript", tool_response="secret-result")
@@ -57,7 +62,7 @@ class DesktopTest(unittest.TestCase):
     def run_cli(self, name, *args, payload=""):
         return subprocess.run([sys.executable, "-I", "-B", desktop.__file__, name, "--directory",
                                str(self.directory), *args], input=payload, env=self.env, cwd=self.root,
-                              text=True, capture_output=True, timeout=10)
+                              text=True, capture_output=True, timeout=10, encoding="utf-8")
 
     def weekly(self):
         stream = io.StringIO()
@@ -192,7 +197,7 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual((1, 1, 1, 0, 1000), (t["operations"], t["ok"], t["approved"], t["denied"], t["wait_ms"]))
         content = self.weekly()
         for path in self.directory.iterdir():
-            content += path.read_text()
+            content += path.read_text(encoding="utf-8")
             if os.name == "posix":
                 self.assertEqual(0, path.stat().st_mode & 0o077)
         for token in (self.app, self.cli, "secret", "git push", str(self.root)):
@@ -315,6 +320,16 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual((5, 1, 1, 2, 1, 0), (t["operations"], t["config_decisions"],
                          t["reviewer_decisions"], t["approved"], t["unknown"], t["timed"]))
 
+    def test_windows_never_enables_desktop_shell_hook(self):
+        with (patch.object(desktop, "os", SimpleNamespace(name="nt")),
+              patch.object(obs, "read_hook", side_effect=AssertionError),
+              contextlib.redirect_stdout(io.StringIO()) as out):
+            with self.assertRaises(ValueError):
+                desktop.preview(self.directory, 4318)
+            self.assertEqual(0, desktop.main(["hook", "--directory", str(self.directory)]))
+            self.assertEqual("", out.getvalue())
+        self.assertFalse(self.directory.exists())
+
     @unittest.skipUnless(os.name == "posix", "POSIX hook shell quoting")
     def test_preview_works_in_disposable_directory_without_trusting_anything(self):
         result = self.run_cli("preview")
@@ -326,7 +341,7 @@ class DesktopTest(unittest.TestCase):
         with patch.object(desktop, "now", return_value=int(time.time()*1000)-2000):
             self.pair()
         p = subprocess.run(shlex.split(command), cwd=self.root, env=self.env, input=json.dumps(self.hook),
-                           text=True, capture_output=True, timeout=10)
+                           text=True, capture_output=True, timeout=10, encoding="utf-8")
         self.assertEqual((0, "", ""), (p.returncode, p.stdout, p.stderr))
         self.assertEqual(["request"], [r["event"] for r in report.read(self.path)])
         for body in ("{", json.dumps(self.decision), json.dumps({**self.hook, "pad": "a" * 1048576})):
@@ -341,9 +356,9 @@ class DesktopTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             desktop.observe(self.directory, self.hook)
         self.assertFalse(self.path.exists())
-        if os.name == "posix":
+        with self.subTest(kind="symlink"):
             path.rename(self.root / "original")
-            path.symlink_to(self.root / "original")
+            symlink(path, self.root / "original")
             with self.assertRaises(ValueError):
                 desktop.observe(self.directory, self.hook)
             self.assertFalse(self.path.exists())
@@ -386,7 +401,7 @@ class WorkspacePilotTest(unittest.TestCase):
             self.assertTrue(obs.valid(row))
             self.assertEqual((platform, obs.digest(name), event), (row["platform"], row["project"], row["event"]))
             for part in (self.app, self.unknown, str(self.root), "private-", "git push", name):
-                self.assertNotIn(part, path.read_text())
+                self.assertNotIn(part, path.read_text(encoding="utf-8"))
 
     def test_scope_and_sources_fail_closed(self):
         for path in (None, "", "relative", str(self.root), str(self.workspace)+"2", str(self.excluded),
@@ -398,9 +413,9 @@ class WorkspacePilotTest(unittest.TestCase):
             self.assertFalse(self.send(**changes))
         with self.assertRaises(ValueError):
             self.send(cwd=str(self.workspace / ".."))
-        if os.name == "posix":
+        with self.subTest(kind="symlink"):
             link = self.workspace / "redirect"
-            link.symlink_to(self.root)
+            symlink(link, self.root, target_is_directory=True)
             with self.assertRaises(ValueError):
                 self.send(cwd=str(link))
         self.assertFalse(list(self.base.glob("*/permissions.jsonl")))
