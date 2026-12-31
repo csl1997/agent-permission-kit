@@ -2,7 +2,7 @@
 """CLI tests for tools/sync.py (TDD: written before the implementation).
 
 Usage: python3 -m unittest discover -s tests -p "*_test.py"
-Standard library only (Python 3.11 or newer). Every run is a subprocess with
+Standard library only (Python 3.11 or newer). CLI cases use main() and subprocesses with
 HOME, USERPROFILE, CODEX_HOME and CLAUDE_CONFIG_DIR inside a temporary directory,
 and with Git isolated from any real configuration.
 
@@ -35,6 +35,11 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+
+if __package__:
+    from .cli_runner import run_cli
+else:
+    from cli_runner import run_cli
 
 ROOT = Path(__file__).resolve().parent.parent
 SYNC = ROOT / "tools" / "sync.py"
@@ -100,8 +105,8 @@ class SyncTest(unittest.TestCase):
 
     def run_tool(self, script, *args):
         """Any tool script with the same config, environment and working directory."""
-        return subprocess.run([sys.executable, "-B", str(script), "--config", str(self.config_path), *args],
-                              cwd=self.tmp, env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+        return run_cli(script, "--config", self.config_path, *args, cwd=self.tmp, env=self.env,
+                       real=getattr(self, "real_cli", False), timeout=120)
 
     def run_sync(self, *args, scope="user"):
         """sync.py; scope=None leaves --scope out so the tool's own default applies."""
@@ -279,7 +284,21 @@ class SyncTest(unittest.TestCase):
         self.assertIn("POLICY JSON", out)
         self.assertEqual([], list(self.home.iterdir()))
 
+    def test_in_process_dispatch_matches_real_cli_and_restores_state(self):
+        before = (dict(os.environ), Path.cwd(), sys.argv, sys.path.copy(), tempfile.tempdir,
+                  sys.stdin, sys.stdout, sys.stderr, sys.dont_write_bytecode)
+        self.config()
+        for targets in ("codex,claude_code,antigravity,hermes", "unknown"):
+            args = ("--config", self.config_path, "--scope", "user", "--target", targets, "--autonomy")
+            child = run_cli(SYNC, *args, cwd=self.tmp, env=self.env, real=True)
+            inline = run_cli(SYNC, *args, cwd=self.tmp, env=self.env)
+            self.assertEqual((child.returncode, child.stdout, child.stderr),
+                             (inline.returncode, inline.stdout, inline.stderr))
+            self.assertTrue(before == (dict(os.environ), Path.cwd(), sys.argv, sys.path, tempfile.tempdir,
+                                      sys.stdin, sys.stdout, sys.stderr, sys.dont_write_bytecode))
+
     def test_cli_repeats_and_commas_dedupe_in_first_seen_order(self):
+        self.real_cli = True
         self.config()
         proc = self.run_sync("--target", "codex,claude_code,codex", "--target", "claude_code", "--target", "hermes,codex")
         self.assert_ok(proc, ["codex", "claude_code", "hermes"], (3, 0, 0))
@@ -461,6 +480,7 @@ class SyncTest(unittest.TestCase):
         self.assertFalse((self.tmp / "codex_home").exists() or (self.tmp / "claude_home").exists())
 
     def test_first_installer_failure_continues_in_preview(self):
+        self.real_cli = True
         self.check_first_installer_failure(apply=False)
 
     def test_first_installer_failure_continues_and_later_files_need_apply(self):

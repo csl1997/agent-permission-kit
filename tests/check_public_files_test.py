@@ -1893,6 +1893,10 @@ class CheckPublicFilesTest(unittest.TestCase):
         self.assertIn("tests/generate_antigravity_test.py", C.FILES)
         self.assertIn("docs/configurator.html", C.FILES)
         self.assertIn("tests/configurator_test.py", C.FILES)
+        self.assertIn("tools/configure.py", C.FILES)
+        self.assertIn("tools/configure.html", C.FILES)
+        self.assertIn("tests/configure_test.py", C.FILES)
+        self.assertIn("tests/cli_runner.py", C.FILES)
         self.assertIn("tools/inspect_local.py", C.FILES)
         self.assertIn("tests/inspect_local_test.py", C.FILES)
         self.assertIn("tools/doctor.py", C.FILES)
@@ -1901,8 +1905,8 @@ class CheckPublicFilesTest(unittest.TestCase):
         for path in ("tools/generate_hermes.py", "tools/hermes_gate.py", "tools/install_hermes.py",
                      "tests/generate_hermes_test.py"):
             self.assertIn(path, C.FILES)
-        self.assertEqual(67, len(set(C.FILES)))
-        self.assertEqual(67, len(C.FILES))
+        self.assertEqual(71, len(set(C.FILES)))
+        self.assertEqual(71, len(C.FILES))
 
     def test_first_setup_guidance(self):
         front, body = self.skill_parts()

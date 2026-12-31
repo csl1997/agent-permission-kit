@@ -29,6 +29,8 @@ Claude Code 和 Antigravity 可以把类别 `matchers` 里列出的 MCP 工具�
 
 **命令行** · 使用 Python 3.11+。将下载的策略或[精简模板](templates/agent-permission.starter.toml)保存为目标 Git 根目录（`<repo>`）下的 `agent-permission.toml`，设 `workspaces = ["."]`，在该目录运行。全部参数见[完整示例](templates/agent-permission.example.toml)。`<kit>` 代表工具包绝对路径。同步默认项目级，用户级用 `--scope user`。
 
+运行 `python3 -B "<kit>/tools/configure.py"` 可打开仅监听本机回环的工作台，按本机 MCP 清单调整草稿并只读预览四端产物，不自动写盘。
+
 先用 `python3 -B "<kit>/tools/inspect_local.py"` 盘点设置，再用下方的 `tools/sync.py` 预览，确认后同步。
 最后用 `python3 -B "<kit>/tools/doctor.py" --config agent-permission.toml --scope project --lang zh` 体检规则、检查漂移，范围和 `--autonomy` 与同步时保持一致。
 `normal` 模式下，`--autonomy` 也会为 Claude Code 和 Antigravity CLI 开启编辑自动放行（`acceptEdits` / `accept-edits`）、沙箱和默认的控制面写保护。

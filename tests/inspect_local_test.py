@@ -2,7 +2,6 @@
 
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,6 +9,11 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
 from uuid import uuid4
+
+if __package__:
+    from .cli_runner import run_cli
+else:
+    from cli_runner import run_cli
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
@@ -60,9 +64,8 @@ class InventoryTest(unittest.TestCase):
         before = self.snapshot()
         outputs = []
         for flags in ([], ["--json"]):
-            run = subprocess.run([sys.executable, "-B", str(TOOLS / "inspect_local.py"), *args, *flags],
-                                 cwd=self.repo, env=self.env, stdin=subprocess.DEVNULL,
-                                 capture_output=True, timeout=15, encoding="utf-8")
+            run = run_cli(TOOLS / "inspect_local.py", *args, *flags, cwd=self.repo, env=self.env,
+                          real=getattr(self, "real_cli", False), text=True, timeout=15)
             self.assertNotIn(SAMPLE, run.stdout + run.stderr)
             self.assertNotIn(str(self.root), run.stdout + run.stderr)
             self.assertEqual(run.returncode, 0, run.stderr)
@@ -78,6 +81,7 @@ class InventoryTest(unittest.TestCase):
         return {r["path"]: r for r in rows}
 
     def test_standard_locations_redaction_and_read_only(self):
+        self.real_cli = True
         self.put("~/agent-permission.toml", SAMPLE)
         self.put("~/.config/agent-permission/agent-permission.toml", 'mode = "strict"')
         self.put("<repo>/agent-permission.toml", f'mode = "normal"\nworkspaces = ["{SAMPLE}"]')

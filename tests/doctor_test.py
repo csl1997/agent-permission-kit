@@ -12,6 +12,11 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+if __package__:
+    from .cli_runner import run_cli
+else:
+    from cli_runner import run_cli
+
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 import doctor  # noqa: E402
@@ -93,8 +98,11 @@ class DoctorTest(unittest.TestCase):
             cmd += ["--repo", str(self.repo)]
         if export:
             cmd += ["--html", str(self.html)]
-        result = subprocess.run([*cmd, *args], cwd=cwd or self.root, env=self.env, stdin=subprocess.DEVNULL,
-                                capture_output=True, encoding="utf-8", timeout=15)
+        if audit or "PYTHONIOENCODING" in self.env or getattr(self, "real_cli", False):
+            result = subprocess.run([*cmd, *args], cwd=cwd or self.root, env=self.env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, encoding="utf-8", timeout=15)
+        else:
+            result = run_cli(*cmd[2:], *args, cwd=cwd or self.root, env=self.env, text=True)
         self.redacted(result.stdout + result.stderr)
         if success:
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -156,6 +164,7 @@ class DoctorTest(unittest.TestCase):
         self.assertIn(label + " skipped", text)
 
     def test_four_platforms_mcp_and_redaction_every_format(self):
+        self.real_cli = True
         self.put(self.policy, POLICY)
         self.put(self.home / ".codex/config.toml", f'[mcp_servers."@scope/name"]\ncommand = "{SAMPLE}"')
         self.put(self.repo / ".codex/config.toml", f'[mcp_servers.local]\nargs = ["{SAMPLE}"]')

@@ -17,6 +17,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
+from cli_runner import run_cli
 import setup_codex as W  # noqa: E402
 import codex_setup_core as core  # noqa: E402
 import codex_rule_check as check  # noqa: E402
@@ -33,7 +34,7 @@ class SetupTest(unittest.TestCase):
         self.work.mkdir()
         self.home = self.base / "home"
         self.home.mkdir()
-        self.env = dict(PATH=os.environ.get("PATH", ""), HOME=str(self.home),
+        self.env = dict(PATH=os.environ.get("PATH", ""), HOME=str(self.home), TMPDIR=str(self.base),
                         CODEX_HOME=str(self.home / "scratch-codex"), PYTHONUTF8="1",
                         GIT_CEILING_DIRECTORIES=str(self.base), GIT_CONFIG_GLOBAL=os.devnull,
                         GIT_CONFIG_NOSYSTEM="1")
@@ -47,8 +48,8 @@ class SetupTest(unittest.TestCase):
         self.before = tree(self.base)
 
     def cli(self, *args, stdin=""):
-        return subprocess.run([sys.executable, "-B", W.__file__, "--project", str(self.work), *args],
-                              input=stdin, capture_output=True, text=True, env=self.env, cwd=self.base, timeout=40)
+        return run_cli(W.__file__, "--project", self.work, *args, cwd=self.base, env=self.env,
+                       stdin=stdin, text=True, timeout=40, real=getattr(self, "real_cli", False))
 
     def terminal(self, *args, answers=(), apply=True):
         out = io.StringIO()
@@ -68,6 +69,7 @@ class SetupTest(unittest.TestCase):
         return output
 
     def test_default_preview_full_diff_zero_writes(self):
+        self.real_cli = True
         result = self.cli("--defaults", "--lang", "zh")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(2, result.stdout.count("--- /dev/null"))
@@ -95,6 +97,7 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(before, tree(self.base))
 
     def test_noninteractive_apply_is_refused(self):
+        self.real_cli = True
         result = self.cli("--pilot", "--apply", stdin="SAVE\nINSTALL\n")
         self.assertNotEqual(0, result.returncode)
         self.assertIn("terminal", result.stderr)
@@ -858,6 +861,7 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(0, core.runtime_status(decisions, fresh=True, control="direct", probe="native_prompt").verified)
 
     def test_verify_owner_only_read_only_no_persistent_attestation(self):
+        self.real_cli = True
         self.install_pilot()
         installed = tree(self.base)
         self.assertNotEqual(0, self.cli("--verify", stdin="YES\nYES\n1\n").returncode)

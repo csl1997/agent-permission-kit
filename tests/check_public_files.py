@@ -15,6 +15,7 @@ if sys.version_info < (3, 11):
     sys.exit("check_public_files.py requires Python 3.11 or newer (tomllib)")
 
 import datetime as dt
+from functools import lru_cache
 import os
 import posixpath
 import re
@@ -73,6 +74,9 @@ FILES = (
     "tests/configurator_test.py",
     "tools/permission_presets.py",
     "tools/_common.py",
+    "tools/configure.py",
+    "tools/configure.html",
+    "tests/configure_test.py",
     "tools/inspect_local.py",
     "tests/inspect_local_test.py",
     "tools/doctor.py",
@@ -97,6 +101,7 @@ FILES = (
     "tests/autonomy_revision_test.py",
     "tests/report_summary_test.py",
     "tests/sync_test.py",
+    "tests/cli_runner.py",
 )
 
 # ASCII-only scanning: \s, \w, \d and \b match ASCII characters only, and
@@ -1233,22 +1238,28 @@ def superseded_rule_one(text):
     return labels
 
 
+@lru_cache(maxsize=32)
+def document_errors(rel, text):
+    """Reuse pure wording checks only for identical paths and document contents."""
+    errors = []
+    text = prose(text)
+    for label, regex in REQUIRED.get(rel, {}).items():
+        if not regex.search(text):
+            errors.append(f"{rel}: missing guidance: {label}")
+    for label, regex in LEGACY.items():
+        if regex.search(text):
+            errors.append(f"{rel}: legacy wording: {label}")
+    for label in superseded_rule_one(text):
+        errors.append(f"{rel}: {SUPERSEDED_LABEL}: {label}")
+    if misleading_claim(text):
+        errors.append(f"{rel}: misleading claim: {CLAIM_LABEL}")
+    return tuple(errors)
+
+
 def check_documents(contents, errors):
     for rel in DOCS:
-        text = contents.get(rel)
-        if text is None:
-            continue
-        text = prose(text)
-        for label, regex in REQUIRED.get(rel, {}).items():
-            if not regex.search(text):
-                errors.append(f"{rel}: missing guidance: {label}")
-        for label, regex in LEGACY.items():
-            if regex.search(text):
-                errors.append(f"{rel}: legacy wording: {label}")
-        for label in superseded_rule_one(text):
-            errors.append(f"{rel}: {SUPERSEDED_LABEL}: {label}")
-        if misleading_claim(text):
-            errors.append(f"{rel}: misleading claim: {CLAIM_LABEL}")
+        if contents.get(rel) is not None:
+            errors.extend(document_errors(rel, contents[rel]))
     if all(contents.get(rel) is not None for rel in READMES):
         counts = {len(re.findall(r"^## ", contents[rel], re.MULTILINE)) for rel in READMES}
         if len(counts) > 1:

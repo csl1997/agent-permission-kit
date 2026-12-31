@@ -6,11 +6,18 @@ import json
 import os
 from pathlib import Path
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
+
+if __package__:
+    from .cli_runner import run_cli
+else:
+    from cli_runner import run_cli
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
@@ -59,9 +66,19 @@ class TempGateTest(unittest.TestCase):
                                   cwd=str(self.repo), tool_input={"command": cmd}), **fields})
 
     def invoke(self, raw="", args=None, cwd=None):
-        result = subprocess.run([sys.executable, "-I", "-B", SCRIPT, *(self.args if args is None else args)],
-                                cwd=cwd or self.repo, env=self.env, text=True, input=raw,
-                                capture_output=True, timeout=6)
+        handler = signal.getsignal(signal.SIGALRM)
+        if (args is not None or getattr(self, "real_cli", False) or any(signal.getitimer(signal.ITIMER_REAL))
+                or handler is None or threading.current_thread() is not threading.main_thread()):
+            result = subprocess.run([sys.executable, "-I", "-B", SCRIPT, *(self.args if args is None else args)],
+                                    cwd=cwd or self.repo, env=self.env, text=True, input=raw,
+                                    capture_output=True, timeout=6)
+        else:
+            # main arms a real deadline and may leave it running on refusal.
+            try:
+                result = run_cli(SCRIPT, *self.args, cwd=cwd or self.repo, env=self.env, text=True, stdin=raw)
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, handler)
         self.assertEqual((0, ""), (result.returncode, result.stderr))
         return result.stdout
 
@@ -74,6 +91,7 @@ class TempGateTest(unittest.TestCase):
                 self.assertEqual("", self.invoke(self.event(cmd)))
 
     def test_owner_area_requires_no_creation_record_and_hook_never_deletes(self):
+        self.real_cli = True
         self.file(".apk-tmp/a.txt")
         self.configure(["scratch/**", ".apk-tmp/**"])
         for cmd in ("rm scratch/a.tmp", "rm -f -- ./scratch/a.tmp .apk-tmp/a.txt",
@@ -84,6 +102,7 @@ class TempGateTest(unittest.TestCase):
         self.assertFalse((self.home / "codex").exists())
 
     def test_preview_is_opt_in_and_round_trips_without_installing(self):
+        self.real_cli = True
         cfg = self.home / "agent-permission.toml"
         self.assertEqual("", self.invoke(self.event(), args=[]))
         self.assertEqual("", self.invoke(self.event(), args=["--hook"]))
@@ -289,6 +308,7 @@ class TempGateTest(unittest.TestCase):
         self.assertTrue((self.repo / "scratch/run/b.tmp").exists())
 
     def test_symlink_targets_parents_hardlinks_and_special_files(self):
+        self.real_cli = True
         zone = self.repo / "scratch"
         (zone / "batch").mkdir()
         (zone / "batch/link").symlink_to(zone / "a.tmp")

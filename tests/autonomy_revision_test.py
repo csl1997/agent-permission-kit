@@ -277,6 +277,7 @@ class Shared:
     # --- dot paths ---------------------------------------------------------------
 
     def test_cli_config_with_a_dot_slash_prefix_is_read(self):
+        self.real_cli = True
         (self.work / "agent-permission.toml").write_text(config(deny={"command_prefixes": [["fakedot"]]}),
                                                          encoding="utf-8")
         result = self.run_tool(self.GEN, "--config", "./agent-permission.toml")

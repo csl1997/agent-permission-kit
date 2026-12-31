@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="LANGUAGE">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Permission Kit</title>
+<style nonce="NONCE">
+*{box-sizing:border-box}
+:root{font:15px/1.5 system-ui,sans-serif;color:#162b32;background:#f5f7f7;--line:#d7e0e1;--green:#006f60}
+body{margin:0}
+header,section,article{background:white;border:1px solid var(--line)}
+header{border-width:0 0 1px}
+nav,main{max-width:1230px;margin:auto;padding:16px 3%}
+nav,.row,.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+nav strong,.row>:first-child{margin-right:auto}
+nav strong{font-size:17px;letter-spacing:-.4px}
+svg{color:var(--green);vertical-align:middle;margin-right:5px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(24px,3vw,32px);letter-spacing:-.8px}
+h2{font-size:17px}
+small,p,summary{color:#536871;font-size:13px}
+p{margin:5px 0;overflow-wrap:anywhere}
+main{padding-top:26px;padding-bottom:60px}
+section,article{border-radius:12px;padding:19px;margin-top:16px;min-width:0}
+.platforms,.grid,.checks{display:grid;gap:12px}
+.platforms{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:14px}
+.grid{grid-template-columns: minmax(0, .94fr) minmax(0,1.06fr);gap:16px;align-items:start}
+.checks{grid-template-columns:1fr 1fr;margin-top:10px}
+input,button,select{font:inherit;accent-color:var(--green)}
+button,select,input[type=text],.platform{padding:7px 12px;background:white;color:inherit;border:1px solid #bdcccf;border-radius:7px;font-size:14px}
+button,select,summary,label{cursor:pointer}
+button:hover,select:hover,.platform:hover{border-color:var(--green);background:#ecf7f4}
+input[type=checkbox]{width:17px;height:17px;vertical-align:middle;margin:0 6px 2px 0}
+input[type=text]{width:100%;margin:10px 0 0}
+.platform{padding:12px;overflow-wrap:anywhere;display:block}
+.platform:has(:checked){background:#edf9f5;border-color:var(--green)}
+.platform small{display:block;margin-top:6px}
+.status{color:var(--green);font-size:13px;font-weight:600}
+button.primary,button.active{background:var(--green);color:white;border-color:var(--green)}
+button.primary:hover{background:#00554b}
+button:disabled{opacity:.55;cursor:default}
+.actions{gap:6px}#modes{margin-top:10px}
+.actions button{flex:1}
+hr{border:0;border-top:1px solid var(--line);margin:15px 0}
+summary{margin-top:10px;font-weight:600}
+details p{overflow-wrap:anywhere}
+aside{position:sticky;top:0;min-width:0}
+pre,code{font:13px/1.65 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+pre{background:#122831;color:#d9f4eb;padding:16px;border-radius:8px;max-height:47vh;overflow:auto;tab-size:2}
+code{display:block;padding:10px;background:#f0f4f4;margin:7px 0;border-radius:6px}
+#risk,#info:not(:empty){background:#fff5df;color:#754808;padding:10px 12px;margin-top:12px;border-radius:7px;font-size:14px}
+#error{color:#a32a24;font-weight:600}
+#preview .actions{margin:12px 0}
+#preview .actions button{font-size:13px;padding:7px}
+#servers .row{margin-top:9px;overflow-wrap:anywhere}
+#servers b{min-width:0;flex:1;font-size:14px}
+#servers small{display:block;font-weight:400}
+@media(max-width:880px){.platforms{grid-template-columns:1fr 1fr}.grid{display:block}aside{position:static}}
+@media(max-width:520px){nav strong{width:100%}section,article{padding:14px}.checks{grid-template-columns:1fr}.platform{padding:9px}.platforms{gap:7px}.platform input{display:block;margin-bottom:7px}}
+</style>
+<header><nav>
+<strong><svg width="25" height="28" viewBox="0 0 26 28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M13 2 24 6v8q0 7-11 12Q2 21 2 14V6Z"/><path d="m8 13 4 4 6-7"/></svg>Agent Permission Kit</strong>
+<button id="lang">中文 / EN</button><button id="stop" data-zh="关闭工作台">Close workbench</button>
+</nav></header>
+<main>
+<h1 data-zh="权限工作台">Permission workbench</h1>
+<p data-zh="仅本机回环 · 只读预览 · 不会自动写入任何配置">Loopback only · Read-only preview · No automatic writes</p>
+<p id="info"></p>
+<div id="workspace" hidden>
+<section>
+<div class="row"><h2 data-zh="选择同步平台">Choose sync targets</h2><span id="summary" class="status"></span></div>
+<p data-zh="勾选只影响同步命令和草稿。四端均可预览。体检包含模拟加载的片段，未验证运行时行为。">Selection affects the draft and commands. Preview all four platforms. Static checks include simulated fragments. Runtime behavior is unverified.</p>
+<div class="platforms" id="platforms"></div>
+<details><summary data-zh="查看现有文件、规则计数与策略漂移">Inspect files, rule counts and policy drift</summary><div id="files"></div></details>
+</section>
+<div class="grid">
+<div id="controls">
+<section>
+<div class="row"><h2 data-zh="确认模式">Confirmation mode</h2>
+<label><input id="auto" type="checkbox">--autonomy</label></div>
+<div class="actions" id="modes"></div>
+<p id="modeNote"></p>
+<hr>
+<div class="row"><label for="network" data-zh="联网模式">Network</label><select id="network"></select></div>
+<div id="hosts"><input type="text" id="domains" placeholder="example.org, docs.example.org" autocomplete="off" aria-label="DNS"><p data-zh="请填写至少一个完整域名，用逗号分隔。不会读取已有名单到草稿。">Enter exact hosts separated by commas. Existing lists are never copied into the draft.</p></div>
+<hr>
+<h2 data-zh="需要确认的危险操作">Dangerous categories</h2>
+<div class="checks" id="categories"></div>
+<p data-zh="消息与付款需要匹配实际工具。full 模式不生成询问规则。">Messages and payments need matching tools. Full mode omits ask rules.</p>
+<div id="risk" role="status" hidden></div>
+</section>
+<section>
+<h2 data-zh="已配置的 MCP 服务器">Configured MCP servers</h2>
+<div id="servers"></div>
+<hr>
+<p data-zh="询问或禁止覆盖该服务器的全部工具。Claude Code 和 Antigravity CLI 可通过 --settings 加载原生规则，Hermes 需手动启用钩子。Codex 请按适配指南手动合并 default_tools_approval_mode / approval_mode / disabled_tools。">Ask or deny covers every tool on that server. Load native Claude Code and Antigravity CLI rules with --settings. Hermes needs manual hook activation. For Codex, manually merge default_tools_approval_mode / approval_mode / disabled_tools as described in the adapter guide.</p>
+</section>
+</div>
+<aside>
+<article id="preview">
+<div class="row"><h2 data-zh="实时预览">Live preview</h2><button class="primary" id="save" data-zh="下载 TOML">Download TOML</button></div>
+<div class="actions" id="tabs"></div>
+<p id="error" role="alert"></p>
+<div id="product"></div>
+</article>
+<section>
+<div class="row"><h2 data-zh="审阅与同步">Review and sync</h2><select id="scope" aria-label="Scope"></select></div>
+<p data-zh="在目标仓库根目录审阅草稿，确认后另存为 agent-permission.toml。替换 &lt;kit&gt;，先在此目录运行预览。">Review the draft before saving it as agent-permission.toml at the repository root. Replace &lt;kit&gt; and run the preview there.</p>
+<div id="commands"></div>
+<p id="feedback" role="status"></p>
+</section>
+</aside>
+</div>
+</div>
+</main>
+<script nonce="NONCE">
+"use strict";
+const $ = id => document.getElementById(id);
+const sessionKey = location.hash.slice(1);
+history.replaceState(null, "", "/");
+const names = {codex:"Codex", claude_code:"Claude Code", antigravity:"Antigravity", hermes:"Hermes"};
+const categories = {delete_non_temp:["Delete non-temp files","删除非临时文件"],git_push:["Git push","推送代码"],external_message:["Send messages","对外发消息"],payment:["Payments","付款"]};
+let relaxed = false;
+let zh = document.documentElement.lang === "zh", state, form, result, tab="TOML", version=0, timer;
+const tr = (en,cn) => zh ? cn : en;
+const add = (parent, tag, text="") => {
+  const el=document.createElement(tag);
+  el.textContent=text;
+  parent.append(el);
+  return el;
+};
+async function api(route, data) {
+  const headers = new Headers({"Content-Type":"application/json"});
+  headers.set("X-APK-Token", sessionKey);
+  const response=await fetch("/api/"+route, {method:data?"POST":"GET", credentials:"omit",
+    headers, body:JSON.stringify(data)});
+  if (!response.ok) throw Error();
+  return response.json();
+}
+function options(el, items, value, fn) {
+  el.replaceChildren();
+  for (const [key,label] of Object.entries(items)) add(el,"option",label).value=key;
+  el.value=value;
+  el.onchange=()=>{fn(el.value); change()};
+}
+function check(parent,key,label,list) {
+  const box=add(parent,"label"), input=add(box,"input");
+  input.type="checkbox"; input.checked=list.includes(key);
+  input.onchange=()=>{if(input.checked) list.push(key); else list.splice(list.indexOf(key),1); change()};
+  add(box,"b",label);
+  return box;
+}
+function buttons(el,items,value,fn) {
+  el.replaceChildren();
+  for (const [key,label] of Object.entries(items)) {
+    const button=add(el,"button",label);
+    button.classList.toggle("active",key===value);
+    button.setAttribute("aria-pressed",key===value);
+    button.onclick=()=>fn(key);
+  }
+}
+function translate(){
+  document.documentElement.lang=zh?"zh":"en";
+  $("lang").textContent=tr("简体中文","English");
+  for (const node of document.querySelectorAll("[data-zh]")) {
+    node.dataset.en ??= node.textContent;
+    node.textContent=tr(node.dataset.en,node.dataset.zh);
+  }
+}
+function controls(){
+  const s=state.summary;
+  $("summary").textContent=tr("Scan ","扫描范围 ")+state.scope+" · "+s.routine_interrupted+tr(" routine interruptions"," 项日常误拦")+" · "+s.dangerous_unprotected+tr(" unprotected risks"," 项危险样例无保护");
+  $("info").textContent=state.source==="invalid"?tr("Policy unavailable or invalid. Starting a new draft.","策略无法读取或无效，已使用新草稿。"):
+    state.source==="partial"?tr("Imported only mode, network mode, built-ins and known targets. This new draft excludes existing paths, hosts and custom rules. Compare before replacing anything.","仅载入确认模式、联网模式、内置类别和已知平台。新草稿不含原路径、域名或自定义规则，替换前请逐项比对。"):"";
+  for (const id of ["platforms","files","categories","servers"]) $(id).replaceChildren();
+  const rows=[...state.policies];
+  for(const [key,label] of Object.entries(names)){
+    const p=state.platforms[key], card=check($("platforms"),key,label,form.targets);
+    card.className="platform";
+    const status={found:tr("Detected","已检测"),missing:tr("No files","未发现文件"),partial:tr("Incomplete","扫描不完整")};
+    add(card,"small",(status[p.status]||p.status)+" · "+p.mcp_servers.length+" MCP");
+    const modes=[...new Set(p.files.map(f=>f.mode).filter(Boolean))];
+    if(modes.length) add(card,"small",modes.join(" / "));
+    rows.push(...p.files);
+  }
+  for (const row of rows.filter(r=>r.status!=="missing")){
+    const counts=["mode","prefix_rules","allow","ask","deny"].filter(k=>k in row).map(k=>k+" "+row[k]);
+    add($("files"),"p",[row.path,row.status,...counts].join(" · "));
+  }
+  if (!state.drift.enabled) add($("files"),"p",tr("No valid reference policy. Draft comparisons appear in each preview.","没有可比对的参考策略，各端预览会显示与新草稿的差异状态。"));
+  if (state.drift.enabled) add($("files"),"strong",tr("Reference policy · ","比对基准 · ")+state.reference+(state.drift.autonomy?" · --autonomy":""));
+  for(const t of state.drift.targets) add($("files"),"p",[names[t.platform],t.scope,t.status].join(" · "));
+  $("auto").checked=form.autonomy;
+  $("auto").onchange=()=>{form.autonomy=$("auto").checked;change()};
+  options($("network"),{offline:tr("Offline","离线"),allowlist:tr("Allowlist","仅允许列出的域名"),unrestricted:tr("Unrestricted","不限制")},form.network,v=>{
+    const modes=["offline","allowlist","unrestricted"];
+    relaxed=modes.indexOf(v)>modes.indexOf(form.network);
+    form.network=v;
+  });
+  const scopes={project:tr("Project","项目级"),user:tr("User","用户级")};
+  options($("scope"),state.scope==="both"?scopes:{[state.scope]:scopes[state.scope]},form.scope,v=>form.scope=v);
+  $("domains").oninput=change;
+  for(const key of state.builtins) check($("categories"),key,tr(...categories[key]),form.categories);
+  if(!state.servers.length) add($("servers"),"p",tr("No servers detected in this scope.","当前范围未检测到服务器。"));
+  for(const name of state.servers){
+    const row=add($("servers"),"div"); row.className="row";
+    const label=add(row,"b",name);
+    add(label,"small",Object.keys(names).filter(k=>state.platforms[k].mcp_servers.includes(name)).map(k=>names[k]).join(" · "));
+    if(!Object.hasOwn(form.mcp,name)) {add(row,"small",tr("Manual mapping required","需手动映射"));continue}
+    if(state.hermes_manual.includes(name)) add(label,"small",tr("Hermes needs a manual rule","Hermes 需手动配置"));
+    const select=add(row,"select");select.setAttribute("aria-label",name);
+    options(select,{inherit:tr("Inherit","沿用"),ask:tr("Ask","询问"),deny:tr("Deny","禁止")},form.mcp[name],v=>{
+      const levels=["inherit","ask","deny"];
+      relaxed=levels.indexOf(v)<levels.indexOf(form.mcp[name]);
+      form.mcp[name]=v;
+    });
+  }
+}
+function change(){
+  buttons($("modes"),{strict:tr("Strict","严格"),normal:tr("Normal","普通"),full:tr("Full","完全自主")},form.mode,key=>{relaxed=form.mode==="strict" && key==="normal";form.mode=key;change()});
+  $("modeNote").textContent=form.mode+" · "+({strict:tr("Confirm twice in rule text.","按规则文本确认两次。"),normal:tr("Confirm once for selected risks.","所选危险操作确认一次。"),full:tr("Record automatic allows at task end.","任务结束时列出自动放行的危险操作。")})[form.mode];
+  $("hosts").hidden=form.network!=="allowlist";
+  form.domains=$("hosts").hidden?[]:$("domains").value.trim().split(/[\s,，]+/).filter(Boolean);
+  const risk=[];
+  if(form.mode==="full")risk.push(tr("Full skips confirmation for dangerous categories, including MCP Ask.","完全自主会跳过危险类别的确认，包括 MCP 询问。"));
+  if(form.categories.length<state.builtins.length)risk.push(tr("Unchecked categories lose their default prompts.","取消勾选的类别将失去默认询问保护。"));
+  if(relaxed)risk.push(tr("This change reduces restrictions. Review the preview before saving.","此项调整放宽了限制，保存前请核对预览。"));
+  if(form.autonomy && form.mode!=="strict")risk.push(tr("Autonomy may allow edits without a prompt.","启用自主设置可能允许免确认编辑。"));
+  $("risk").hidden=!risk.length;$("risk").textContent=risk.join(" ");
+  const current=++version;
+  clearTimeout(timer);
+  result=null;show();
+  if(form.network==="allowlist" && !form.domains.length){
+    $("error").textContent=tr("Enter the allowed domains to preview.","请先填写允许访问的域名，再查看预览。");
+    return;
+  }
+  timer=setTimeout(async()=>{
+    try{
+      const next=await api("preview",form);
+      if(current===version){result=next;show()}
+    }catch{
+      if(current===version)$("error").textContent=tr("Preview unavailable. Check exact domain names, settings and connection.","无法预览，请检查域名、所选设置与连接。");
+    }
+  },100);
+}
+function show(){
+  buttons($("tabs"),{TOML:"TOML",...names},tab,key=>{tab=key;show()});
+  const pane=$("product"), commands=$("commands");
+  pane.replaceChildren();commands.replaceChildren();
+  $("feedback").textContent="";
+  $("save").disabled=!result;
+  $("error").textContent=result?"":tr("Generating…","生成中…");
+  if(!result)return;
+  if(tab==="TOML")add(pane,"pre",result.toml);
+  else{
+    const p=result.platforms[tab];
+    add(pane,"p",form.scope+" · "+p.status+" · "+p.summary);
+    for(const w of p.warnings)add(pane,"p",w);
+    for(const key of ["rules","snippet","yaml"]) if(key in p){
+      add(pane,"strong",key==="yaml"?"config.yaml · "+tr("manual merge","手动合并"):key==="rules"?".rules":tab==="codex"?"TOML":"JSON");
+      add(pane,"pre",p[key]);
+    }
+    const detail=add(pane,"details");add(detail,"summary",tr("Full coverage report","完整覆盖报告"));add(detail,"pre",p.report);
+  }
+  if(!result.commands.preview)add(commands,"p",tr("Select a target above to enable command copying.","请先勾选同步平台以复制命令。"));
+  for (const [key,value] of Object.entries(result.commands)){
+    if(key==="apply")add(commands,"p",tr("Compare existing JSON manually if needed. Run apply only after you review and approve the full diff for each file.","逐文件核对完整差异，必要时手动比对现有 JSON。仅在本人确认后运行应用命令。"));
+    add(commands,"code",value);
+    add(commands,"button",key==="apply"?tr("Copy apply command","复制应用命令"):tr("Copy preview command","复制预览命令")).onclick=async()=>{
+      try{await navigator.clipboard.writeText(value);$("feedback").textContent=tr("Copied. No command was run.","已复制，未执行命令。")}
+      catch{$("feedback").textContent=tr("Select the command to copy it manually.","请选中命令手动复制。")}
+    };
+  }
+}
+$("save").onclick=()=>{
+  if(!result)return;
+  const link=document.createElement("a");
+  link.href=URL.createObjectURL(new Blob([result.toml],{type:"application/toml"}));
+  link.download="agent-permission.toml";link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
+$("lang").onclick=()=>{zh=!zh;translate();if(state){controls();change()}};
+$("stop").onclick=async()=>{
+  try{
+    await api("shutdown",{});
+    ++version;clearTimeout(timer);
+    document.body.replaceChildren();
+    add(document.body,"main",tr("Workbench closed. You can close this tab.","工作台已关闭，可以关闭此标签页。"));
+  }catch{$("info").textContent=tr("Check the terminal and press Ctrl+C to stop.","请检查终端，按 Ctrl+C 停止。")}
+};
+translate();
+api("state").then(data=>{
+  state=data;form=structuredClone(state.defaults);
+  $("workspace").hidden=false;
+  controls();change();
+}).catch(()=>{$("info").textContent=tr("Open the complete URL printed in the terminal.","请打开终端中打印的完整链接。")});
+</script>
+</html>

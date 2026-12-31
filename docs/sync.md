@@ -6,6 +6,9 @@ compatibility or prompt-reduction claim: what each installer produces, and its
 limits, are in the platform guides. Python 3.11 or later, standard library
 only.
 
+Run `python3 -B "<kit>/tools/configure.py"` at the Git root for a loopback-only, read-only preview of local MCP choices, drift and all four outputs, with no automatic writes.
+Use `--config agent-permission.toml` to prefill modes, built-ins and known targets only, then review the new draft and each sync diff before applying.
+
 Before setup or for a checkup, run `python3 -B "<kit>/tools/inspect_local.py" --repo "<target-repo>"`.
 This read-only inventory lists policy files, rule summaries and configured MCP server names
 with `inherit` as the default. Add `--json` for structured output or `--scope project` or

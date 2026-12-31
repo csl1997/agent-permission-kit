@@ -27,6 +27,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+if __package__:
+    from .cli_runner import run_cli
+else:
+    from cli_runner import run_cli
+
 ROOT = Path(__file__).resolve().parent.parent
 GENERATE = ROOT / "tools" / "generate_antigravity.py"
 INSTALL = ROOT / "tools" / "install_antigravity.py"
@@ -129,10 +134,8 @@ class AntigravityAdapterTest(unittest.TestCase):
         return path
 
     def run_tool(self, script, *args, cwd=None):
-        proc = subprocess.run(
-            [sys.executable, "-B", str(script), *(str(a) for a in args)],
-            cwd=cwd or self.work, env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
-        )
+        proc = run_cli(script, *args, cwd=cwd or self.work, env=self.env,
+                       real=getattr(self, "real_cli", False))
         return SimpleNamespace(rc=proc.returncode, out=proc.stdout.decode(), err=proc.stderr.decode())
 
     def parsed(self, result):
@@ -178,6 +181,7 @@ class AntigravityAdapterTest(unittest.TestCase):
             self.assertIn("no global egress guarantee", result.out)
 
     def test_normal_mode_commands_domains_mcp_and_paths(self):
+        self.real_cli = True
         cfg_path = self.cfg(
             workspaces=["~/project"],
             domains=["registry.example.org", "blocked.example.org"],
@@ -371,6 +375,7 @@ class AntigravityAdapterTest(unittest.TestCase):
     # --- installer preview, apply, backup, scopes & safety -------------------
 
     def test_installer_preview_apply_idempotency_backup_and_user_scope(self):
+        self.real_cli = True
         cfg_path = self.cfg(domains=["registry.example.org"])
         prev = self.run_tool(INSTALL, "--config", cfg_path, "--scope", "user", "--autonomy")
         self.assertEqual(0, prev.rc, prev.err)

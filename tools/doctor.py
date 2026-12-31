@@ -77,12 +77,39 @@ def compare(path, platform, expected):
         return "unreadable"
 
 
-def drift(args, repo, home):
+def artifacts(data, config, autonomy, repo, scope, root):
+    """Build each installer preview and compare its default destination without writing."""
+    context = (data, config, dt.datetime.now(dt.timezone.utc), autonomy)
+    dirs = {"codex": ".codex/rules", "claude_code": ".claude", "hermes": ".hermes/agent-hooks",
+            "antigravity": ".agents" if scope == "project" else ".gemini/antigravity-cli"}
+    for platform, generator in (("codex", codex), ("claude_code", claude), ("antigravity", agy),
+                                ("hermes", hermes_adapter)):
+        folder = root if scope == "custom" else root / dirs[platform]
+        if platform == "codex":
+            path = folder / codex.RULES_NAME
+            profile = folder / "agent-permission-kit.config.toml"
+            destinations = (str(path), str(profile)) if autonomy else ()
+            built = codex.build_from_data(*context, destinations)
+            status = compare(path, platform, built.rules)
+            if autonomy:
+                profile_status = compare(profile, "codex_toml", built.snippet)
+                if "unreadable" in (status, profile_status):
+                    status = "unreadable"
+                elif status != profile_status:
+                    status = "drifted"
+        else:
+            path = folder / (generator.POLICY_NAME if platform == "hermes" else generator.SETTINGS_NAME)
+            built = generator.build_from_data(*context, str(path), str(repo))
+            status = compare(path, platform, built.snippet)
+        yield platform, built, status
+
+
+def drift(args, repo, home, data=None):
     if args.config is None:
         return {"enabled": False, "targets": []}
     config = C.clean_path(args.config)
-    data = sync.read_source(config)
-    context = (data, config, dt.datetime.now(dt.timezone.utc), args.autonomy)
+    if data is None:
+        data = sync.read_source(config)
     roots = {"user": home, "project": repo}
     if args.target_dir is not None:
         roots = {"custom": Path(C.clean_path(args.target_dir))}
@@ -90,27 +117,7 @@ def drift(args, repo, home):
         roots = {args.scope: roots[args.scope]}
     targets = []
     for scope, root in roots.items():
-        dirs = {"codex": ".codex/rules", "claude_code": ".claude", "hermes": ".hermes/agent-hooks",
-                "antigravity": ".agents" if scope == "project" else ".gemini/antigravity-cli"}
-        for platform, generator in (("codex", codex), ("claude_code", claude), ("antigravity", agy),
-                                    ("hermes", hermes_adapter)):
-            folder = root if scope == "custom" else root / dirs[platform]
-            if platform == "codex":
-                path = folder / codex.RULES_NAME
-                profile = folder / "agent-permission-kit.config.toml"
-                destinations = (str(path), str(profile)) if args.autonomy else ()
-                built = codex.build_from_data(*context, destinations)
-                status = compare(path, platform, built.rules)
-                if args.autonomy:
-                    profile_status = compare(profile, "codex_toml", built.snippet)
-                    if "unreadable" in (status, profile_status):
-                        status = "unreadable"
-                    elif status != profile_status:
-                        status = "drifted"
-            else:
-                path = folder / (generator.POLICY_NAME if platform == "hermes" else generator.SETTINGS_NAME)
-                expected = generator.build_from_data(*context, str(path), str(repo)).snippet
-                status = compare(path, platform, expected)
+        for platform, _, status in artifacts(data, config, args.autonomy, repo, scope, root):
             targets.append({"platform": platform, "scope": scope, "status": status})
     return {"enabled": True, "autonomy": args.autonomy, "targets": targets, "advice": PREVIEW[0]}
 
@@ -124,12 +131,12 @@ def counts(samples):
     }
 
 
-def diagnose(args):
+def diagnose(args, data=None):
     repo = Path.cwd() if args.repo == "." else Path(C.clean_path(args.repo))
     home = Path(os.environ.get("USERPROFILE" if os.name == "nt" else "HOME", ""))
     if args.scope != "project" and not home.is_absolute():
         raise ValueError
-    check = drift(args, repo, home)
+    check = drift(args, repo, home, data)
     report = inventory.inventory(repo, args.scope)
     totals, baseline = Counter(), Counter()
     for name, platform in report["platforms"].items():
@@ -280,7 +287,7 @@ def show(report, page, say):
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
-        self.exit(2, "Invalid arguments. See doctor.py --help.\n")
+        self.exit(2, f"Invalid arguments. See {self.prog} --help.\n")
 
 
 def main(argv=None):

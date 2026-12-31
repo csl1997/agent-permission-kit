@@ -5,8 +5,8 @@ Usage: python3 -m unittest discover -s tests -p "*_test.py"
 Standard library only (Python 3.11 or newer). Reuses the scratch fixtures of
 generate_codex_test and generate_claude_code_test (one physically resolved
 temporary directory per test, fake HOME, fake TOML); their tests are not
-inherited. Every run is a subprocess of a generator or installer, in preview
-and apply. The default report replaces the advisory list with one summary line;
+inherited. The CLI matrix exercises generator and installer main functions
+and real child processes in preview and apply. The default report replaces the advisory list with one summary line;
 --verbose restores the full report. Warnings, configuration output and written
 bytes are identical in both modes.
 """
@@ -183,6 +183,7 @@ class CodexReportTest(Shared, CT.Base):
         return None  # Codex reports only its literal 'not translated:' diagnostics, not a total of omissions
 
     def test_summary_counts_toml_settings_without_command_rules(self):
+        self.real_cli = True
         # Normal mode, no command prefix anywhere: the emitted config is only the TOML snippet.
         hosts = ("allow.example.com", "deny.example.com")
         self.cfg(bare(workspaces=["~/fakews"], allow={"domains": [hosts[0]]}, deny={"domains": [hosts[1]]}))

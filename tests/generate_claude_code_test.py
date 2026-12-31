@@ -2,7 +2,7 @@
 """Acceptance tests for tools/generate_claude_code.py and tools/install_claude_code.py.
 
 Usage: python3 -m unittest discover -s tests -p "*_test.py"
-Standard library only (Python 3.11 or newer). Every CLI run is a subprocess with a
+Standard library only (Python 3.11 or newer). CLI cases use main() and subprocesses with a
 scratch HOME, working directory and bytecode prefix inside one physically resolved
 temporary directory. All commands, hosts, paths and account contents are fakes; the
 real ~/.claude is never read, and no model, Claude CLI or network is used.
@@ -31,6 +31,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+if __package__:
+    from .cli_runner import run_cli
+else:
+    from cli_runner import run_cli
 
 ROOT = Path(__file__).resolve().parent.parent
 GENERATE = ROOT / "tools" / "generate_claude_code.py"
@@ -82,8 +87,8 @@ class Base(unittest.TestCase):
         return path
 
     def run_tool(self, script, *args, cwd=None):
-        proc = subprocess.run([sys.executable, "-B", str(script), *map(str, args)], cwd=str(cwd or self.work),
-                              env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        proc = run_cli(script, *args, cwd=cwd or self.work, env=self.env,
+                       real=getattr(self, "real_cli", False))
         return Result(proc)
 
     def gen(self, *flags, **kw):
@@ -336,6 +341,7 @@ class GeneratorTest(Base):
         self.assert_clean_failure(self.run_tool(GENERATE))
 
     def test_config_defaults_to_work_directory_file(self):
+        self.real_cli = True
         (self.work / "agent-permission.toml").write_text(config(deny={"command_prefixes": [["fakedefault"]]}), encoding="utf-8")
         result = self.run_tool(GENERATE)
         self.assertEqual(0, result.rc, result)
@@ -746,6 +752,7 @@ class InstallerTest(Base):
         self.assertEqual("# keep me\n", (self.target / SETTINGS_NAME).read_text(), "a failed backup must leave the target alone")
 
     def test_config_defaults_to_work_directory_file(self):
+        self.real_cli = True
         before = tree(self.tmp)
         for flags in ((), ("--apply",)):
             self.assert_clean_failure(self.run_tool(INSTALL, "--target-dir", self.target, *flags))
@@ -805,6 +812,7 @@ class InstallerTest(Base):
         cases = [self.tmp / "link_dir", self.tmp / "link_parent" / ".claude", self.target, hard, fifo, victim,
                  self.tmp / "a" / ".." / "claude_dir"]
         for target in cases:
+            self.real_cli = target == fifo  # keep a process timeout for a blocking open
             for flags in ((), ("--apply",)):
                 with self.subTest(target=target.name, flags=flags):
                     before = tree(self.tmp)

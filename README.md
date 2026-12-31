@@ -58,6 +58,8 @@ as `agent-permission.toml` in your Git root (`<repo>`). Run there with `workspac
 Use the kit’s absolute path for `<kit>`. See [all options](templates/agent-permission.example.toml).
 Sync defaults to project scope. Use `--scope user` for user scope.
 
+Run `python3 -B "<kit>/tools/configure.py"` for a read-only, loopback-only workbench that previews local MCP choices and all four outputs without automatically writing any files.
+
 Inventory settings with `python3 -B "<kit>/tools/inspect_local.py"`. Use `tools/sync.py` below to preview, then sync after approval.
 Check rules and drift with `python3 -B "<kit>/tools/doctor.py" --config agent-permission.toml --scope project`. Match the sync scope and `--autonomy` setting.
 In `normal`, `--autonomy` also enables automatic edits (`acceptEdits` / `accept-edits`), sandboxing and default control-plane write protection on Claude Code and Antigravity CLI.
