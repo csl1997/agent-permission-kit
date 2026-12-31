@@ -212,7 +212,11 @@ ROOT_EFFECT = (
 
 
 def read_source(path):
-    """Parsed TOML of a safe regular .toml file; symlinks, links and special files are refused."""
+    return C.load_toml(read_source_bytes(path))
+
+
+def read_source_bytes(path):
+    """Bytes of a safe regular .toml file; symlinks, links and special files are refused."""
     full = C.clean_path(path)
     parts = [p.lower() for p in Path(full).parts]
     if not full.lower().endswith(".toml") or ".claude" in parts or PROTECTED & set(parts):
@@ -225,7 +229,7 @@ def read_source(path):
         raise Failure(["config: unreadable"]) from None
     if raw is None:
         raise Failure(["config: unreadable"])
-    return C.load_toml(raw)
+    return raw
 
 
 # --- selector translation -------------------------------------------------------

@@ -6,13 +6,27 @@ compatibility or prompt-reduction claim: what each installer produces, and its
 limits, are in the platform guides. Python 3.11 or later, standard library
 only.
 
-Run `python3 -B "<kit>/tools/configure.py"` at the Git root for a loopback-only, read-only preview of local MCP choices, drift and all four outputs, with no automatic writes.
-Use `--config agent-permission.toml` to prefill modes, built-ins and known targets only, then review the new draft and each sync diff before applying.
-
 Before setup or for a checkup, run `python3 -B "<kit>/tools/inspect_local.py" --repo "<target-repo>"`.
 This read-only inventory lists policy files, rule summaries and configured MCP server names
 with `inherit` as the default. Add `--json` for structured output or `--scope project` or
 `--scope user` to limit the scan (default `both`). It cannot verify which settings are active.
+
+## Local workbench
+
+Run `python3 -B "<kit>/tools/configure.py"` at the Git root for a loopback-only, read-only
+preview of local MCP choices, drift and all four outputs. Nothing is written automatically.
+Toggle `readonly_git` and `common_build` and enter one workspace or allow/deny command
+prefix per line in the corresponding field. The workbench splits prefixes into arguments
+without running commands. Builds and tests can execute project code.
+
+With a detected policy, **Diff** compares the draft against normalized public settings
+and counts omitted items. Add `--config agent-permission.toml` to prefill modes, presets,
+built-in categories and known targets. Workspaces start at `["."]`. Custom paths, domains
+and command prefixes stay out of the new draft unless you enter them.
+
+For a line-by-line comparison, pass `--config agent-permission.toml --show-config-diff`.
+The diff masks local path prefixes but can show other original values and comments.
+Review the draft and each sync diff before applying.
 
 ## Check permissions before syncing
 

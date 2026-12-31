@@ -26,11 +26,18 @@ section,article{border-radius:12px;padding:19px;margin-top:16px;min-width:0}
 .grid{grid-template-columns: minmax(0, .94fr) minmax(0,1.06fr);gap:16px;align-items:start}
 .checks{grid-template-columns:1fr 1fr;margin-top:10px}
 input,button,select{font:inherit;accent-color:var(--green)}
-button,select,input[type=text],.platform{padding:7px 12px;background:white;color:inherit;border:1px solid #bdcccf;border-radius:7px;font-size:14px}
+button,select,input[type=text],textarea,.platform{padding:7px 12px;background:white;color:inherit;border:1px solid #bdcccf;border-radius:7px;font-size:14px}
 button,select,summary,label{cursor:pointer}
 button:hover,select:hover,.platform:hover{border-color:var(--green);background:#ecf7f4}
 input[type=checkbox]{width:17px;height:17px;vertical-align:middle;margin:0 6px 2px 0}
 input[type=text]{width:100%;margin:10px 0 0}
+textarea{display:block;width:100%;resize:vertical;font:14px/1.6 ui-monospace,Menlo,monospace;margin-top:6px}
+textarea:focus{outline:2px solid var(--green);outline-offset:1px}
+textarea[aria-invalid=true]{border-color:#a32a24}
+.field{display:block;margin-top:12px;font-weight:600;font-size:14px}
+.fieldError{color:#a32a24}
+#presets label{display:block;padding-top:10px}
+#presets small{display:block;margin-left:23px;overflow-wrap:anywhere}
 .platform{padding:12px;overflow-wrap:anywhere;display:block}
 .platform:has(:checked){background:#edf9f5;border-color:var(--green)}
 .platform small{display:block;margin-top:6px}
@@ -48,9 +55,13 @@ pre,code{font:13px/1.65 ui-monospace,Menlo,monospace;white-space:pre-wrap;overfl
 pre{background:#122831;color:#d9f4eb;padding:16px;border-radius:8px;max-height:47vh;overflow:auto;tab-size:2}
 code{display:block;padding:10px;background:#f0f4f4;margin:7px 0;border-radius:6px}
 #risk,#info:not(:empty){background:#fff5df;color:#754808;padding:10px 12px;margin-top:12px;border-radius:7px;font-size:14px}
+#risk div+div{margin-top:4px}
+.added{color:#91edbe}.removed{color:#ffb8a6}.hunk{color:#95d5ff}
+#omitted{font-variant-numeric:tabular-nums}
 #error{color:#a32a24;font-weight:600}
 #preview .actions{margin:12px 0}
 #preview .actions button{font-size:13px;padding:7px}
+#tabs button{flex:1 0 auto;white-space:nowrap}
 #servers .row{margin-top:9px;overflow-wrap:anywhere}
 #servers b{min-width:0;flex:1;font-size:14px}
 #servers small{display:block;font-weight:400}
@@ -86,7 +97,26 @@ code{display:block;padding:10px;background:#f0f4f4;margin:7px 0;border-radius:6p
 <h2 data-zh="需要确认的危险操作">Dangerous categories</h2>
 <div class="checks" id="categories"></div>
 <p data-zh="消息与付款需要匹配实际工具。full 模式不生成询问规则。">Messages and payments need matching tools. Full mode omits ask rules.</p>
-<div id="risk" role="status" hidden></div>
+</section>
+<section>
+<h2 data-zh="常用预设">Command presets</h2>
+<p data-zh="各端支持范围不同，请核对覆盖报告。">Check each platform’s coverage report for support.</p>
+<div id="presets"></div>
+<hr>
+<h2><label for="workspaces" data-zh="工作区">Workspaces</label></h2>
+<p data-zh="每行一个路径，点号代表策略所在目录。不会自动填入已有自定义路径。">One path per line. A dot means the policy directory. Existing custom paths are never prefilled.</p>
+<textarea id="workspaces" rows="2" spellcheck="false" autocomplete="off" aria-describedby="workspacesError"></textarea>
+<small id="workspacesError" class="fieldError"></small>
+</section>
+<section>
+<h2 data-zh="命令前缀">Command prefixes</h2>
+<p data-zh="每行一条，含空格的参数加引号。只拆分参数，不执行命令。">One prefix per line. Quote arguments containing spaces. Commands are parsed locally and never run.</p>
+<label class="field" for="allow" data-zh="始终允许 · always_allow">Always allow · always_allow</label>
+<textarea id="allow" rows="2" placeholder="git status" spellcheck="false" autocomplete="off" aria-describedby="allowError"></textarea>
+<small id="allowError" class="fieldError"></small>
+<label class="field" for="deny" data-zh="始终禁止 · always_deny">Always deny · always_deny</label>
+<textarea id="deny" rows="2" placeholder="git push --force" spellcheck="false" autocomplete="off" aria-describedby="denyError"></textarea>
+<small id="denyError" class="fieldError"></small>
 </section>
 <section>
 <h2 data-zh="已配置的 MCP 服务器">Configured MCP servers</h2>
@@ -98,6 +128,7 @@ code{display:block;padding:10px;background:#f0f4f4;margin:7px 0;border-radius:6p
 <aside>
 <article id="preview">
 <div class="row"><h2 data-zh="实时预览">Live preview</h2><button class="primary" id="save" data-zh="下载 TOML">Download TOML</button></div>
+<div id="risk" role="status" hidden></div>
 <div class="actions" id="tabs"></div>
 <p id="error" role="alert"></p>
 <div id="product"></div>
@@ -122,6 +153,7 @@ const categories = {delete_non_temp:["Delete non-temp files","删除非临时文
 let relaxed = false;
 let zh = document.documentElement.lang === "zh", state, form, result, tab="TOML", version=0, timer;
 const tr = (en,cn) => zh ? cn : en;
+const editors=["workspaces","allow","deny"];
 const add = (parent, tag, text="") => {
   const el=document.createElement(tag);
   el.textContent=text;
@@ -133,8 +165,9 @@ async function api(route, data) {
   headers.set("X-APK-Token", sessionKey);
   const response=await fetch("/api/"+route, {method:data?"POST":"GET", credentials:"omit",
     headers, body:JSON.stringify(data)});
-  if (!response.ok) throw Error();
-  return response.json();
+  const payload=await response.json();
+  if (!response.ok) throw Error(payload.field);
+  return payload;
 }
 function options(el, items, value, fn) {
   el.replaceChildren();
@@ -170,8 +203,17 @@ function controls(){
   const s=state.summary;
   $("summary").textContent=tr("Scan ","扫描范围 ")+state.scope+" · "+s.routine_interrupted+tr(" routine interruptions"," 项日常误拦")+" · "+s.dangerous_unprotected+tr(" unprotected risks"," 项危险样例无保护");
   $("info").textContent=state.source==="invalid"?tr("Policy unavailable or invalid. Starting a new draft.","策略无法读取或无效，已使用新草稿。"):
-    state.source==="partial"?tr("Imported only mode, network mode, built-ins and known targets. This new draft excludes existing paths, hosts and custom rules. Compare before replacing anything.","仅载入确认模式、联网模式、内置类别和已知平台。新草稿不含原路径、域名或自定义规则，替换前请逐项比对。"):"";
-  for (const id of ["platforms","files","categories","servers"]) $(id).replaceChildren();
+    state.source==="partial"?tr("Imported modes, presets, built-ins and known targets only. Check Diff before replacing your policy.","仅载入模式、预设、内置类别和已知平台。替换前请查看差异。"):"";
+  if(state.diff.mode==="raw") $("info").textContent+=tr(" Diff can reveal private values and comments."," 原文差异可能显示私有值与注释。");
+  for (const id of ["platforms","files","categories","servers","presets"]) $(id).replaceChildren();
+  for(const [key,commands] of Object.entries(state.presets)){
+    const box=check($("presets"),key,key,form.presets);
+    add(box,"small",commands.map(argv=>argv.join(" ")).join(" · "));
+  }
+  for(const key of editors){
+    $(key).value=form[key].join("\n");
+    $(key).oninput=()=>{form[key]=$(key).value.split("\n");change()};
+  }
   const rows=[...state.policies];
   for(const [key,label] of Object.entries(names)){
     const p=state.platforms[key], card=check($("platforms"),key,label,form.targets);
@@ -186,7 +228,8 @@ function controls(){
     const counts=["mode","prefix_rules","allow","ask","deny"].filter(k=>k in row).map(k=>k+" "+row[k]);
     add($("files"),"p",[row.path,row.status,...counts].join(" · "));
   }
-  if (!state.drift.enabled) add($("files"),"p",tr("No valid reference policy. Draft comparisons appear in each preview.","没有可比对的参考策略，各端预览会显示与新草稿的差异状态。"));
+  if(state.drift.unsupported_root) add($("files"),"p",tr("Drift check unavailable. Hermes cannot protect a reference workspace on this system.","参考策略中有 Hermes 在本机无法保护的路径，未完成漂移检查。"));
+  else if(!state.drift.enabled) add($("files"),"p",tr("No valid reference policy. Draft comparisons appear in each preview.","没有可比对的参考策略，各端预览会显示与新草稿的差异状态。"));
   if (state.drift.enabled) add($("files"),"strong",tr("Reference policy · ","比对基准 · ")+state.reference+(state.drift.autonomy?" · --autonomy":""));
   for(const t of state.drift.targets) add($("files"),"p",[names[t.platform],t.scope,t.status].join(" · "));
   $("auto").checked=form.autonomy;
@@ -215,19 +258,36 @@ function controls(){
     });
   }
 }
-function change(){
-  buttons($("modes"),{strict:tr("Strict","严格"),normal:tr("Normal","普通"),full:tr("Full","完全自主")},form.mode,key=>{relaxed=form.mode==="strict" && key==="normal";form.mode=key;change()});
-  $("modeNote").textContent=form.mode+" · "+({strict:tr("Confirm twice in rule text.","按规则文本确认两次。"),normal:tr("Confirm once for selected risks.","所选危险操作确认一次。"),full:tr("Record automatic allows at task end.","任务结束时列出自动放行的危险操作。")})[form.mode];
-  $("hosts").hidden=form.network!=="allowlist";
-  form.domains=$("hosts").hidden?[]:$("domains").value.trim().split(/[\s,，]+/).filter(Boolean);
+function warnings(){
   const risk=[];
   if(form.mode==="full")risk.push(tr("Full skips confirmation for dangerous categories, including MCP Ask.","完全自主会跳过危险类别的确认，包括 MCP 询问。"));
   if(form.categories.length<state.builtins.length)risk.push(tr("Unchecked categories lose their default prompts.","取消勾选的类别将失去默认询问保护。"));
   if(relaxed)risk.push(tr("This change reduces restrictions. Review the preview before saving.","此项调整放宽了限制，保存前请核对预览。"));
   if(form.autonomy && form.mode!=="strict")risk.push(tr("Autonomy may allow edits without a prompt.","启用自主设置可能允许免确认编辑。"));
-  $("risk").hidden=!risk.length;$("risk").textContent=risk.join(" ");
+  if(form.presets.includes("common_build"))risk.push(tr("Builds and tests can execute project code.","构建和测试可能执行项目代码。"));
+  const notes={
+    broad:tr("A root workspace can include an entire drive or home directory. Check its scope.","工作区可能覆盖整个磁盘或主目录，请核对范围。"),
+    code_exec:tr("An allowed program can run other code without another prompt.","允许的程序可能无需再次确认就执行其他代码。"),
+    deny_overlap:tr("Allow and deny prefixes overlap. Check which commands will be blocked.","允许与禁止前缀重叠，请核对哪些命令会被拦截。"),
+    danger_overlap:tr("An allow prefix overlaps a selected danger category and may suppress confirmation.","允许前缀与已选危险类别重叠，可能跳过确认。")
+  };
+  for(const key of result?.risks||[])if(notes[key])risk.push(notes[key]);
+  if(result?.platforms.hermes.status==="unsupported_root")risk.push(tr("Hermes autonomy needs paths native to this system. Review the workspace roots before syncing.","Hermes 自主保护需要本机支持的路径，无法生成该端预览。同步前请核对工作区。"));
+  $("risk").hidden=!risk.length;$("risk").replaceChildren();
+  for(const note of risk)add($("risk"),"div",note);
+}
+function change(){
+  buttons($("modes"),{strict:tr("Strict","严格"),normal:tr("Normal","普通"),full:tr("Full","完全自主")},form.mode,key=>{relaxed=form.mode==="strict" && key==="normal";form.mode=key;change()});
+  $("modeNote").textContent=form.mode+" · "+({strict:tr("Confirm twice in rule text.","按规则文本确认两次。"),normal:tr("Confirm once for selected risks.","所选危险操作确认一次。"),full:tr("Record automatic allows at task end.","任务结束时列出自动放行的危险操作。")})[form.mode];
+  $("hosts").hidden=form.network!=="allowlist";
+  form.domains=$("hosts").hidden?[]:$("domains").value.trim().split(/[\s,，]+/).filter(Boolean);
+  for(const key of editors){
+    $(key).removeAttribute("aria-invalid");
+    $(key+"Error").textContent="";
+  }
   const current=++version;
   clearTimeout(timer);
+  $("error").textContent=tr("Generating…","生成中…");
   result=null;show();
   if(form.network==="allowlist" && !form.domains.length){
     $("error").textContent=tr("Enter the allowed domains to preview.","请先填写允许访问的域名，再查看预览。");
@@ -235,24 +295,57 @@ function change(){
   }
   timer=setTimeout(async()=>{
     try{
-      const next=await api("preview",form);
+      const next=await api("preview",{...form,workspaces:form.workspaces.filter(line=>!/^ *$/.test(line))});
       if(current===version){result=next;show()}
-    }catch{
-      if(current===version)$("error").textContent=tr("Preview unavailable. Check exact domain names, settings and connection.","无法预览，请检查域名、所选设置与连接。");
+    }catch(err){
+      if(current!==version)return;
+      const key=err.message;
+      if(editors.includes(key)){
+        const note=key==="workspaces"?
+          tr("Enter at least one unambiguous path. Avoid .., control characters and extra colons.","请填写至少一个明确路径，避免 ..、控制字符和多余的冒号。"):
+          tr("Check quotes, empty arguments and control characters in the "+key+" prefixes.","请检查"+(key==="allow"?"允许":"禁止")+"前缀中的引号、空参数和控制字符。");
+        $(key).setAttribute("aria-invalid","true");
+        $(key+"Error").textContent=$("error").textContent=note;
+      }else $("error").textContent=tr("Preview unavailable. Check exact domain names, settings and connection.","无法预览，请检查域名、所选设置与连接。");
     }
   },100);
 }
+function showDiff(pane){
+  const {mode,omitted}=state.diff;
+  if(mode==="none"){
+    add(pane,"p",tr("No valid reference policy. Use --config to select one.","没有有效参考策略，可用 --config 指定。"));
+    return;
+  }
+  add(pane,"strong",mode==="raw"?tr("Original file → draft","文件原文 → 草稿"):tr("Public settings → draft","公开设置 → 草稿"));
+  add(pane,"p",mode==="raw"?tr("Local path prefixes are masked. Other values and comments may be visible.","已遮盖本机路径前缀。其余原值和注释可能可见。"):
+    tr("The baseline uses public choices and a default dot workspace. Private values are omitted.","基准仅使用公开选项，工作区以默认点号占位。私有值已省略。"));
+  const labels={workspaces:tr("Workspaces","工作区"),domains:tr("Domains","域名"),always_allow:tr("Allow prefixes","允许前缀"),always_deny:tr("Deny prefixes","禁止前缀"),
+    custom_categories:tr("Custom categories","自定义类别"),learned_rules:tr("Learned rules","学习规则"),unknown_targets:tr("Unknown targets","未知平台"),other_selectors:tr("Other selectors","其他选择器"),matchers:tr("Built-in matchers","内置类别匹配项")};
+  const counts=Object.entries(omitted).filter(([,n])=>n).map(([key,n])=>labels[key]+" "+n);
+  if(counts.length)add(pane,"p",tr("Not imported · ","未导入 · ")+counts.join(" · ")).id="omitted";
+  if(!result)return;
+  if(!result.diff.text){add(pane,"p",tr("No differences in this view.","当前视图下没有差异。"));return}
+  const pre=add(pane,"pre");
+  for(const line of result.diff.text.split("\n"))
+    add(pre,"span",line+"\n").className=({"+":"added","-":"removed","@":"hunk"})[line[0]]||"";
+}
 function show(){
-  buttons($("tabs"),{TOML:"TOML",...names},tab,key=>{tab=key;show()});
+  warnings();
+  buttons($("tabs"),{TOML:"TOML",Diff:tr("Diff","差异 Diff"),...names},tab,key=>{tab=key;show()});
   const pane=$("product"), commands=$("commands");
   pane.replaceChildren();commands.replaceChildren();
   $("feedback").textContent="";
   $("save").disabled=!result;
-  $("error").textContent=result?"":tr("Generating…","生成中…");
+  if(tab==="Diff")showDiff(pane);
   if(!result)return;
+  $("error").textContent="";
   if(tab==="TOML")add(pane,"pre",result.toml);
-  else{
+  else if(tab!=="Diff"){
     const p=result.platforms[tab];
+    if(p.status==="unsupported_root"){
+      add(pane,"p",tr("This platform cannot protect a foreign workspace root on this system.","此平台在本机无法保护其他系统的工作区根路径。"));
+      return;
+    }
     add(pane,"p",form.scope+" · "+p.status+" · "+p.summary);
     for(const w of p.warnings)add(pane,"p",w);
     for(const key of ["rules","snippet","yaml"]) if(key in p){

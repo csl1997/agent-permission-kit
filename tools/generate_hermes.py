@@ -94,6 +94,10 @@ def yaml_snippet(policy, destination):
     ])
 
 
+class UnsupportedRoot(C.Failure):
+    """A valid policy root cannot be protected on this host."""
+
+
 def protected_paths(cfg, source, destination, cwd, home, instructions):
     paths = {source, destination, str(GATE), str(GATE.with_name("_common.py")),
              os.path.join(home, ".hermes", "config.yaml"),
@@ -102,7 +106,7 @@ def protected_paths(cfg, source, destination, cwd, home, instructions):
         if root.startswith("~/"):
             root = os.path.join(home, root[2:])
         if not Path(root).is_absolute():
-            raise C.Failure(["autonomy: unsupported workspace root"])
+            raise UnsupportedRoot(["autonomy: unsupported workspace root"])
         controls = (C.DEFAULT_CONFIG, gate.POLICY_REL, POLICY_NAME, "tools/hermes_gate.py", "hermes_gate.py")
         for name in controls + (INSTRUCTIONS if instructions else ()):
             paths.add(os.path.join(root, name))

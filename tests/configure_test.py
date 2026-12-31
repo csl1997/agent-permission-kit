@@ -1,5 +1,6 @@
 """Real loopback requests to the workbench in private, disposable roots."""
 
+import difflib
 import http.client
 import json
 import os
@@ -25,6 +26,7 @@ sys.path.insert(0, str(TOOLS))
 import _common as C
 import configure
 import doctor
+from permission_presets import PRESETS
 
 AUTH_HEADER = "X-APK-Token"
 SAMPLE = "private-" + uuid4().hex
@@ -325,6 +327,178 @@ allowed_domains = ["{SAMPLE}.example.org"]
             self.request("/api/preview", body=b"", headers=fields, status=400)
         self.request("/api/preview", body={}, extra=[("Content-Length", "2")], status=400)
         self.request("/api/shutdown", body={"apply": True}, status=400)
+        self.stop()
+
+    def test_safe_diff_imports_only_public_choices_and_counts_private_fields(self):
+        category = "custom_" + uuid4().hex
+        self.put(self.config, f'''# {SAMPLE}
+mode = "strict"
+workspaces = ["{SAMPLE}", "other/{SAMPLE}"]
+presets = ["readonly_git"]
+sync_targets = ["codex", "{SAMPLE}"]
+[network]
+mode = "allowlist"
+allowed_domains = ["{SAMPLE}.example.org"]
+[always_allow]
+command_prefixes = [["echo", "{SAMPLE}"]]
+[always_deny]
+command_prefixes = [["send", "{SAMPLE}"], ["remove", "{SAMPLE}"]]
+[dangerous_categories.payment]
+description = "{SAMPLE}"
+[dangerous_categories.{category}.matchers]
+tools = ["{SAMPLE}"]
+[[learned_rules]]
+argv = ["git", "{SAMPLE}"]
+expires = 2999-01-01T00:00:00Z
+''')
+        self.start("--config", self.config, audit=True)
+        state = self.request()
+        self.assertEqual(state["presets"], json.loads(json.dumps(dict(PRESETS))))
+        initial = state["defaults"]
+        self.assertEqual(initial["presets"], ["readonly_git"])
+        self.assertEqual(initial["workspaces"], ["."])
+        self.assertEqual((initial["domains"], initial["allow"], initial["deny"]), ([], [], []))
+        self.assertEqual((initial["categories"], initial["targets"]), (["payment"], ["codex"]))
+        result = self.request("/api/preview", body={"network": "offline", "mode": "normal", "presets": ["common_build"]})
+        self.assertNotIn(category, json.dumps([state, result]))
+        self.assertEqual(tomllib.loads(result["toml"])["presets"], ["common_build"])
+        self.assertIn("build", result["risks"])
+        diff = result["diff"]
+        self.assertEqual(diff["mode"], "safe")
+        for key, count in dict(workspaces=2, domains=1, always_allow=1, always_deny=2,
+                               custom_categories=1, learned_rules=1).items():
+            self.assertEqual(diff["omitted"][key], count, key)
+        for line in ('-mode = "strict"', '+mode = "normal"', '-presets = ["readonly_git"]',
+                     '+presets = ["common_build"]', '-mode = "allowlist"', '+mode = "offline"'):
+            self.assertIn(line, diff["text"].splitlines())
+        self.request("/api/preview", body={"show_config_diff": True}, status=400)
+        self.stop()
+
+    def test_auto_discovered_policy_is_compared_without_prefill(self):
+        self.put(self.config, f'mode = "strict"\nworkspaces = ["{SAMPLE}"]\npresets = ["readonly_git"]')
+        self.start(audit=True)
+        self.assertEqual(self.request()["defaults"]["presets"], [])
+        result = self.request("/api/preview", body={})
+        self.assertNotIn("presets", tomllib.loads(result["toml"]))
+        self.assertEqual(result["diff"]["mode"], "safe")
+        self.assertIn('-presets = ["readonly_git"]', result["diff"]["text"])
+        self.assertEqual(result["diff"]["omitted"]["workspaces"], 1)
+        self.stop()
+
+    def test_explicit_source_diff_only_in_authenticated_preview(self):
+        marker = "review-" + uuid4().hex
+        source = (f'# {marker}\nmode = "strict"\nworkspaces = ["."]\n'
+                  f'# {self.repo.as_posix()}/example\n# {self.home.as_posix()}/notes\n'
+                  '[always_allow]\ncommand_prefixes = [["git", "status"]]\n')
+        self.put(self.config, source.replace("\n", "\r\n"))
+        self.start("--config", self.config, "--show-config-diff", audit=True)
+        self.assertNotIn(marker, self.request("/"))
+        self.assertNotIn(marker, json.dumps(self.request()))
+        self.request("/api/preview", body={}, headers={AUTH_HEADER: None}, status=403)
+        result = self.request("/api/preview", body={"mode": "normal"})
+        diff = result.pop("diff")
+        self.assertEqual(diff["mode"], "raw")
+        self.assertNotIn(marker, json.dumps(result))
+        self.assertNotIn(self.root.as_posix(), diff["text"])
+        old = source.replace(self.repo.as_posix(), "<repo>").replace(self.home.as_posix(), "~")
+        expected = difflib.unified_diff(old.splitlines(), result["toml"].splitlines(), lineterm="")
+        self.assertEqual(diff["text"].splitlines()[2:], list(expected)[2:])
+        self.stop()
+
+    def test_source_diff_requires_explicit_config_even_with_local_policy(self):
+        before = self.snapshot()
+        proc = subprocess.run([sys.executable, "-I", "-B", "-c", AUDIT, TOOLS / "configure.py",
+                               "--no-open", "--show-config-diff"], cwd=self.repo, env=self.env,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+        self.assertEqual((proc.returncode, proc.stdout), (2, b""))
+        self.assertTrue(proc.stderr)
+        for marker in (SAMPLE, str(self.root), "Traceback"):
+            self.assertNotIn(marker, proc.stderr.decode("utf-8"))
+        self.assertEqual(before, self.snapshot())
+
+    def test_invalid_preset_never_exposes_original_lines(self):
+        self.put(self.config, f'mode = "strict"\nworkspaces = ["."]\npresets = ["{SAMPLE}"]')
+        self.start("--config", self.config, "--show-config-diff", audit=True)
+        state = self.request()
+        self.assertEqual(state["source"], "invalid")
+        self.assertEqual(state["defaults"]["presets"], [])
+        self.assertEqual(self.request("/api/preview", body={})["diff"]["mode"], "none")
+        self.stop()
+
+    def test_foreign_root_keeps_draft_without_faking_hermes_protection(self):
+        root = "/" if os.name == "nt" else "C:/"
+        self.put(self.config, f'mode = "strict"\nworkspaces = ["{root}"]\npresets = ["readonly_git"]')
+        self.start("--config", self.config, "--autonomy", audit=True)
+        state = self.request()
+        self.assertEqual(state["defaults"]["presets"], ["readonly_git"])
+        self.assertTrue(state["drift"]["unsupported_root"])
+        result = self.request("/api/preview", body={"workspaces": [root]})
+        self.assertEqual(result["diff"]["mode"], "safe")
+        self.assertIn("broad", result["risks"])
+        self.assertEqual(tomllib.loads(result["toml"])["workspaces"], [root])
+        self.assertEqual(result["platforms"]["hermes"], {"status": "unsupported_root"})
+        for key in PLATFORMS - {"hermes"}:
+            self.assertTrue(result["platforms"][key]["report"])
+        self.stop()
+
+    def test_workspace_round_trip_and_broad_warnings_without_reference(self):
+        self.config.rename(self.root / "other.toml")
+        self.start(audit=True)
+        roots = [".", "other project/例🌱", "~/src", r"C:\work\sample"]
+        for extra in ([], ["/"], ["~/"], ["C:/"], ["D:\\"]):
+            with self.subTest(extra=extra):
+                result = self.request("/api/preview", body={"workspaces": roots + extra})
+                self.assertEqual(tomllib.loads(result["toml"])["workspaces"], roots + extra)
+                self.assertEqual("broad" in result["risks"], bool(extra))
+                self.assertEqual(result["diff"]["mode"], "none")
+                self.assertFalse(result["diff"]["text"])
+        self.stop()
+
+    def test_quoted_prefixes_and_mcp_deny_share_one_table(self):
+        self.start(audit=True)
+        result = self.request("/api/preview", body=dict(
+            allow=["git status", "  ", 'echo "two words"'], deny=["npm test", "", "send 'one item'"],
+            mcp={"mail": "deny", "pay": "ask"}))
+        self.assertEqual(result["toml"].count("[always_deny]"), 1)
+        cfg = C.parse(tomllib.loads(result["toml"]), str(self.repo))
+        self.assertEqual(cfg.allow["command_prefixes"], [("git", "status"), ("echo", "two words")])
+        self.assertEqual(cfg.deny["command_prefixes"], [("npm", "test"), ("send", "one item")])
+        self.assertEqual(cfg.deny["tools"], ["mcp__mail__*"])
+        self.assertEqual(cfg.cats["mcp_review"]["tools"], ["mcp__pay__*"])
+        self.assertEqual(set(result["platforms"]), PLATFORMS)
+        self.stop()
+
+    def test_command_risks_warn_without_dropping_candidates(self):
+        self.start(audit=True)
+        choices = dict(allow=["python3 -m unittest", "git", "npm test"], deny=["npm test publish"])
+        result = self.request("/api/preview", body=choices)
+        self.assertTrue({"code_exec", "danger_overlap", "deny_overlap"} <= set(result["risks"]))
+        self.assertEqual(tomllib.loads(result["toml"])["always_allow"]["command_prefixes"],
+                         [["python3", "-m", "unittest"], ["git"], ["npm", "test"]])
+        result = self.request("/api/preview", body={"allow": ["git push origin"], "categories": []})
+        self.assertNotIn("danger_overlap", result["risks"])
+        result = self.request("/api/preview", body={"allow": [r"C:\bin\python.exe -B", "git push origin"],
+                                                     "deny": ["git push"]})
+        self.assertEqual(set(result["risks"]), {"code_exec", "deny_overlap", "danger_overlap"})
+        self.assertEqual(tomllib.loads(result["toml"])["always_allow"]["command_prefixes"][0],
+                         [r"C:\bin\python.exe", "-B"])
+        self.stop()
+
+    def test_invalid_editors_return_400_without_echo(self):
+        self.start(audit=True)
+        invalid = {
+            "presets": ["readonly_git", [SAMPLE], [None]],
+            "workspaces": [[], ".", [None], ["../" + SAMPLE], [r"C:\docs\file:stream"], ["C:relative"],
+                           ["a/./b"], ["a\nb"], [SAMPLE + "\t"], ["//server/share"], ["C:/docs."]],
+        }
+        for key in ("allow", "deny"):
+            invalid[key] = ["git status", [None], ["echo '" + SAMPLE], ['git ""'], [SAMPLE + "\x00"],
+                            ["git\npush"], ["git\tstatus"], ["git", ["status"]]]
+        for key, cases in invalid.items():
+            for index, bad in enumerate(cases):
+                with self.subTest(field=key, index=index):
+                    self.request("/api/preview", body={key: bad}, status=400)
+        self.request("/api/preview", body={"allow": ["git status"]})
         self.stop()
 
     @unittest.skipUnless(os.name == "posix", "POSIX interrupt")

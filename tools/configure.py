@@ -8,6 +8,7 @@ if sys.version_info < (3, 11):
 sys.dont_write_bytecode = True
 
 import argparse
+import difflib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -24,10 +25,30 @@ sys.path.insert(0, str(HERE))
 import _common as C
 import doctor
 import inspect_local as inventory
+import permission_presets as presets
 import sync
 
 LIMIT = 65536
 HOST = "127.0.0.1"
+
+
+def reference_fields(data, cfg):
+    """Return only known choices and fixed count keys. Never copy a selector into state."""
+    targets = data.get("sync_targets", [])
+    public = dict(mode=cfg.mode, network=cfg.network_mode,
+                  presets=list(presets.validate_presets(data.get("presets"))),
+                  categories=[name for name in C.BUILTIN if name in cfg.cats],
+                  targets=[name for name in targets if name in sync.CHOICES])
+    omitted = dict(workspaces=sum(root != "." for root in data["workspaces"]),
+                   domains=len(cfg.domains) + len(cfg.allow["domains"]) + len(cfg.deny["domains"]),
+                   always_allow=len(cfg.allow["command_prefixes"]), always_deny=len(cfg.deny["command_prefixes"]),
+                   custom_categories=len(cfg.cats) - len(public["categories"]),
+                   learned_rules=len(cfg.learned) if isinstance(cfg.learned, list) else 0,
+                   unknown_targets=len(targets) - len(public["targets"]),
+                   other_selectors=sum(len(group[key]) for group in (cfg.allow, cfg.deny)
+                                       for key in ("tools", "paths", "categories")),
+                   matchers=sum(len(items) for name in public["categories"] for items in cfg.cats[name].values()))
+    return public, omitted
 
 
 def scan(args):
@@ -37,9 +58,11 @@ def scan(args):
     if not repo.is_dir() or C.check_chain(repo) is not None:
         raise ValueError
     defaults = dict(mode="normal", network="unrestricted", domains=[], autonomy=args.autonomy,
-                    categories=list(C.BUILTIN), targets=[], mcp={},
+                    categories=list(C.BUILTIN), targets=[], mcp={}, presets=[], workspaces=["."], allow=[], deny=[],
                     scope="user" if args.scope == "user" else "project")
     source = "none"
+    baseline = None
+    diff = dict(mode="none", omitted={})
     options = argparse.Namespace(**vars(args), target_dir=None)
     reference = "--config" if args.config else None
     if args.config is None:
@@ -50,14 +73,26 @@ def scan(args):
                 reference = scope
                 break
     try:
-        data = sync.read_source(args.config) if args.config is not None else None
-        report = doctor.diagnose(options, data)
-        if args.config:
-            cfg = C.parse(data, os.path.dirname(C.clean_path(args.config)))
-            defaults.update(mode=cfg.mode, network=cfg.network_mode,
-                            categories=[name for name in C.BUILTIN if name in cfg.cats],
-                            targets=[name for name in data.get("sync_targets", []) if name in sync.CHOICES])
-            source = "partial"
+        data = None
+        if options.config is not None:
+            raw = sync.read_source_bytes(options.config)
+            data = C.load_toml(raw)
+            cfg = C.parse(data, os.path.dirname(C.clean_path(options.config)))
+            public, omitted = reference_fields(data, cfg)
+        try:
+            report = doctor.diagnose(options, data)
+        except doctor.hermes_adapter.UnsupportedRoot:
+            # A foreign root prevents a complete drift check, not a policy comparison.
+            options.config = None
+            report = doctor.diagnose(options)
+            report["drift"]["unsupported_root"] = True
+        if data is not None:
+            # The original text never belongs in /api/state, even with explicit opt-in.
+            baseline = raw.decode("utf-8") if args.show_config_diff else render_toml(defaults | public)
+            diff = dict(mode="raw" if args.show_config_diff else "safe", omitted=omitted)
+            if args.config:
+                defaults.update(public)
+                source = "partial"
     except doctor.ERRORS:
         if options.config is None:
             raise
@@ -78,9 +113,67 @@ def scan(args):
     selectable = [name for name in servers if doctor.agy.MCP_DOUBLE.fullmatch(f"mcp__{name}__*")]
     defaults["mcp"] = dict.fromkeys(selectable, "inherit")
     manual = [name for name in selectable if not doctor.hermes_adapter.tool_name(f"mcp__{name}__*")]
-    return dict(lang=args.lang, source=source, reference=reference, hermes_manual=manual,
-                defaults=defaults, builtins=C.BUILTIN,
-                servers=servers, **report)
+    state = dict(lang=args.lang, source=source, reference=reference, hermes_manual=manual,
+                 defaults=defaults, builtins=C.BUILTIN, presets=dict(presets.PRESETS),
+                 diff=diff, servers=servers, **report)
+    return state, baseline
+
+
+class EditorError(ValueError):
+    """Only a fixed editor identifier is returned to the browser."""
+
+
+def prefixes(lines, field):
+    if not isinstance(lines, list):
+        raise EditorError(field)
+    result = []
+    for line in lines:
+        if not isinstance(line, str) or C.has_control(line):
+            raise EditorError(field)
+        if not line.strip():
+            continue
+        # Preserve unquoted drive paths. Never expand variables or invoke a shell.
+        lexer = shlex.shlex(line, posix=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        if re.search(r"(?<!\S)[A-Za-z]:\\", line):
+            lexer.escape = ""
+        try:
+            argv = list(lexer)
+        except ValueError:
+            raise EditorError(field) from None
+        if not argv or any(not arg.strip() for arg in argv):
+            raise EditorError(field)
+        result.append(argv)
+    return result
+
+
+def render_toml(values, allow=(), deny=()):
+    def array(key, items):
+        return key + " = " + json.dumps(items, ensure_ascii=False)
+
+    lines = [f'mode = "{values["mode"]}"', array("workspaces", values["workspaces"])]
+    if values["presets"]:
+        lines.append(array("presets", values["presets"]))
+    if values["targets"]:
+        lines.append(array("sync_targets", values["targets"]))
+    lines += ["", "[network]", f'mode = "{values["network"]}"']
+    if values["domains"]:
+        lines.append(array("allowed_domains", values["domains"]))
+    if values["categories"]:
+        lines += [""] + [f"[dangerous_categories.{cid}]" for cid in values["categories"]]
+    if allow:
+        lines += ["", "[always_allow]", array("command_prefixes", allow)]
+    mcp = values["mcp"]
+    for action, section in (("ask", "dangerous_categories.mcp_review.matchers"), ("deny", "always_deny")):
+        tools = [f"mcp__{key}__*" for key in sorted(mcp) if mcp[key] == action]
+        if tools or (action == "deny" and deny):
+            lines += ["", f"[{section}]"]
+            if action == "deny" and deny:
+                lines.append(array("command_prefixes", deny))
+            if tools:
+                lines.append(array("tools", tools))
+    return "\n".join(lines) + "\n"
 
 
 def draft(choices, state):
@@ -94,27 +187,40 @@ def draft(choices, state):
             or not isinstance(mcp, dict) or mcp.keys() - state["defaults"]["mcp"].keys()
             or any(action not in ("inherit", "ask", "deny") for action in mcp.values())):
         raise ValueError
-    for items, known in ((targets, sync.CHOICES), (categories, C.BUILTIN)):
+    for items, known in ((targets, sync.CHOICES), (categories, C.BUILTIN), (values["presets"], presets.PRESETS)):
         if not isinstance(items, list) or len(set(items)) != len(items) or any(v not in known for v in items):
             raise ValueError
-    lines = [f'mode = "{values["mode"]}"', 'workspaces = ["."]']
-    if targets:
-        lines.append("sync_targets = " + json.dumps(targets))
-    lines += ["", "[network]", f'mode = "{values["network"]}"']
     if not isinstance(values["domains"], list):
         raise ValueError
-    if values["domains"]:
-        lines.append("allowed_domains = " + json.dumps(values["domains"]))
-    if categories:
-        lines += [""] + [f"[dangerous_categories.{cid}]" for cid in categories]
-    for action, section in (("ask", "dangerous_categories.mcp_review.matchers"), ("deny", "always_deny")):
-        tools = [f"mcp__{key}__*" for key in sorted(mcp) if mcp[key] == action]
-        if tools:
-            lines += ["", f"[{section}]", "tools = " + json.dumps(tools)]
-    text = "\n".join(lines) + "\n"
+    roots = values["workspaces"]
+    if not isinstance(roots, list) or not roots:
+        raise EditorError("workspaces")
+    for root in roots:
+        if (not isinstance(root, str) or not root.strip() or root != root.strip()
+                or root.startswith("//") or C.root_kind(root)[0] == "bad"):
+            raise EditorError("workspaces")
+        if re.match(r"[a-zA-Z]:", root) or (os.name == "nt" and not root.startswith(("/", "~/"))):
+            try:
+                C.windows_path(root)
+            except C.Failure:
+                raise EditorError("workspaces") from None
+    text = render_toml(values, prefixes(values["allow"], "allow"), prefixes(values["deny"], "deny"))
     data = tomllib.loads(text)
-    C.parse(data, ".")
-    return values, text, data
+    return values, text, data, C.parse(data, ".")
+
+
+def risks(cfg, selected):
+    allowed = cfg.allow["command_prefixes"]
+
+    def overlaps(other):
+        return any(C.covering(a, other) is not None for a in allowed) or any(
+            C.covering(b, allowed) is not None for b in other)
+
+    dangerous = [p for cid in cfg.cats for p in C.BUILTIN_PREFIXES.get(cid, ())]
+    flags = dict(build="common_build" in selected, broad=any(kind == "broad" for _, _, kind in cfg.root_info),
+                 code_exec=any(C.code_exec_name(a) for a in allowed),
+                 deny_overlap=overlaps(cfg.deny["command_prefixes"]), danger_overlap=overlaps(dangerous))
+    return [key for key, active in flags.items() if active]
 
 
 def path_labels(repo, home):
@@ -139,8 +245,8 @@ def path_labels(repo, home):
     return sorted(labels.items(), key=lambda pair: -len(pair[0]))
 
 
-def preview(choices, state, repo):
-    values, text, data = draft(choices, state)
+def preview(choices, state, repo, baseline):
+    values, text, data, cfg = draft(choices, state)
     home = Path.home()
     scope, auto = values["scope"], values["autonomy"]
     labels = path_labels(repo, home)
@@ -151,19 +257,28 @@ def preview(choices, state, repo):
         return body
 
     products = {}
-    for name, built, status in doctor.artifacts(data, str(repo / C.DEFAULT_CONFIG), auto, repo, scope,
-                                               home if scope == "user" else repo):
-        product = {key: display(getattr(built, key)) for key in ("rules", "snippet", "yaml", "report")
-                   if hasattr(built, key)}
-        products[name] = dict(product, summary=display(built.brief.splitlines()[-1]), status=status,
-                              warnings=[display(w) for w in built.warnings])
+    try:
+        for name, built, status in doctor.artifacts(data, str(repo / C.DEFAULT_CONFIG), auto, repo, scope,
+                                                   home if scope == "user" else repo):
+            product = {key: display(getattr(built, key)) for key in ("rules", "snippet", "yaml", "report")
+                       if hasattr(built, key)}
+            products[name] = dict(product, summary=display(built.brief.splitlines()[-1]), status=status,
+                                  warnings=[display(w) for w in built.warnings])
+    except doctor.hermes_adapter.UnsupportedRoot:
+        # Hermes needs host-native absolute roots to protect its control files.
+        products["hermes"] = dict(status="unsupported_root")
     commands = {}
     if values["targets"]:
         python = "python" if os.name == "nt" else "python3"
         command = (f'{python} -B "<kit>/tools/sync.py" --config agent-permission.toml --scope {scope}'
                    f' --target {",".join(values["targets"])}' + (" --autonomy" if auto else ""))
         commands = {"preview": command, "apply": command + " --apply"}
-    return dict(toml=text, platforms=products, commands=commands)
+    diff = dict(state["diff"], text="")
+    if baseline is not None:
+        lines = difflib.unified_diff(display(baseline).splitlines(), display(text).splitlines(),
+                                     fromfile="reference", tofile=C.DEFAULT_CONFIG, lineterm="")
+        diff["text"] = "\n".join(lines)
+    return dict(toml=text, platforms=products, commands=commands, diff=diff, risks=risks(cfg, values["presets"]))
 
 
 class Workbench(ThreadingHTTPServer):
@@ -260,7 +375,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             # The static rules parser uses a process-wide warnings filter on 3.11.
             with self.server.preview_lock:
-                result = preview(choices, self.server.state, self.server.repo)
+                result = preview(choices, self.server.state, self.server.repo, self.server.baseline)
+        except EditorError as exc:
+            self.reply(400, dict(status=400, field=str(exc)))
+            return
         except doctor.ERRORS:
             self.reply(400)
             return
@@ -273,17 +391,23 @@ def main(argv=None):
     parser.add_argument("--repo", default=".", metavar="DIR")
     parser.add_argument("--scope", choices=("project", "user", "both"), default="both")
     parser.add_argument("--config", metavar="PATH", help="prefill safe choices only and check drift")
+    parser.add_argument("--show-config-diff", action="store_true",
+                        help="compare original --config lines, including private values and comments")
     parser.add_argument("--autonomy", action="store_true")
     parser.add_argument("--lang", choices=("zh", "en"), default="en")
     parser.add_argument("--no-open", action="store_true")
     parser.add_argument("--port", type=int, default=0)
     args = parser.parse_args(argv)
+    if args.show_config_diff and not args.config:
+        print("--show-config-diff requires an explicit --config PATH.", file=sys.stderr)
+        return 2
     try:
-        state = scan(args)
+        state, baseline = scan(args)
         page = (HERE / "configure.html").read_text(encoding="utf-8")
         with Workbench((HOST, args.port), Handler) as server:
             server.preview_lock = threading.Lock()
             server.state = state
+            server.baseline = baseline
             server.repo = Path(args.repo).absolute()
             server.session_key = secrets.token_urlsafe(24)
             nonce = secrets.token_urlsafe(18)

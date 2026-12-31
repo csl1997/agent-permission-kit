@@ -54,6 +54,10 @@ def cli_names(values):
 
 
 def read_source(path):
+    return C.load_toml(read_source_bytes(path))
+
+
+def read_source_bytes(path):
     """Apply the strictest installer source checks before reading any bytes."""
     full = C.clean_path(path)
     parts = {p.lower() for p in Path(full).parts}
@@ -64,7 +68,7 @@ def read_source(path):
     GH.check_path(full)
     if ".hermes" in parts:
         raise Failure(["config: expected a .toml outside platform settings"])
-    return GCC.read_source(path)
+    return GCC.read_source_bytes(path)
 
 
 def resolve(args):
