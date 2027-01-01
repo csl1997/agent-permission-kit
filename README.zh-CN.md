@@ -68,7 +68,7 @@ Claude Code 和 Antigravity 可以把类别 `matchers` 里列出的 MCP 工具�
 
 [实验性观察工具](docs/permission_log.md) 默认关闭。开启后，可以按平台、项目和操作类别汇总最近七天的 Codex 与 Hermes 记录。人工批准率只计算明确的人工同意与拒绝，自动放行、策略拦截、超时、取消和证据缺失单列。周报不会更改权限，也不替代任务结束时对危险操作的逐项汇报。
 
-已有本地日志时，用 [`python3 -B tools/suggest.py --lang zh`](docs/permission_log.md#read-only-suggestions) 诊断高频打断并查看候选建议，全程只读。新增 Windows 跨平台适配与 `windows-latest` CI 矩阵，待 CI 实测确认。Codex 临时删除与桌面 shell 钩子仍仅限 POSIX。
+已有本地日志时，用 [`python3 -B tools/suggest.py --lang zh`](docs/permission_log.md#read-only-suggestions) 诊断高频打断并查看候选建议，全程只读。离线测试已通过 `ubuntu-latest` 与 `windows-latest`（Python 3.11 / 3.13）CI 验证；Windows 真机平台配置加载未实测，Codex 临时删除与桌面 shell 钩子仍仅限 POSIX。
 
 用 `--days 14` 一次汇总两周。桌面报告支持[通过管道核对执行结果](docs/permission_log.md#optional-execution-cross-check)，仅在显式提供最小元数据时按编号匹配。无编号请求保留独立计数。工具从开始到结束的时间包含执行过程，不能据此推算审批等待。
 

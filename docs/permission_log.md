@@ -77,9 +77,9 @@ Unadopted suggestions expire seven days after analysis by default
 (`suggestion_ttl_days`), independently of any learned rule expiry.
 The owner must review the full diff and approve any change directly.
 
-Windows compatibility and the new `windows-latest` CI matrix await CI verification.
-Use `python` where appropriate. Codex temporary deletion and desktop shell
-hooks require POSIX.
+Offline tests pass in CI on `ubuntu-latest` and `windows-latest` (Python 3.11 and 3.13);
+live agent config loading on Windows remains unverified. Use `python` where appropriate.
+Codex temporary deletion and desktop shell hooks require POSIX.
 
 ## Desktop sessions
 

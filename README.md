@@ -136,8 +136,7 @@ The report supplements the required end-of-task disclosure.
 
 With a local journal, [`python3 -B tools/suggest.py`](docs/permission_log.md#read-only-suggestions)
 explains frequent interruptions and shows review candidates without writing rules.
-Windows compatibility changes and the `windows-latest` CI matrix await runner verification.
-The Codex temporary deletion and desktop shell hooks remain POSIX-only.
+Offline tests pass in CI on `ubuntu-latest` and `windows-latest` (Python 3.11 and 3.13); live agent config loading on Windows remains unverified, and the Codex temporary deletion and desktop shell hooks remain POSIX-only.
 
 For the desktop app, start with the [session-scoped preview](docs/permission_log.md#desktop-sessions).
 Select individual desktop conversations separately from automated CLI runs and keep
